@@ -26,3 +26,6 @@
 
 ### بالا آوردن پیش‌نمایش
 پس از نصب وابستگی‌های lockfile، برای پیش‌نمایش خالی `tools/local-preview.sh`، و برای تست با fixture و دکمهٔ رزرو بدون پرداخت `COMMERCE_PREVIEW_DEMO=1 COMMERCE_ENABLE_LOCAL_CHECKOUT=1 tools/local-preview.sh`. نشانی فقط روی همان دستگاه: http://127.0.0.1:8778/shop/demo-sarv و http://127.0.0.1:8778/seller. حساب آزمایشی فقط در فایل محلیِ با مجوز محدود `.local/preview/demo-login.json` است. این راه‌انداز جایگزین نصب production نیست.
+
+برای اجرای هر دو بررسی مرورگر و بازیابی بدون دست‌زدن به سرویس preview:
+`COMMERCE_BROWSER_TEST=1 COMMERCE_RESTORE_TEST=1 npm run test:postgres`.

@@ -51,14 +51,15 @@ function scopedPath(path){
  if(!m)return null;if(!uuid(m[1])||(m[2]&&!uuid(m[2])))stop(404,'missing');
  return {tenant:m[1],store:m[2]??null};
 }
-export function application(pool,{origin='http://127.0.0.1:8778', warn=console.error,localCheckout=false}={}){
- const expected=new URL(origin);
+export function application(pool,{origin, warn=console.error,localCheckout=false}={}){
+ const configured=origin?new URL(origin):null;
  const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
  const buyerBudget=new LoginBudget({limit:30,window:10*60_000});
  let loginSlots=0;
  return createServer(async(req,res)=>{
   const requestId=randomUUID();res.setHeader('X-Request-Id',requestId);
   try{
+   const expected=configured??new URL('http://127.0.0.1:'+req.socket.localPort);
    if(req.headers.host!==expected.host)stop(421,'origin');
    const url=new URL(req.url,expected); const path=url.pathname;
    if(!['GET','HEAD'].includes(req.method) && req.headers.origin!==expected.origin)stop(403,'origin');

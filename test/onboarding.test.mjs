@@ -13,9 +13,9 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  const one=randomUUID(),two=randomUUID(), pass='only test onboarding 6931', hash=await hashPassword(pass);
  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'onboarding@example.test',$3),($2,'neighbor@example.test',$3)",[one,two,hash]);
  await admin.query("INSERT INTO commerce.agreement_versions(version,title,content,active) VALUES('v1','توافق آزمایشی','متن آزمون، نه قرارداد واقعی',true)");
- const origin='http://127.0.0.1:18778';
- const server=application(pool,{origin,warn:()=>{}});
- server.listen(18778,'127.0.0.1');await once(server,'listening');
+ const server=application(pool,{warn:()=>{}});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ const origin='http://127.0.0.1:'+server.address().port;
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const request=(method,path,{cookie,payload}={})=>fetch(origin+path,{method,headers:{Origin:origin,...(cookie?{Cookie:cookie}:{}),...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{})});
  const login=async email=>{

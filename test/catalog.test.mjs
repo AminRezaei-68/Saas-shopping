@@ -21,9 +21,9 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label) VALUES($1,$2,'test-catalog','فروشگاه آزمایش'),($3,$4,'test-catalog-b','دوم')",[store,a,foreign,b]);
  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'catalog@example.test',$3),($2,'catalog-other@example.test',$3)",[seller,other,ph]);
  await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,role) VALUES($1,$2,$3,'owner'),($4,$5,$6,'owner')",[randomUUID(),seller,a,randomUUID(),other,b]);
- const origin='http://127.0.0.1:18779';
- const server=application(pool,{origin,warn:()=>{},localCheckout:true});
- server.listen(18779,'127.0.0.1');await once(server,'listening');
+ const server=application(pool,{warn:()=>{},localCheckout:true});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ const origin='http://127.0.0.1:'+server.address().port;
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const r=(path,method='GET',cookie=null,payload=null,key=null)=>fetch(origin+path,{method,headers:{Origin:origin,...(key?{'Idempotency-Key':key}:{}),...(cookie?{Cookie:cookie}:{}),...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{})});
  const login=async email=>{

@@ -26,3 +26,18 @@ SQL
 export PGDATABASE=commerce COMMERCE_PG_TEST=1
 for file in db/[0-9]*.sql; do psql -X -v ON_ERROR_STOP=1 -q -f "$file"; done
 node --test --test-concurrency=1
+if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
+ psql -X -v ON_ERROR_STOP=1 -q -c 'CREATE DATABASE commerce_restore'
+ "$pgbin/pg_dump" -Fc -f "$base/commerce.dump" commerce
+ "$pgbin/pg_restore" -d commerce_restore --exit-on-error "$base/commerce.dump" >/dev/null
+ query="SELECT concat_ws(':',(SELECT count(*) FROM commerce.tenants),(SELECT count(*) FROM commerce.offers),(SELECT count(*) FROM commerce.checkout_drafts),(SELECT count(*) FROM commerce.seller_review_log),(SELECT count(*) FROM commerce.stock_movements))"
+ before="$(psql -XAtqc "$query" commerce)"
+ after="$(psql -XAtqc "$query" commerce_restore)"
+ [[ "$before" == "$after" && "$after" != '0:0:0:0:0' ]]
+ [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(*) FROM commerce.stores' commerce_restore)" == 0 ]]
+ [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.public_store(text)'::regprocedure" commerce_restore)" == commerce_public_reader ]]
+ if PGUSER=commerce_runtime psql -XAtqc 'SELECT guest_hash FROM commerce.checkout_drafts LIMIT 1' commerce_restore >/dev/null 2>&1; then
+  echo 'Restore widened checkout token visibility' >&2; exit 1
+ fi
+ echo "PASS: local restore preserved tenant/offer/draft/review/movement counts ($after), RLS denial and function owner"
+fi

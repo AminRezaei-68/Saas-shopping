@@ -39,10 +39,10 @@ test('runtime RLS and authenticated HTTP isolate two sellers and two stores', {s
   await assert.rejects(pool.query('DELETE FROM commerce.audit_events'),{code:'42501'});
   assert.equal((await transaction(pool,{actor:staff,tenant:a,store:first},c=>c.query("UPDATE commerce.stores SET label='not allowed' WHERE id=$1",[first]))).rowCount,0);
  });
- const originServer=application(pool,{origin:'http://127.0.0.1:8778',warn:()=>{}});
- originServer.listen(8778,'127.0.0.1');await once(originServer,'listening');
+ const originServer=application(pool,{warn:()=>{}});
+ originServer.listen(0,'127.0.0.1');await once(originServer,'listening');
  t.after(()=>new Promise(resolve=>originServer.close(resolve)));
- const addr='http://127.0.0.1:8778';
+ const addr='http://127.0.0.1:'+originServer.address().port;
  const call=(method,path,opts={})=>fetch(addr+path,{method,headers:{...(opts.origin===false?{}:{Origin:addr}),...(opts.cookie?{Cookie:opts.cookie}:{}),...(opts.payload?{'Content-Type':'application/json'}:{})},...(opts.payload?{body:JSON.stringify(opts.payload)}:{})});
  let auth, lower;
  await t.test('HTTP readiness, unauthenticated denial, origin and login',async()=>{
