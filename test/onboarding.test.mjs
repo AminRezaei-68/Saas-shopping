@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { application } from '../src/server.mjs';
+import { review } from '../src/onboarding.mjs';
+import { hashPassword } from '../src/security.mjs';
+
+test('seller accepts versioned agreement and a separate operator approves exactly once', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
+ const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'}), operator=new pg.Pool({user:'commerce_onboarding_operator'});
+ t.after(async()=>{await Promise.all([admin.end(),pool.end(),operator.end()]);});
+ const one=randomUUID(),two=randomUUID(), pass='only test onboarding 6931', hash=await hashPassword(pass);
+ await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'onboarding@example.test',$3),($2,'neighbor@example.test',$3)",[one,two,hash]);
+ await admin.query("INSERT INTO commerce.agreement_versions(version,title,content,active) VALUES('v1','توافق آزمایشی','متن آزمون، نه قرارداد واقعی',true)");
+ const origin='http://127.0.0.1:18778';
+ const server=application(pool,{origin,warn:()=>{}});
+ server.listen(18778,'127.0.0.1');await once(server,'listening');
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const request=(method,path,{cookie,payload}={})=>fetch(origin+path,{method,headers:{Origin:origin,...(cookie?{Cookie:cookie}:{}),...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{})});
+ const login=async email=>{
+  const r=await request('POST','/api/session',{payload:{email,password:pass}});
+  assert.equal(r.status,201);return r.headers.get('set-cookie').split(';')[0];
+ };
+ const cookie=await login('onboarding@example.test'), other=await login('neighbor@example.test');
+ const route='/api/seller/applications';
+ const input={storeSlug:'new-rtl-shop',businessName:'فروشگاه آزمایشی',agreementVersion:'v1',accepted:true};
+ assert.equal((await (await request('GET','/api/seller/agreement')).json()).version,'v1');
+ assert.equal((await request('POST',route,{cookie,payload:{...input,agreementVersion:'older'}})).status,409);
+ assert.equal((await request('POST',route,{cookie,payload:{...input,accepted:false}})).status,422);
+ const submission=await request('POST',route,{cookie,payload:input});
+ assert.equal(submission.status,201);
+ const {id}=await submission.json();
+ assert.equal((await request('POST',route,{cookie:other,payload:input})).status,409);
+ assert.deepEqual(await (await request('GET',route,{cookie:other})).json(),[]);
+ assert.equal((await (await request('GET',route,{cookie})).json())[0].id,id);
+ await assert.rejects(pool.query("UPDATE commerce.seller_applications SET state='approved'"),{code:'42501'});
+ await assert.rejects(operator.query('SELECT password_hash FROM commerce.identities'),{code:'42501'});
+ const results=await Promise.allSettled([review(operator,id,'approved','fixture review'),review(operator,id,'approved','duplicate')]);
+ assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+ assert.equal(results.find(r=>r.status==='rejected').reason.status,409);
+ const {tenant,store}=results.find(r=>r.status==='fulfilled').value;
+ const check=await request('GET','/api/tenants/'+tenant+'/stores/'+store,{cookie});
+ assert.equal(check.status,200);assert.equal((await check.json()).published,false);
+ assert.equal((await request('GET','/api/tenants/'+tenant+'/stores/'+store,{cookie:other})).status,404);
+ assert.equal((await admin.query('SELECT id FROM commerce.seller_review_log WHERE application_id=$1',[id])).rowCount,1);
+});

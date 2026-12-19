@@ -4,9 +4,11 @@ import { pathToFileURL } from 'node:url';
 import { poolFromEnv, transaction } from './db.mjs';
 import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, verifyPassword } from './security.mjs';
 
+import { activeAgreement, applications, apply, OnboardingError } from './onboarding.mjs';
+
 const publicHome='<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>فروشگاه‌ساز ایران</title><body><main><h1>فروشگاه‌ساز ایران</h1><p>محیط توسعهٔ محلی</p><p>در این نسخه هنوز فروشگاه عمومی یا پرداخت فعال نیست.</p></main></body></html>';
 const cookieName='commerce_sid';
-const messages={invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.'};
+const messages={invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.'};
 class HttpError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(status,code)=>{throw new HttpError(status,code);};
 function reply(res,status,data){
@@ -72,6 +74,16 @@ export function application(pool,{origin='http://127.0.0.1:8778', warn=console.e
     if(session)await pool.query('SELECT commerce.revoke_session($1)',[session]);
     setSession(res,'',0,expected.protocol==='https:');return reply(res,200,{status:'signed-out'});
    }
+   if(req.method==='GET' && path==='/api/seller/agreement'){
+    const a=await activeAgreement(pool);if(!a)stop(404,'missing');return reply(res,200,a);
+   }
+   if(path==='/api/seller/applications' && ['GET','POST'].includes(req.method)){
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    if(req.method==='GET')return reply(res,200,await applications(pool,actor));
+    return reply(res,201,await apply(pool,actor,await body(req)));
+   }
    const scope=scopedPath(path);
    if(!scope||!['GET','PATCH'].includes(req.method)||(req.method==='PATCH'&&!scope.store))stop(404,'missing');
    if(!session)stop(401,'required');
@@ -105,7 +117,7 @@ export function application(pool,{origin='http://127.0.0.1:8778', warn=console.e
    });
    return reply(res,200,data);
   }catch(e){
-   if(e instanceof HttpError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
+   if(e instanceof HttpError || e instanceof OnboardingError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
    warn(JSON.stringify({event:'request_failed',requestId}));
    if(!res.headersSent)reply(res,503,{code:'unavailable',message:messages.unavailable,requestId});
    else res.end();

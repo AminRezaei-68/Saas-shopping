@@ -17,8 +17,9 @@ export PGHOST="$base/socket" PGPORT=5432 PGUSER="$(id -un)" PGDATABASE=postgres
 unset PGPASSWORD PGSERVICE PGSERVICEFILE
 psql -X -v ON_ERROR_STOP=1 -q <<'SQL'
 CREATE ROLE commerce_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE commerce_onboarding_operator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE DATABASE commerce;
 SQL
 export PGDATABASE=commerce COMMERCE_PG_TEST=1
-psql -X -v ON_ERROR_STOP=1 -q -f db/001_core.sql
+for file in db/[0-9]*.sql; do psql -X -v ON_ERROR_STOP=1 -q -f "$file"; done
 node --test --test-concurrency=1
