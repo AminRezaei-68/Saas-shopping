@@ -1,0 +1,123 @@
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { poolFromEnv, transaction } from './db.mjs';
+import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, verifyPassword } from './security.mjs';
+
+const publicHome='<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>فروشگاه‌ساز ایران</title><body><main><h1>فروشگاه‌ساز ایران</h1><p>محیط توسعهٔ محلی</p><p>در این نسخه هنوز فروشگاه عمومی یا پرداخت فعال نیست.</p></main></body></html>';
+const cookieName='commerce_sid';
+const messages={invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.'};
+class HttpError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
+const stop=(status,code)=>{throw new HttpError(status,code);};
+function reply(res,status,data){
+ res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"});
+ res.end(JSON.stringify(data));
+}
+async function body(req){
+ if(req.headers['content-type']?.split(';')[0]!=='application/json')stop(415,'type');
+ if(Number(req.headers['content-length'])>8192)stop(413,'size');
+ const chunks=[];let n=0;
+ for await(const b of req){n+=b.length;if(n>8192)stop(413,'size');chunks.push(b);}
+ let x;try{x=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{stop(400,'invalid');}
+ if(!x||typeof x!=='object'||Array.isArray(x))stop(400,'invalid');return x;
+}
+function sessionCookie(req){
+ const parts=(req.headers.cookie??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(cookieName+'='));
+ if(parts.length!==1)return null;
+ const value=parts[0].slice(cookieName.length+1);return tokenFormat(value)?digest(value):null;
+}
+function setSession(res,raw,max,secure){
+ res.setHeader('Set-Cookie',cookieName+'='+raw+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+max+(secure?'; Secure':''));
+}
+function scopedPath(path){
+ const m=/^\/api\/tenants\/([^/]+)(?:\/stores(?:\/([^/]+))?|\/audit)?$/.exec(path);
+ if(!m)return null;if(!uuid(m[1])||(m[2]&&!uuid(m[2])))stop(404,'missing');
+ return {tenant:m[1],store:m[2]??null};
+}
+export function application(pool,{origin='http://127.0.0.1:8778', warn=console.error}={}){
+ const expected=new URL(origin);
+ const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
+ let loginSlots=0;
+ return createServer(async(req,res)=>{
+  const requestId=randomUUID();res.setHeader('X-Request-Id',requestId);
+  try{
+   if(req.headers.host!==expected.host)stop(421,'origin');
+   const path=new URL(req.url,expected).pathname;
+   if(!['GET','HEAD'].includes(req.method) && req.headers.origin!==expected.origin)stop(403,'origin');
+   if(req.method==='GET' && path==='/'){
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
+    return res.end(publicHome);
+   }
+   if(req.method==='GET' && path==='/health/live')return reply(res,200,{status:'ok'});
+   if(req.method==='GET' && path==='/health/ready'){await pool.query('SELECT 1 FROM commerce.stores LIMIT 1');return reply(res,200,{status:'ready'});}
+   if(req.method==='POST' && path==='/api/session'){
+    const input=await body(req);
+    if(!email(input.email)||!passwordInput(input.password))stop(401,'auth');
+    const address=input.email.toLowerCase(), ip=req.socket.remoteAddress??'local';
+    if(loginSlots>=2||!byAddress.take(ip)||!byEmail.take(digest(address)))stop(429,'busy');
+    loginSlots++;
+    try{
+     const user=(await pool.query('SELECT * FROM commerce.lookup_login($1)',[address])).rows[0];
+     if(!await verifyPassword(input.password,user?.password_hash))stop(401,'auth');
+     const previous=sessionCookie(req), raw=token();
+     await transaction(pool,null,async(c)=>{
+      if(previous)await c.query('SELECT commerce.revoke_session($1)',[previous]);
+      await c.query('SELECT commerce.open_session($1,$2)',[user.id,digest(raw)]);
+     });
+     setSession(res,raw,8*3600,expected.protocol==='https:');return reply(res,201,{status:'signed-in'});
+    }finally{loginSlots--;}
+   }
+   const session=sessionCookie(req);
+   if(req.method==='DELETE' && path==='/api/session'){
+    if(session)await pool.query('SELECT commerce.revoke_session($1)',[session]);
+    setSession(res,'',0,expected.protocol==='https:');return reply(res,200,{status:'signed-out'});
+   }
+   const scope=scopedPath(path);
+   if(!scope||!['GET','PATCH'].includes(req.method)||(req.method==='PATCH'&&!scope.store))stop(404,'missing');
+   if(!session)stop(401,'required');
+   const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+   if(!actor)stop(401,'required');
+   let patch;
+   if(req.method==='PATCH'){
+    patch=await body(req);
+    if(Object.keys(patch).length!==1||typeof patch.label!=='string'||!patch.label.trim()||[...patch.label.trim()].length>120)stop(422,'invalid');
+   }
+   const data=await transaction(pool,{actor,...scope},async(c)=>{
+    if(path.endsWith('/audit')){
+     const t=await c.query("SELECT id FROM commerce.tenants WHERE id=$1",[scope.tenant]);
+     if(!t.rowCount)stop(404,'missing');
+     return (await c.query('SELECT id,kind,target_id,created_at FROM commerce.audit_events WHERE tenant_id=$1 ORDER BY created_at DESC,id LIMIT 100',[scope.tenant])).rows;
+    }
+    if(req.method==='PATCH'){
+     const changed=await c.query('UPDATE commerce.stores SET label=$1 WHERE tenant_id=$2 AND id=$3 RETURNING id,slug,label,published',[patch.label.trim(),scope.tenant,scope.store]);
+     if(!changed.rowCount)stop(404,'missing');
+     await c.query('INSERT INTO commerce.audit_events(id,tenant_id,store_id,actor_id,kind,target_id) VALUES($1,$2,$3,$4,$5,$3)',[randomUUID(),scope.tenant,scope.store,actor,'store.updated']);
+     return changed.rows[0];
+    }
+    if(scope.store){
+     const result=await c.query('SELECT id,slug,label,published FROM commerce.stores WHERE tenant_id=$1 AND id=$2',[scope.tenant,scope.store]);
+     if(!result.rowCount)stop(404,'missing');return result.rows[0];
+    }
+    const result=await c.query('SELECT id,label,state FROM commerce.tenants WHERE id=$1',[scope.tenant]);
+    if(!result.rowCount)stop(404,'missing');
+    if(!path.endsWith('/stores'))return result.rows[0];
+    return (await c.query('SELECT id,slug,label,published FROM commerce.stores WHERE tenant_id=$1 ORDER BY slug LIMIT 100',[scope.tenant])).rows;
+   });
+   return reply(res,200,data);
+  }catch(e){
+   if(e instanceof HttpError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
+   warn(JSON.stringify({event:'request_failed',requestId}));
+   if(!res.headersSent)reply(res,503,{code:'unavailable',message:messages.unavailable,requestId});
+   else res.end();
+  }
+ });
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
+ const port=Number(process.env.PORT??8778);
+ if(!Number.isInteger(port)||port<1024||port>65535)throw new Error('Invalid local port');
+ const pool=poolFromEnv(),server=application(pool,{origin:'http://127.0.0.1:'+port});
+ server.requestTimeout=10000;
+ server.headersTimeout=5000;
+ server.listen(port,'127.0.0.1',()=>console.log('Listening on http://127.0.0.1:'+port));
+ for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>server.close(()=>pool.end()));
+}

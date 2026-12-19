@@ -1,0 +1,19 @@
+import pg from 'pg';
+export const poolFromEnv=()=>new pg.Pool({
+ host:process.env.PGHOST, port:process.env.PGPORT?Number(process.env.PGPORT):undefined,
+ user:process.env.PGUSER??'commerce_runtime',database:process.env.PGDATABASE??'commerce',
+ max:5,connectionTimeoutMillis:1500,statement_timeout:5000,idle_in_transaction_session_timeout:5000
+});
+export async function transaction(pool, scope, task){
+ const c=await pool.connect();let destroy=false;
+ try{
+  await c.query('BEGIN');
+  if(scope)await c.query("SELECT set_config('commerce.actor',$1,true),set_config('commerce.tenant',$2,true),set_config('commerce.store',$3,true)",[scope.actor,scope.tenant??'',scope.store??'']);
+  const result=await task(c);
+  await c.query('COMMIT');
+  return result;
+ }catch(error){
+  try{await c.query('ROLLBACK');}catch{destroy=true;}
+  throw error;
+ }finally{c.release(destroy);}
+}
