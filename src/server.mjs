@@ -1,14 +1,24 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { poolFromEnv, transaction } from './db.mjs';
 import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, verifyPassword } from './security.mjs';
 
 import { activeAgreement, applications, apply, OnboardingError } from './onboarding.mjs';
 
+import { css,createOffer,listOffers,slugOk,storefront,CatalogError } from './catalog.mjs';
+
+import { adjust, InventoryError } from './inventory.mjs';
+
 const publicHome='<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>فروشگاه‌ساز ایران</title><body><main><h1>فروشگاه‌ساز ایران</h1><p>محیط توسعهٔ محلی</p><p>در این نسخه هنوز فروشگاه عمومی یا پرداخت فعال نیست.</p></main></body></html>';
+const sellerAssets=new Map([
+ ['/seller',['text/html','seller.html']],
+ ['/assets/seller.css',['text/css','seller.css']],
+ ['/assets/seller.js',['text/javascript','seller.js']]
+].map(([path,[type,file]])=>[path,[type,readFileSync(new URL('./assets/'+file,import.meta.url))]]));
 const cookieName='commerce_sid';
-const messages={invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.'};
+const messages={invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.'};
 class HttpError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(status,code)=>{throw new HttpError(status,code);};
 function reply(res,status,data){
@@ -44,11 +54,28 @@ export function application(pool,{origin='http://127.0.0.1:8778', warn=console.e
   const requestId=randomUUID();res.setHeader('X-Request-Id',requestId);
   try{
    if(req.headers.host!==expected.host)stop(421,'origin');
-   const path=new URL(req.url,expected).pathname;
+   const url=new URL(req.url,expected); const path=url.pathname;
    if(!['GET','HEAD'].includes(req.method) && req.headers.origin!==expected.origin)stop(403,'origin');
    if(req.method==='GET' && path==='/'){
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(publicHome);
+   }
+   if(req.method==='GET' && sellerAssets.has(path)){
+    const [type,raw]=sellerAssets.get(path);
+    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
+    return res.end(raw);
+   }
+   if(req.method==='GET' && path==='/assets/store.css'){
+    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(css);
+   }
+   const shop=/^\/shop\/([^/]+)(?:\/products\/([^/]+))?$/.exec(path);
+   if(req.method==='GET' && shop){
+    const q=url.searchParams.get('q')??'';
+    if(!slugOk(shop[1])||(shop[2]&&!slugOk(shop[2]))||q.length>80)stop(404,'missing');
+    const page=await storefront(pool,shop[1],shop[2],q);
+    if(!page)stop(404,'missing');
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
+    return res.end(page);
    }
    if(req.method==='GET' && path==='/health/live')return reply(res,200,{status:'ok'});
    if(req.method==='GET' && path==='/health/ready'){await pool.query('SELECT 1 FROM commerce.stores LIMIT 1');return reply(res,200,{status:'ready'});}
@@ -84,6 +111,38 @@ export function application(pool,{origin='http://127.0.0.1:8778', warn=console.e
     if(req.method==='GET')return reply(res,200,await applications(pool,actor));
     return reply(res,201,await apply(pool,actor,await body(req)));
    }
+   if(req.method==='GET' && path==='/api/me/stores'){
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const scopes=await transaction(pool,{actor},async(c)=>(await c.query('SELECT DISTINCT tenant_id FROM commerce.memberships ORDER BY tenant_id LIMIT 50')).rows);
+    const stores=[];
+    for(const {tenant_id:tenant} of scopes){
+     const rows=await transaction(pool,{actor,tenant},async(c)=>(await c.query('SELECT id,slug,label,published FROM commerce.stores WHERE tenant_id=$1 ORDER BY slug LIMIT 50',[tenant])).rows);
+     for(const row of rows)stores.push({...row,tenant});
+     if(stores.length>=50)break;
+    }
+    return reply(res,200,stores.slice(0,50));
+   }
+   const stock=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/skus\/([^/]+)\/adjustments$/.exec(path);
+   if(req.method==='POST' && stock){
+    if(!stock.slice(1).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const result=await adjust(pool,{actor,tenant:stock[1],store:stock[2],sku:stock[3]},await body(req),req.headers['idempotency-key']);
+    return reply(res,result.replayed?200:201,result);
+   }
+   const catalog=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/offers$/.exec(path);
+   if(catalog && ['GET','POST'].includes(req.method)){
+    if(!uuid(catalog[1])||!uuid(catalog[2]))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const s={actor,tenant:catalog[1],store:catalog[2]};
+    if(req.method==='GET')return reply(res,200,await listOffers(pool,s));
+    return reply(res,201,await createOffer(pool,s,await body(req)));
+   }
    const scope=scopedPath(path);
    if(!scope||!['GET','PATCH'].includes(req.method)||(req.method==='PATCH'&&!scope.store))stop(404,'missing');
    if(!session)stop(401,'required');
@@ -117,7 +176,7 @@ export function application(pool,{origin='http://127.0.0.1:8778', warn=console.e
    });
    return reply(res,200,data);
   }catch(e){
-   if(e instanceof HttpError || e instanceof OnboardingError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
+   if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
    warn(JSON.stringify({event:'request_failed',requestId}));
    if(!res.headersSent)reply(res,503,{code:'unavailable',message:messages.unavailable,requestId});
    else res.end();

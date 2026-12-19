@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>پیشخوان فروشنده | فروشگاه‌ساز</title>
+<link href="/assets/store.css" rel="stylesheet"><link href="/assets/seller.css" rel="stylesheet">
+<script type="module" src="/assets/seller.js"></script>
+<body><header><a href="/seller">پیشخوان فروشنده</a><small>پیش‌نمایش محلی</small></header>
+<main>
+<section class="intro"><h1>فروشگاه خودت</h1><p>درخواست راه‌اندازی، ساخت کالا و موجودی فروشگاه را از همین‌جا مدیریت کن.</p></section>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="sign-in"><h2>ورود به حساب فروشنده</h2><form id="login">
+<label for="email">ایمیل</label><input id="email" name="email" type="email" autocomplete="username" required>
+<label for="password">رمز عبور</label><input id="password" name="password" type="password" autocomplete="current-password" required>
+<button>ورود</button></form></section>
+<section id="workspace" hidden>
+<button type="button" class="secondary" id="logout">خروج از حساب</button>
+<section><h2>درخواست راه‌اندازی</h2><ul id="applications"></ul><div id="noAgreement" hidden>توافق‌نامهٔ فعال در دسترس نیست.</div>
+<form id="apply" hidden>
+<label for="business">نام کسب‌وکار</label><input id="business" name="businessName" maxlength="120" required>
+<label for="slug">نشانی پیشنهادی فروشگاه</label><input id="slug" name="storeSlug" dir="ltr" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" maxlength="63" required>
+<details><summary id="agreementTitle">متن توافق‌نامه</summary><p id="agreementContent"></p></details>
+<label class="check"><input name="accepted" type="checkbox" required> این نسخه را می‌پذیرم.</label>
+<button>ارسال درخواست</button></form></section>
+<section><h2>فروشگاه‌ها و کالاها</h2>
+<p id="emptyStores" hidden>فروشگاه تأییدشده‌ای برای این حساب نیست.</p>
+<label for="stores">فروشگاه</label><select id="stores"></select>
+<p id="storeLink"></p>
+<form id="newOffer" hidden>
+<label for="title">نام کالا</label><input id="title" name="title" maxlength="160" required>
+<label for="offerSlug">نشانی کالا</label><input id="offerSlug" name="slug" dir="ltr" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" maxlength="63" required>
+<label for="desc">توضیحات</label><textarea id="desc" name="description" rows="3" maxlength="3000"></textarea>
+<label for="sku">کد کالا</label><input id="sku" name="sku" maxlength="40" required>
+<label for="variant">نوع یا مشخصه</label><input id="variant" name="variant" maxlength="100" required>
+<label for="price">قیمت نقدی (تومان)</label><input id="price" name="toman" inputmode="numeric" required aria-describedby="price-help"><small id="price-help">رقم فارسی یا انگلیسی قابل قبول است.</small>
+<button>ذخیرهٔ پیش‌نویس</button></form>
+<ul id="offers"></ul></section>
+</section>
+</main><footer>نسخهٔ محلی • سفارش و پرداخت واقعی غیرفعال است</footer>
+</body></html>

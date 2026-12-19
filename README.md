@@ -20,3 +20,6 @@
 ## شاخهٔ پیاده‌سازی محلی
 [وضعیت واقعی و گیت‌ها](PROJECT_STATUS.md). پیش‌نیاز Node 22+ و PostgreSQL بومی 16+.
 برای تست: `npm ci --ignore-scripts` سپس `npm run test:postgres`. این دستور PostgreSQL جداگانه و موقت روی Unix socket خصوصی می‌سازد و پس از پایان تمیز می‌کند.
+
+- پیشخوان آزمایشی: `/seller`؛ ویترین منتشرشده: `/shop/{slug}`؛ آزمایش مرورگر با Chromium نصب‌شده: `COMMERCE_BROWSER_TEST=1 npm run test:postgres`.
+- DB runtime از نقش‌های بازبینی فروشنده و انتشار ویترین جداست. مسیر عمومی، فروشگاه و کالای پیش‌نویس و کسب‌وکار تعلیق‌شده را نمایش نمی‌دهد.
