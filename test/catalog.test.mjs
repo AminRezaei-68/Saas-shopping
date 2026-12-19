@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
 import { validPrice,toman,searchText } from '../src/catalog.mjs';
-import { hashPassword } from '../src/security.mjs';
+import { hashPassword,token } from '../src/security.mjs';
 
 test('Persian search and exact Toman formatting',()=>{
  assert.equal(searchText('چاي‌ساز ١٢ كالا'),'چای ساز 12 کالا');
@@ -22,7 +22,7 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'catalog@example.test',$3),($2,'catalog-other@example.test',$3)",[seller,other,ph]);
  await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,role) VALUES($1,$2,$3,'owner'),($4,$5,$6,'owner')",[randomUUID(),seller,a,randomUUID(),other,b]);
  const origin='http://127.0.0.1:18779';
- const server=application(pool,{origin,warn:()=>{}});
+ const server=application(pool,{origin,warn:()=>{},localCheckout:true});
  server.listen(18779,'127.0.0.1');await once(server,'listening');
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const r=(path,method='GET',cookie=null,payload=null,key=null)=>fetch(origin+path,{method,headers:{Origin:origin,...(key?{'Idempotency-Key':key}:{}),...(cookie?{Cookie:cookie}:{}),...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{})});
@@ -84,6 +84,38 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByRole('heading',{name:'فروشگاه آزمایش',exact:true}).waitFor();
    assert.equal(await page.getByRole('link',{name:'کتری مرورگر'}).count(),0);
    assert.deepEqual(errors,[]);
+  }finally{await browser.close();}
+ }
+ assert.equal((await update(1,'آماده‌سازی تست رزرو',randomUUID())).status,201);
+ const reserve=(guest,key,qty=1,price='17000005')=>fetch(origin+'/api/local-checkout/test-catalog/products/tea-maker',
+  {method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-Guest-Token':guest,'Idempotency-Key':key},body:JSON.stringify({quantity:qty,expectedCashIrr:price})});
+ const guestA=token(), guestB=token(), keyA=randomUUID(),keyB=randomUUID();
+ const wrong=await reserve(guestA,keyA,1,'17000000');assert.equal(wrong.status,409);
+ assert.equal((await wrong.json()).code,'checkout_price_changed');
+ const results=await Promise.all([reserve(guestA,keyA),reserve(guestB,keyB)]);
+ assert.deepEqual(results.map(x=>x.status).sort(),[201,409]);
+ const aWon=results[0].status===201;
+ const won=await results[aWon?0:1].json();assert.equal(won.paymentEnabled,false);assert.equal(won.totalIrr,'17000005');
+ const again=await reserve(aWon?guestA:guestB,aWon?keyA:keyB);
+ assert.equal(again.status,200);assert.equal((await again.json()).id,won.id);
+ const conflict=await reserve(aWon?guestA:guestB,aWon?keyA:keyB,2);
+ assert.equal(conflict.status,409);assert.equal((await conflict.json()).code,'checkout_conflict');
+ assert.equal((await admin.query('SELECT reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0].reserved,1);
+ await assert.rejects(pool.query('SELECT guest_hash FROM commerce.checkout_drafts'),{code:'42501'});
+ await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=$1",[won.id]);
+ assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,1);
+ assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
+ assert.equal((await admin.query('SELECT reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0].reserved,0);
+ const regained=await reserve(aWon?guestB:guestA,randomUUID());assert.equal(regained.status,201);
+ if(process.env.COMMERCE_BROWSER_TEST==='1'){
+  assert.equal((await update(1,'آماده‌سازی تست مرورگر',randomUUID())).status,201);
+  const {chromium}=await import('playwright-core');
+  const browser=await chromium.launch();
+  try{
+   const page=await browser.newPage({viewport:{width:390,height:844}});
+   await page.goto(origin+'/shop/test-catalog/products/tea-maker');
+   await page.getByRole('button',{name:'رزرو آزمایشی',exact:true}).click();
+   await page.getByText('هیچ مبلغی پرداخت نشده است.',{exact:false}).waitFor();
   }finally{await browser.close();}
  }
  await admin.query("UPDATE commerce.tenants SET state='suspended' WHERE id=$1",[a]);

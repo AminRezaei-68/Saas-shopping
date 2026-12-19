@@ -40,15 +40,16 @@ export function toman(irr){
  const amount=BigInt(irr), remainder=amount%10n;
  return fmt.format(amount/10n)+(remainder?'٫'+fmt.format(remainder):'')+' تومان';
 }
-function shell(store,body){
- return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(store.label)+'</title><link href="/assets/store.css" rel="stylesheet"><body><header><a href="/shop/'+esc(store.slug)+'">'+esc(store.label)+'</a></header><main>'+body+'</main><footer>نسخهٔ محلی فروشگاه‌ساز • خرید و پرداخت فعال نیست</footer></body></html>';
+function shell(store,body,checkout=false){
+ return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(store.label)+'</title><link href="/assets/store.css" rel="stylesheet">'+(checkout?'<script defer src="/assets/checkout.js"></script>':'')+'<body><header><a href="/shop/'+esc(store.slug)+'">'+esc(store.label)+'</a></header><main>'+body+'</main><footer>نسخهٔ محلی فروشگاه‌ساز • خرید و پرداخت فعال نیست</footer></body></html>';
 }
-export async function storefront(pool,key,product,q=''){
+export async function storefront(pool,key,product,q='',localCheckout=false){
  const store=(await pool.query('SELECT * FROM commerce.public_store($1)',[key])).rows[0];
  if(!store)return null;
  if(product){
   const item=(await pool.query('SELECT * FROM commerce.public_offer($1,$2)',[key,product])).rows[0];
-  return item?shell(store,'<nav><a href="/shop/'+esc(key)+'">همه کالاها</a></nav><article><h1>'+esc(item.title)+'</h1><p class="price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p></article>'):null;
+  const local=item&&localCheckout?'<form data-local-checkout data-shop="'+esc(key)+'" data-product="'+esc(item.slug)+'" data-cash="'+esc(item.cash_irr)+'"><label for="draft-qty">تعداد</label><div><input id="draft-qty" name="qty" type="number" min="1" max="10" value="1" required><button>رزرو آزمایشی</button></div><p id="local-result" role="status" aria-live="polite"></p></form>':'';
+  return item?shell(store,'<nav><a href="/shop/'+esc(key)+'">همه کالاها</a></nav><article><h1>'+esc(item.title)+'</h1><p class="price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p>'+local+'</article>',localCheckout):null;
  }
  const list=(await pool.query('SELECT * FROM commerce.public_list($1,$2)',[key,searchText(q)])).rows;
  return shell(store,'<section class="intro"><h1>'+esc(store.label)+'</h1><p>کالاهای منتشرشدهٔ این فروشگاه</p><form method="get"><label for="q">جست‌وجوی کالا</label><div><input id="q" name="q" maxlength="80" value="'+esc(q)+'"><button>جست‌وجو</button></div></form></section>'+

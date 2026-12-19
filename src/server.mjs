@@ -11,14 +11,17 @@ import { css,createOffer,listOffers,slugOk,storefront,CatalogError } from './cat
 
 import { adjust, InventoryError } from './inventory.mjs';
 
+import { makeDraft, expirationWorker, CheckoutError } from './checkout.mjs';
+
 const publicHome='<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>فروشگاه‌ساز ایران</title><body><main><h1>فروشگاه‌ساز ایران</h1><p>محیط توسعهٔ محلی</p><p>در این نسخه هنوز فروشگاه عمومی یا پرداخت فعال نیست.</p></main></body></html>';
 const sellerAssets=new Map([
  ['/seller',['text/html','seller.html']],
  ['/assets/seller.css',['text/css','seller.css']],
- ['/assets/seller.js',['text/javascript','seller.js']]
+ ['/assets/seller.js',['text/javascript','seller.js']],
+ ['/assets/checkout.js',['text/javascript','checkout.js']]
 ].map(([path,[type,file]])=>[path,[type,readFileSync(new URL('./assets/'+file,import.meta.url))]]));
 const cookieName='commerce_sid';
-const messages={invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.'};
+const messages={invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.'};
 class HttpError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(status,code)=>{throw new HttpError(status,code);};
 function reply(res,status,data){
@@ -46,9 +49,10 @@ function scopedPath(path){
  if(!m)return null;if(!uuid(m[1])||(m[2]&&!uuid(m[2])))stop(404,'missing');
  return {tenant:m[1],store:m[2]??null};
 }
-export function application(pool,{origin='http://127.0.0.1:8778', warn=console.error}={}){
+export function application(pool,{origin='http://127.0.0.1:8778', warn=console.error,localCheckout=false}={}){
  const expected=new URL(origin);
  const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
+ const buyerBudget=new LoginBudget({limit:30,window:10*60_000});
  let loginSlots=0;
  return createServer(async(req,res)=>{
   const requestId=randomUUID();res.setHeader('X-Request-Id',requestId);
@@ -72,9 +76,9 @@ export function application(pool,{origin='http://127.0.0.1:8778', warn=console.e
    if(req.method==='GET' && shop){
     const q=url.searchParams.get('q')??'';
     if(!slugOk(shop[1])||(shop[2]&&!slugOk(shop[2]))||q.length>80)stop(404,'missing');
-    const page=await storefront(pool,shop[1],shop[2],q);
+    const page=await storefront(pool,shop[1],shop[2],q,localCheckout);
     if(!page)stop(404,'missing');
-    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(page);
    }
    if(req.method==='GET' && path==='/health/live')return reply(res,200,{status:'ok'});
@@ -95,6 +99,13 @@ export function application(pool,{origin='http://127.0.0.1:8778', warn=console.e
      });
      setSession(res,raw,8*3600,expected.protocol==='https:');return reply(res,201,{status:'signed-in'});
     }finally{loginSlots--;}
+   }
+   const draft=/^\/api\/local-checkout\/([^/]+)\/products\/([^/]+)$/.exec(path);
+   if(req.method==='POST' && draft && localCheckout){
+    if(!slugOk(draft[1])||!slugOk(draft[2]))stop(404,'missing');
+    if(!buyerBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
+    const x=await makeDraft(pool,draft[1],draft[2],req.headers['x-guest-token'],req.headers['idempotency-key'],await body(req));
+    return reply(res,x.replayed?200:201,x);
    }
    const session=sessionCookie(req);
    if(req.method==='DELETE' && path==='/api/session'){
@@ -176,7 +187,7 @@ export function application(pool,{origin='http://127.0.0.1:8778', warn=console.e
    });
    return reply(res,200,data);
   }catch(e){
-   if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
+   if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError || e instanceof CheckoutError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
    warn(JSON.stringify({event:'request_failed',requestId}));
    if(!res.headersSent)reply(res,503,{code:'unavailable',message:messages.unavailable,requestId});
    else res.end();
@@ -186,9 +197,11 @@ export function application(pool,{origin='http://127.0.0.1:8778', warn=console.e
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
  const port=Number(process.env.PORT??8778);
  if(!Number.isInteger(port)||port<1024||port>65535)throw new Error('Invalid local port');
- const pool=poolFromEnv(),server=application(pool,{origin:'http://127.0.0.1:'+port});
+ const localCheckout=process.env.COMMERCE_ENABLE_LOCAL_CHECKOUT==='1';
+ const pool=poolFromEnv(),server=application(pool,{origin:'http://127.0.0.1:'+port,localCheckout});
+ const stopWorker=localCheckout?expirationWorker(pool):()=>{};
  server.requestTimeout=10000;
  server.headersTimeout=5000;
  server.listen(port,'127.0.0.1',()=>console.log('Listening on http://127.0.0.1:'+port));
- for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>server.close(()=>pool.end()));
+ for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{stopWorker();server.close(()=>pool.end());});
 }
