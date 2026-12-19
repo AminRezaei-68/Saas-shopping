@@ -13,6 +13,8 @@ import { adjust, InventoryError } from './inventory.mjs';
 
 import { makeDraft, expirationWorker, CheckoutError } from './checkout.mjs';
 
+import { overview,ReportError } from './reporting.mjs';
+
 const publicHome='<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>فروشگاه‌ساز ایران</title><body><main><h1>فروشگاه‌ساز ایران</h1><p>محیط توسعهٔ محلی</p><p>در این نسخه هنوز فروشگاه عمومی یا پرداخت فعال نیست.</p></main></body></html>';
 const sellerAssets=new Map([
  ['/seller',['text/html','seller.html']],
@@ -135,6 +137,14 @@ export function application(pool,{origin='http://127.0.0.1:8778', warn=console.e
     }
     return reply(res,200,stores.slice(0,50));
    }
+   const report=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/overview$/.exec(path);
+   if(req.method==='GET' && report){
+    if(!report.slice(1).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    return reply(res,200,await overview(pool,{actor,tenant:report[1],store:report[2]}));
+   }
    const stock=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/skus\/([^/]+)\/adjustments$/.exec(path);
    if(req.method==='POST' && stock){
     if(!stock.slice(1).every(uuid))stop(404,'missing');
@@ -187,7 +197,7 @@ export function application(pool,{origin='http://127.0.0.1:8778', warn=console.e
    });
    return reply(res,200,data);
   }catch(e){
-   if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError || e instanceof CheckoutError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
+   if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError || e instanceof CheckoutError || e instanceof ReportError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
    warn(JSON.stringify({event:'request_failed',requestId}));
    if(!res.headersSent)reply(res,503,{code:'unavailable',message:messages.unavailable,requestId});
    else res.end();

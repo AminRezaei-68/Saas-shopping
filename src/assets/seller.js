@@ -14,13 +14,32 @@ function list(el,items,render){
 function openWorkspace(signedIn){by('sign-in').hidden=signedIn;by('workspace').hidden=!signedIn;}
 async function loadOffers(){
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;
- if(!selected)return;
+ if(!selected){by('dashboard').hidden=true;return;}
  const chosen=selected;
  if(chosen.published){const a=document.createElement('a');a.textContent='مشاهدهٔ ویترین عمومی فروشگاه';a.href='/shop/'+encodeURIComponent(chosen.slug);goTo.append(a);}
  else goTo.textContent='ویترین این فروشگاه هنوز منتشر نشده است.';
- const offers=await request('/api/tenants/'+chosen.tenant+'/stores/'+chosen.id+'/offers');
+ const prefix='/api/tenants/'+chosen.tenant+'/stores/'+chosen.id;
+ const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
+ const [offers,stats]=await Promise.all([request(prefix+'/offers'),report]);
  if(selected?.id!==chosen.id)return;
  list(by('offers'),offers,x=>x.title+' • '+(label[x.state]??x.state));
+ by('dashboard').hidden=!stats;
+ if(!stats)return;
+ const fa=new Intl.NumberFormat('fa-IR');
+ const raw=BigInt(stats.inventory.catalog_valuation_irr), rem=raw%10n;
+ const worth=fa.format(raw/10n)+(rem?'٫'+fa.format(rem):'')+' تومان';
+ by('metrics').replaceChildren();
+ for(const [name,value] of [['موجودی فیزیکی',fa.format(BigInt(stats.inventory.on_hand))],['آزاد',fa.format(BigInt(stats.inventory.available))],['رزروشده',fa.format(BigInt(stats.inventory.reserved))],['ارزش موجودی به قیمت کاتالوگ',worth],['رزرو آزمایشی فعال',fa.format(BigInt(stats.drafts.open))]]){
+  const cell=document.createElement('span');cell.textContent=name+': '+value;by('metrics').append(cell);
+ }
+ const max=Math.max(1,...stats.daily.map(x=>Number(x.reservations)));
+ const localDay=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',month:'short',day:'numeric'});
+ by('draftTrend').replaceChildren();
+ for(const x of stats.daily){
+  const li=document.createElement('li'),m=document.createElement('meter'),title=document.createElement('span');
+  title.textContent=localDay.format(new Date(x.day+'T12:00:00Z'))+': '+fa.format(BigInt(x.reservations));
+  m.min=0;m.max=max;m.value=Number(x.reservations);m.setAttribute('aria-label',title.textContent);li.append(title,m);by('draftTrend').append(li);
+ }
 }
 async function load(){
  shops=await request('/api/me/stores');openWorkspace(true);

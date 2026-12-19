@@ -71,6 +71,8 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByLabel('رمز عبور',{exact:true}).fill(pw);
    await page.getByRole('button',{name:'ورود',exact:true}).click();
    await page.getByText('وارد حساب شدی.').waitFor();
+   await page.getByRole('heading',{name:'وضعیت فروشگاه',exact:true}).waitFor();
+   await page.getByText('فروش و وجه وصولی: به درگاه واقعی متصل نیست.').waitFor();
    await page.getByLabel('نام کالا',{exact:true}).fill('کتری مرورگر');
    await page.getByLabel('نشانی کالا',{exact:true}).fill('browser-kettle');
    await page.getByLabel('کد کالا',{exact:true}).fill('BR-55');
@@ -107,6 +109,16 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
  assert.equal((await admin.query('SELECT reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0].reserved,0);
  const regained=await reserve(aWon?guestB:guestA,randomUUID());assert.equal(regained.status,201);
+ const reportPath='/api/tenants/'+a+'/stores/'+store+'/overview';
+ assert.equal((await r(reportPath,'GET',foreignCookie)).status,404);
+ const rr=await r(reportPath,'GET',cookie);
+ assert.equal(rr.status,200);
+ const report=await rr.json();
+ assert.deepEqual(report.inventory,{sku_count:process.env.COMMERCE_BROWSER_TEST==='1'?'2':'1',on_hand:'1',reserved:'1',available:'0',catalog_valuation_irr:'17000005'});
+ assert.deepEqual(report.drafts,{created:'2',open:'1',expired:'1'});
+ assert.equal(report.daily.length,7);
+ assert.equal(report.daily.reduce((sum,z)=>sum+Number(z.reservations),0),2);
+ assert.deepEqual(report.sales,{status:'not_connected',grossIrr:null,netIrr:null,collectedIrr:null});
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   assert.equal((await update(1,'آماده‌سازی تست مرورگر',randomUUID())).status,201);
   const {chromium}=await import('playwright-core');
