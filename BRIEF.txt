@@ -1,0 +1,1889 @@
+# Project: Multi-Tenant E-Commerce SaaS Platform for Iran
+
+## 1. Role and Mission
+
+Act as a senior software architect, full-stack engineering lead, product manager, database architect, security engineer, DevOps engineer, and UI/UX designer.
+
+Your mission is to design and develop a production-grade, scalable, secure, and commercially viable multi-tenant e-commerce SaaS platform specifically for the Iranian market.
+
+The platform should combine relevant capabilities of Shopify, WooCommerce, Wix, Amazon Seller Central, and modern e-commerce management systems.
+
+This is NOT a simple online shop, a conventional marketplace, or a frontend demonstration.
+
+The objective is to build a centralized infrastructure that allows independent sellers to register, create and customize their own online stores, connect their own payment gateways, manage their business operations, and sell products through both cash and installment payment models.
+
+The platform owner must have centralized administrative control, reporting, compliance management, and operational visibility across the entire ecosystem.
+
+---
+
+## 2. Initial Research and Architecture
+
+Before starting implementation:
+
+- Analyze all business and technical requirements.
+- Identify missing requirements, contradictions, risks, and dependencies.
+- Research relevant Iranian and international competitors.
+- Evaluate existing open-source commerce engines and frameworks, including Medusa, Vendure, Saleor, and other suitable alternatives.
+- Compare building from scratch versus extending existing software.
+- Evaluate licensing, commercial usage restrictions, multi-tenancy, extensibility, security, payment integrations, theme systems, maintenance, and infrastructure requirements.
+- Identify components that can be reused instead of unnecessarily rebuilding existing functionality.
+- Recommend the most suitable architecture with documented reasoning and alternatives.
+- Estimate implementation complexity, development effort, infrastructure requirements, and operational costs.
+- Define a realistic MVP and long-term roadmap.
+
+Use current official documentation wherever possible.
+
+Do not assume that a framework supports a requirement without verification.
+
+If an existing repository is available, inspect its architecture, code, documentation, dependencies, and current state before making changes.
+
+Do not overwrite existing work.
+
+---
+
+## 3. Target Market and Localization
+
+The primary and initial target market is Iran.
+
+The primary language is Persian (Farsi).
+
+All user-facing interfaces must provide a native Persian experience, including:
+
+- Public storefronts
+- Seller dashboards
+- Super admin dashboards
+- Customer accounts
+- Checkout
+- Invoices
+- Notifications
+- Validation messages
+- Financial reports
+- Contracts and agreements
+- Product management
+- Administrative workflows
+
+Localization requirements:
+
+- Native RTL layouts
+- High-quality Persian typography
+- Persian search normalization
+- Support for Persian and Arabic character variations
+- Support for Persian and English numeric input
+- Jalali calendar presentation
+- Asia/Tehran timezone
+- Iranian mobile number validation
+- Iranian national ID validation
+- Iranian business identification
+- Iranian province and city selection
+- Iranian postal address structure
+- Iranian postal code validation
+
+English support may remain an architectural extension point but is not required for the initial release.
+
+### Currency
+
+The primary displayed currency is Iranian Toman.
+
+Use Iranian Rial as the canonical internal monetary unit unless a documented technical evaluation recommends a safer alternative.
+
+- Store monetary amounts as integers.
+- Never use floating-point arithmetic for financial calculations.
+- Explicitly distinguish Rial from Toman.
+- Implement centralized currency conversion utilities.
+- Each payment adapter must convert amounts into the exact unit required by its provider.
+- Create automated tests against tenfold currency conversion errors.
+- Store timestamps canonically and display them using the appropriate local timezone and calendar.
+
+---
+
+## 4. Platform Architecture and Multi-Tenancy
+
+The platform must support multiple independent sellers and stores using shared application infrastructure.
+
+Each seller must have independent:
+
+- Accounts
+- Staff members
+- Permissions
+- Store settings
+- Products and offers
+- Inventory
+- Customers
+- Orders
+- Financial records
+- Payment gateways
+- Installment plans
+- Themes
+- Branding
+- Domains
+- Reports
+- Subscription plans
+
+Design for multiple stores per seller, even if the initial MVP limits each seller to one store.
+
+Implement:
+
+- Tenant identification
+- Tenant resolution
+- Tenant-aware authentication
+- Tenant-aware authorization
+- Tenant-specific configuration
+- Tenant-specific data access
+- Strict tenant isolation
+- Secure cross-tenant administrative access
+
+Tenant isolation must be enforced at the backend and database access layers.
+
+Never rely on frontend filtering for security.
+
+Evaluate PostgreSQL Row-Level Security and other defense-in-depth mechanisms.
+
+Create automated tests for:
+
+- Cross-tenant data access
+- Cross-tenant modification
+- IDOR vulnerabilities
+- Privilege escalation
+- Unauthorized API operations
+- Tenant-aware caching
+- Tenant-aware background jobs
+- Tenant-aware media access
+
+No seller should be able to access another seller's private information by changing URLs, request parameters, API payloads, or resource identifiers.
+
+---
+
+## 5. User Roles and Access Control
+
+Implement granular role-based access control.
+
+### Platform Roles
+
+- Super Admin
+- Platform Administrator
+- Finance Administrator
+- Compliance Administrator
+- Support Agent
+- Catalog Administrator
+- Technical Administrator
+
+### Seller Roles
+
+- Store Owner
+- Store Manager
+- Sales Manager
+- Inventory Manager
+- Accountant
+- Customer Support Agent
+- Content Manager
+
+### Customer Roles
+
+- Registered Customer
+- Guest Customer
+
+Support configurable permissions and least-privilege access.
+
+Allow sellers to create staff accounts and assign permissions.
+
+Implement secure administrative impersonation for authorized support personnel.
+
+All impersonation sessions and sensitive administrative actions must be logged.
+
+Restrict sensitive operations during impersonation.
+
+---
+
+## 6. Seller Registration and Onboarding
+
+Implement a complete seller onboarding workflow.
+
+Required capabilities:
+
+- Seller registration
+- Mobile number verification
+- Email verification where applicable
+- Personal information
+- Business information
+- Identity verification and KYC
+- National ID or business registration information
+- Business license uploads
+- Enamad information where applicable
+- Seller agreement acceptance
+- Administrative review
+- Approval or rejection
+- Payment gateway configuration
+- Store name selection
+- Store URL selection
+- Theme selection
+- Store configuration
+- Store activation
+
+Suggested seller lifecycle:
+
+- Registered
+- Verification Pending
+- Documents Pending
+- Under Review
+- Approved
+- Active
+- Suspended
+- Rejected
+- Terminated
+
+The platform administrator must be able to manage seller accounts, request additional documents, suspend stores, and reactivate eligible sellers.
+
+Seller agreements must be versioned.
+
+Store acceptance records, timestamps, agreement versions, and legally appropriate evidence of acceptance.
+
+When agreements change, support requesting renewed acceptance.
+
+---
+
+## 7. Independent Storefronts and Domains
+
+Every seller must have an independent public-facing storefront.
+
+Support the following URL models:
+
+- platform.ir/shop/seller-name
+- seller-name.platform.ir
+- seller-domain.ir
+
+The architecture must support:
+
+- Platform URL paths
+- Seller subdomains
+- Custom domains
+- Domain ownership verification
+- SSL certificate management
+- Domain routing
+- SEO metadata
+- Canonical URLs
+- Sitemap generation
+- Robots.txt configuration
+- Responsive layouts
+
+Do not create a separate application deployment for every seller unless there is a documented architectural requirement.
+
+All stores should use shared infrastructure with independent tenant configuration.
+
+---
+
+## 8. Theme System and Store Builder
+
+Create a modular and extensible theme system.
+
+Each seller must be able to select a theme and customize their storefront without programming knowledge.
+
+Initially target approximately three professional, responsive, Persian RTL themes.
+
+Potential themes:
+
+- General Store
+- Electronics Store
+- Fashion or Minimal Store
+
+The exact initial themes should be selected during Phase Zero.
+
+Allow sellers to customize:
+
+- Store logo
+- Favicon
+- Primary and secondary colors
+- Typography
+- Homepage banners
+- Homepage sections
+- Section ordering
+- Navigation menus
+- Footer
+- Featured products
+- Featured categories
+- Product collections
+- Promotional sections
+- Contact information
+- About Us page
+- Store policies
+- Social media links
+
+Implement a section-based theme builder rather than a full unrestricted page builder during the MVP.
+
+Support:
+
+- Theme preview
+- Draft and published configurations
+- Theme versioning
+- Theme updates
+- Theme switching
+- Safe rollback
+- Reusable components
+- Mobile responsiveness
+- Accessibility
+- SEO compatibility
+
+Theme changes must not delete or corrupt store data.
+
+Do not allow arbitrary untrusted seller code execution.
+
+The platform administrator must be able to manage, publish, update, and disable themes.
+
+Prepare for future premium themes and a theme marketplace.
+
+---
+
+## 9. Product Catalog and Category Management
+
+Implement a centralized global category system managed by the platform administrator.
+
+Support:
+
+- Hierarchical categories
+- Subcategories
+- Brands
+- Category-specific attributes
+- Attribute templates
+- Product specifications
+- Product variants
+- SKUs
+- Barcodes
+- Product tags
+- Product status
+- Product moderation
+
+Sellers should select appropriate categories when creating products.
+
+Sellers must not be able to modify the global category structure without authorization.
+
+Allow sellers to request new categories.
+
+Allow sellers to create their own collections and merchandising groups, such as:
+
+- New Products
+- Special Offers
+- Best Sellers
+- Installment Products
+- Seasonal Products
+- Discounted Products
+
+These collections must remain independent from the centralized category taxonomy.
+
+### Master Product and Seller Offer Architecture
+
+Evaluate and design a two-layer product architecture:
+
+**Master Product**
+
+Represents the standardized product identity:
+
+- Brand
+- Model
+- Manufacturer
+- Category
+- Standard specifications
+- Common product identifiers
+
+**Seller Offer**
+
+Represents seller-specific commercial information:
+
+- Seller
+- Selling price
+- Purchase cost
+- Inventory
+- Warranty
+- Product condition
+- Seller description
+- Shipping conditions
+- Cash payment options
+- Installment payment options
+- Seller-specific images
+
+Multiple sellers may sell the same master product through independent offers.
+
+Sellers must also be able to create unique products that do not yet exist in the master catalog.
+
+Do not automatically merge products based only on similar names or images.
+
+Design the catalog to support future:
+
+- Cross-seller product comparison
+- Price comparison
+- Cash versus installment comparison
+- Centralized marketplace
+- Product intelligence
+- Standardized product analytics
+
+---
+
+## 10. Media Storage and Image Deduplication
+
+Implement a centralized, secure, and scalable media management system.
+
+Product images must initially be stored in persistent server-side local filesystem storage.
+
+Do not use browser localStorage for product image persistence.
+
+### Image Deduplication
+
+When an image is uploaded:
+
+1. Validate the file.
+2. Calculate its SHA-256 hash.
+3. Check whether an identical physical file already exists.
+4. If it exists, reuse the physical file.
+5. Otherwise, store the new file.
+6. Create an independent tenant-specific media reference.
+
+If multiple sellers upload the same image, store only one physical copy where appropriate.
+
+Each seller must maintain independent ownership and usage references.
+
+Deleting an image from one seller's account must not remove images used by other sellers.
+
+Implement safe reference counting or an equivalent garbage collection mechanism.
+
+Handle concurrent uploads safely and prevent duplicate physical storage caused by race conditions.
+
+Additional requirements:
+
+- File signature validation
+- MIME type validation
+- File size limits
+- Image dimension limits
+- Secure filenames
+- EXIF removal
+- Image compression
+- WebP generation
+- Thumbnail generation
+- Protection against malicious uploads
+- Protection against decompression bombs
+- Media usage tracking
+- Storage quota management
+- Secure private document storage
+
+Evaluate perceptual hashing for near-duplicate detection.
+
+Do not automatically merge or delete visually similar images.
+
+Avoid exposing whether another tenant has uploaded a particular file.
+
+Keep private identity documents and sensitive files separate from public product media.
+
+Design a storage abstraction that supports:
+
+- Local filesystem
+- MinIO
+- S3-compatible object storage
+- Future CDN integration
+
+Storage migration must not require rewriting the business logic.
+
+---
+
+## 11. Product and Inventory Management
+
+Each seller must have comprehensive product and inventory management capabilities.
+
+Support:
+
+- Product creation and editing
+- Draft and published products
+- Product activation and deactivation
+- Product variants
+- SKU-level pricing
+- SKU-level inventory
+- Purchase cost
+- Cash price
+- Installment price
+- Discounts
+- Product images
+- Product descriptions
+- Specifications
+- Warranty information
+- Product import and export
+- Bulk editing
+- Excel and CSV imports
+
+Inventory management must support:
+
+- Physical stock
+- Available stock
+- Reserved stock
+- Stock movements
+- Stock adjustments
+- Inventory history
+- Low-stock thresholds
+- Out-of-stock notifications
+- Inventory valuation
+- Supplier management
+- Purchase orders
+- Incoming stock
+- Returned products
+- Damaged stock
+- Future multi-warehouse support
+
+Prevent overselling through transactional inventory reservations and concurrency-safe operations.
+
+Implement inventory reservation expiration and release mechanisms.
+
+Provide replenishment recommendations based on:
+
+- Sales velocity
+- Current stock
+- Reserved stock
+- Incoming stock
+- Supplier lead time
+- Configurable safety stock
+- Historical demand
+
+Distinguish between actual inventory and estimated replenishment recommendations.
+
+---
+
+## 12. Public E-Commerce Functionality
+
+Each storefront must provide the standard functionality expected from a professional online store.
+
+Required capabilities:
+
+- Homepage
+- Product listings
+- Product detail pages
+- Categories
+- Product collections
+- Product search
+- Product filtering
+- Product sorting
+- Shopping cart
+- Guest checkout
+- Registered customer checkout
+- Customer registration
+- Customer login
+- Customer profile
+- Address management
+- Wishlist
+- Order history
+- Order tracking
+- Product reviews and ratings
+- Coupons
+- Discount codes
+- Promotional campaigns
+- Shipping options
+- Shipping cost calculation
+- Payment method selection
+- Cash purchase
+- Installment purchase
+- Invoice generation
+- Cancellation requests
+- Return requests
+- Customer support
+- Contact pages
+- Store policies
+
+Implement appropriate SEO, performance optimization, accessibility, and responsive design.
+
+Prepare for future marketing integrations, abandoned-cart recovery, and customer loyalty programs.
+
+---
+
+## 13. Order Management
+
+Implement a complete order lifecycle.
+
+Support:
+
+- Shopping cart
+- Checkout
+- Order creation
+- Inventory reservation
+- Payment initiation
+- Payment verification
+- Order confirmation
+- Processing
+- Packaging
+- Shipment
+- Delivery
+- Cancellation
+- Returns
+- Refunds
+- Dispute handling
+
+Use explicit state machines for orders, payments, fulfillment, and returns.
+
+Maintain historical snapshots of:
+
+- Product information
+- Product prices
+- Purchase costs
+- Discounts
+- Taxes
+- Shipping costs
+- Payment conditions
+- Installment terms
+
+Historical financial records must not change when product prices or configurations are updated.
+
+Support partial refunds and partial fulfillment where appropriate.
+
+Create auditable records for order and financial state changes.
+
+---
+
+## 14. Independent Seller Payment Gateways
+
+Every seller must be able to connect their own payment gateway and merchant account.
+
+The default business model should allow customer payments to be settled directly to the seller's own merchant account, subject to provider capabilities and Iranian regulations.
+
+The platform should not unnecessarily receive or hold seller sales proceeds.
+
+The platform must record and reconcile transactions and payment statuses.
+
+### Extremely Simple Seller Configuration
+
+The intended seller experience is:
+
+1. Select a payment gateway provider.
+2. Enter their Merchant ID, API Key, or Access Token.
+3. Validate the configuration where supported.
+4. Save and activate the gateway.
+
+No programming knowledge should be required.
+
+Sellers must not be required to manually implement:
+
+- Payment callbacks
+- Payment verification
+- Webhooks
+- API integrations
+- Payment routing
+- Transaction reconciliation
+
+The platform must automatically handle these operations.
+
+If a provider requires additional merchant credentials, terminal information, domain registration, or onboarding steps, expose only the minimum required fields.
+
+Provide clear Persian instructions.
+
+### Iranian Payment Providers
+
+Research the current official APIs and merchant requirements of:
+
+- Zarinpal
+- Zibal
+- IDPay
+- PayPing
+- Behpardakht Mellat
+- Saman Electronic Payment
+- Sadad
+
+Initially prioritize Zarinpal and Zibal, subject to current technical, commercial, and regulatory feasibility.
+
+Do not assume that every provider supports single-key authentication.
+
+Create a provider comparison matrix covering:
+
+- Required credentials
+- Authentication method
+- Merchant onboarding
+- Domain restrictions
+- Callback URL requirements
+- Sandbox availability
+- Currency units
+- Payment initiation
+- Payment verification
+- Refund support
+- Reconciliation
+- Direct seller settlement
+- Multi-tenant compatibility
+- Regulatory restrictions
+
+### Payment Adapter Architecture
+
+Implement a centralized payment engine with independent provider adapters.
+
+Each adapter should implement a standardized interface for supported operations:
+
+- Configuration schema
+- Credential validation
+- Payment creation
+- Payment verification
+- Callback handling
+- Webhook handling
+- Transaction status
+- Refunds
+- Reconciliation
+- Error normalization
+
+Provider-specific requirements must remain isolated within their adapters.
+
+The seller configuration UI should be generated from the provider configuration schema.
+
+Adding a new payment provider must not require rewriting the order management system or storefront architecture.
+
+### Multiple Gateways per Seller
+
+Allow sellers to configure multiple payment gateways.
+
+Support:
+
+- Default payment gateway
+- Alternative payment gateways
+- Gateway activation and deactivation
+- Gateway priority
+- Gateway health status
+- Gateway-specific transaction reports
+
+Prevent duplicate payments during retries and gateway switching.
+
+The platform administrator must be able to enable or disable payment providers globally.
+
+### Payment Security
+
+Requirements:
+
+- Encrypted credential storage
+- Tenant-specific credential isolation
+- Masked credentials in dashboards
+- No plaintext credential exposure
+- No credentials in application logs
+- No credentials in frontend bundles
+- Secure credential rotation
+- Server-side payment verification
+- Callback and webhook validation
+- Idempotency
+- Replay protection
+- Duplicate payment prevention
+- Transaction reconciliation
+- Audit logging
+
+The platform owner must be able to monitor payment operations without needing to view raw seller API keys.
+
+Never store raw payment card data.
+
+---
+
+## 15. Cash and Installment Sales
+
+The platform must support both cash and installment sales.
+
+Installment functionality must be a dedicated financial module, not a superficial modification of cash checkout.
+
+Sellers must be able to create multiple configurable installment plans.
+
+Each plan may define:
+
+- Eligible products
+- Cash price
+- Installment price
+- Down payment
+- Number of installments
+- Payment intervals
+- Financing calculation method
+- Eligibility requirements
+- Required documents
+- Guarantees
+- Approval workflows
+- Early settlement rules
+- Legally permitted late-payment policies
+
+Support installment plans at store, product, or product-group level.
+
+Display transparent cash and installment comparisons to customers, including:
+
+- Cash price
+- Down payment
+- Number of installments
+- Amount of each installment
+- Total installment price
+- Total financing cost
+- Payment schedule
+- Required documents
+- Terms and conditions
+
+### Installment Workflow
+
+Support:
+
+- Installment applications
+- Document submission
+- Identity verification
+- Seller review
+- Approval or rejection
+- Contract acceptance
+- Down payment
+- Payment schedule generation
+- Due dates
+- Partial payments
+- Outstanding balances
+- Overdue installments
+- Payment reminders
+- Installment reconciliation
+- Early settlement
+- Customer installment history
+- Seller receivables reports
+
+Evaluate Iran-specific requirements for:
+
+- Sayadi checks
+- Promissory notes
+- Guarantors
+- Credit assessment
+- Document verification
+- Installment agreements
+- Legally permitted financing charges
+
+### Financing Models
+
+Design the architecture for:
+
+1. Seller-funded installment sales
+2. Third-party financing providers
+3. Potential future platform-funded financing
+
+Initially prioritize seller-funded installment sales.
+
+Platform-funded financing must remain disabled until legal, financial, and regulatory requirements are reviewed and explicitly approved.
+
+Separate:
+
+- Order totals
+- Collected payments
+- Outstanding receivables
+- Financing charges
+- Refunds
+- Accounting revenue
+- Cash flow
+
+Do not treat all installment contract values as collected cash.
+
+---
+
+## 16. Seller Dashboard and Business Intelligence
+
+Create a professional Persian RTL seller dashboard with real database-backed analytics.
+
+The dashboard should help sellers manage and improve their businesses, not merely display order counts.
+
+### Financial Reports
+
+- Daily sales
+- Weekly sales
+- Monthly sales
+- Yearly sales
+- Custom date ranges
+- Gross sales
+- Net sales
+- Cash sales
+- Installment sales
+- Collected payments
+- Outstanding receivables
+- Overdue installments
+- Refunds
+- Discounts
+- Gross profit
+- Purchase costs
+- Recorded operating expenses
+- Net profit where sufficient expense data exists
+- Average order value
+
+### Product Analytics
+
+- Best-selling products
+- Slow-moving products
+- Products with no sales
+- Most profitable products
+- Least profitable products
+- Product sales trends
+- Category performance
+- SKU performance
+
+### Inventory Analytics
+
+- Current inventory
+- Available inventory
+- Reserved inventory
+- Low-stock products
+- Out-of-stock products
+- Inventory valuation
+- Inventory turnover
+- Dead stock
+- Replenishment requirements
+- Estimated days of remaining stock
+
+### Customer and Marketing Analytics
+
+- Customer counts
+- New customers
+- Returning customers
+- Customer purchase history
+- Customer lifetime value where sufficient data exists
+- Store visits
+- Conversion rates where tracking is available
+- Abandoned carts
+- Coupon performance
+- Campaign performance
+
+Support:
+
+- Charts
+- Date filtering
+- Comparison periods
+- Sorting
+- Search
+- Drill-down reports
+- CSV exports
+- Excel exports
+
+Clearly define every financial metric and calculation.
+
+Calculate historical product profit using the appropriate cost basis and recorded transaction data.
+
+Do not present fabricated analytics as real data.
+
+---
+
+## 17. Super Admin Dashboard
+
+Create a centralized administrative dashboard for the platform owner.
+
+The Super Admin must have authorized access to:
+
+- All sellers
+- All stores
+- All seller staff accounts
+- All products and offers
+- All inventory reports
+- All orders
+- All payment records
+- All installment reports
+- All seller agreements
+- All subscription records
+- All compliance reports
+- All customer complaints
+- All operational reports
+
+### Platform Overview
+
+Display:
+
+- Total registered sellers
+- Active sellers
+- Suspended sellers
+- Pending seller approvals
+- Total stores
+- Total products
+- Total orders
+- Total platform GMV
+- Cash sales
+- Installment sales
+- Collected payments
+- Outstanding receivables
+- Platform subscription revenue
+- Platform commission revenue
+- Actual platform revenue
+- Low-stock products across sellers
+- Replenishment requirements across sellers
+- Seller growth
+- Subscription renewals
+- Payment failures
+- Compliance alerts
+
+Clearly distinguish seller sales volume and platform GMV from actual platform revenue.
+
+### Seller Drill-Down
+
+The administrator must be able to select a specific seller or store and inspect:
+
+- Seller profile
+- Store configuration
+- Products
+- Inventory
+- Orders
+- Financial reports
+- Payment transactions
+- Installment contracts
+- Receivables
+- Subscription status
+- Agreement acceptance
+- Compliance history
+- Staff accounts
+- Audit logs
+
+Support seller comparison and platform-wide reports.
+
+### Administrative Management
+
+Support:
+
+- Seller approval and rejection
+- Store suspension and reactivation
+- Product suspension
+- Category management
+- Brand management
+- Master catalog management
+- Theme management
+- Payment provider management
+- Subscription management
+- Contract management
+- Customer complaint management
+- Compliance management
+- Audit logs
+- System configuration
+- Operational monitoring
+
+Implement secure administrative impersonation with audit logging.
+
+Sensitive information must remain protected even from administrators who do not require access.
+
+---
+
+## 18. Customer Accounts and Support
+
+Provide a Persian customer account area.
+
+Support:
+
+- Profile management
+- Address management
+- Order history
+- Order tracking
+- Invoices
+- Payment history
+- Installment applications
+- Installment schedules
+- Upcoming payments
+- Outstanding balances
+- Overdue payments
+- Wishlist
+- Return requests
+- Refund requests
+- Support tickets
+- Product reports
+- Seller complaints
+
+Define customer identity and account scope during Phase Zero.
+
+Evaluate platform-wide customer accounts versus store-specific accounts.
+
+Regardless of the identity model, sellers must not gain unauthorized access to customer activity in other stores.
+
+---
+
+## 19. Shipping and Fulfillment
+
+Design a configurable shipping architecture suitable for Iran.
+
+Evaluate support for:
+
+- National postal services
+- Tipax
+- Local courier delivery
+- Seller-managed delivery
+- In-store pickup
+- Custom shipping providers
+
+Support:
+
+- Province and city-based shipping rules
+- Weight-based shipping costs
+- Order-value-based shipping costs
+- Free shipping conditions
+- Shipping zones
+- Tracking numbers
+- Shipment status
+- Estimated delivery
+- Seller-specific shipping settings
+
+Create a shipping provider abstraction for future integrations.
+
+Do not claim integration availability without verifying provider APIs and commercial requirements.
+
+---
+
+## 20. Notifications
+
+Implement a centralized notification system.
+
+Support:
+
+- SMS
+- Email
+- In-app notifications
+- Future push notifications
+
+Use configurable provider adapters.
+
+Evaluate Iranian SMS providers and their current APIs.
+
+Notification events should include:
+
+- Account verification
+- Seller approval
+- New orders
+- Successful payments
+- Failed payments
+- Shipment updates
+- Order cancellation
+- Refunds
+- Upcoming installments
+- Overdue installments
+- Low-stock alerts
+- Subscription renewals
+- Agreement updates
+- Compliance warnings
+
+Support notification templates, preferences, retry policies, delivery logs, and background processing.
+
+---
+
+## 21. Seller Contracts, Compliance, and Legal Protection
+
+Design a comprehensive seller compliance and legal management module suitable for Iran.
+
+The intended initial business model is a SaaS store-building and management platform rather than a direct seller of goods or a financing provider.
+
+However, do not assume that this business model or contractual disclaimers automatically eliminate platform liability.
+
+Research current applicable Iranian requirements regarding:
+
+- E-commerce
+- Consumer protection
+- Prohibited goods
+- Restricted goods
+- Business licensing
+- Enamad
+- Payment gateways
+- Taxation
+- Privacy and data protection
+- Installment sales
+- Intellectual property
+- Seller responsibilities
+- Platform responsibilities
+
+### Seller Agreement
+
+Prepare a proposed seller agreement structure for qualified legal review.
+
+Cover:
+
+- Seller identity
+- Business eligibility
+- Lawful products
+- Product authenticity
+- Product descriptions
+- Intellectual property
+- Image ownership and usage rights
+- Pricing accuracy
+- Shipping responsibilities
+- Warranty obligations
+- Returns and refunds
+- Customer complaints
+- Tax responsibilities
+- Payment gateway responsibilities
+- Installment financing responsibilities
+- Data protection
+- Subscription fees
+- Optional commissions
+- Prohibited activities
+- Store suspension
+- Product removal
+- Account termination
+- Dispute resolution
+- Agreement versioning
+
+### Compliance Management
+
+Implement:
+
+- Seller identity verification
+- Document review
+- Versioned seller agreements
+- Prohibited product categories
+- Restricted product rules
+- Configurable product moderation
+- Risk-based review workflows
+- Customer reporting
+- Illegal product reports
+- Intellectual property complaints
+- Complaint investigation
+- Evidence preservation
+- Product takedown
+- Seller warnings
+- Temporary suspension
+- Permanent account termination
+- Appeal workflows
+- Audit logs
+- Configurable data retention
+
+The platform must have practical mechanisms to respond to illegal listings and seller misconduct.
+
+Do not claim that assigning responsibility to sellers in a contract is sufficient legal protection.
+
+Final legal documents and regulated business decisions must be reviewed by qualified Iranian legal professionals before commercial launch.
+
+---
+
+## 22. Platform Revenue and Seller Subscription Management
+
+Design a configurable SaaS subscription system.
+
+Potential revenue models:
+
+- Monthly subscriptions
+- Annual subscriptions
+- Store setup fees
+- Premium themes
+- Advanced analytics
+- Additional storage
+- Additional staff accounts
+- Additional stores
+- Custom domain features
+- API access
+- Optional transaction commissions
+- Future premium modules
+
+Support:
+
+- Free trials
+- Configurable plans
+- Feature entitlements
+- Product limits
+- Storage limits
+- Staff account limits
+- Store limits
+- Subscription invoices
+- Renewals
+- Upgrades
+- Downgrades
+- Grace periods
+- Cancellation
+- Subscription payment history
+
+Plan definitions, prices, limits, and entitlements must be configurable by the administrator rather than hardcoded.
+
+Define subscription expiration behavior without causing unintended data loss.
+
+Keep platform subscription revenue separate from seller sales revenue.
+
+Do not implement automatic commission deductions unless the selected payment provider supports a compliant mechanism.
+
+---
+
+## 23. Technical Architecture
+
+Evaluate the following proposed technology stack:
+
+- Next.js
+- TypeScript
+- Tailwind CSS
+- shadcn/ui
+- NestJS
+- PostgreSQL
+- Prisma
+- Redis
+- BullMQ
+- Sharp
+- Persistent local filesystem storage
+- MinIO or S3-compatible storage
+- PostgreSQL Full-Text Search
+- Meilisearch where justified
+- Docker Compose
+- Nginx or Traefik
+- OpenAPI / Swagger
+- Jest or Vitest
+- Playwright
+- GitHub Actions
+- OpenTelemetry
+
+This stack is a proposal, not a mandatory final decision.
+
+Compare it with existing commerce frameworks and alternative architectures.
+
+Prefer a modular monolith for the initial implementation unless a different architecture has a clear and documented advantage.
+
+Avoid premature microservices and unnecessary infrastructure complexity.
+
+Maintain explicit module boundaries and prepare for future module extraction.
+
+Suggested modules:
+
+- Identity and Access Management
+- Tenant Management
+- Seller Management
+- Store Management
+- Theme Management
+- Catalog
+- Product Offers
+- Media
+- Inventory
+- Suppliers
+- Customers
+- Shopping Cart
+- Orders
+- Payments
+- Installments
+- Shipping
+- Promotions
+- Notifications
+- Analytics
+- Billing
+- Compliance
+- Audit
+- Administration
+
+Evaluate a monorepo structure for shared types, UI components, and application packages.
+
+---
+
+## 24. UI/UX Requirements
+
+The platform must have a professional, modern, clean, and consistent user interface.
+
+Create distinct interfaces for:
+
+1. Public storefronts
+2. Seller dashboard
+3. Super admin dashboard
+4. Customer account area
+
+Requirements:
+
+- Native Persian RTL design
+- Responsive layouts
+- Desktop and mobile support
+- Consistent design system
+- Accessible components
+- Reusable UI components
+- Clear navigation
+- Professional data tables
+- Charts and reporting interfaces
+- Loading states
+- Empty states
+- Error states
+- Form validation
+- Confirmation dialogs for sensitive operations
+- Clear Persian user instructions
+
+Create wireframes and user journeys before full frontend implementation.
+
+Avoid generic placeholder dashboards that do not reflect actual business workflows.
+
+The payment gateway configuration experience must remain simple enough for a non-technical seller.
+
+---
+
+## 25. Security, Privacy, and Reliability
+
+Security is a first-class requirement.
+
+Include:
+
+- Secure authentication
+- Granular authorization
+- Multi-factor authentication for privileged users
+- Secure session management
+- Password hashing
+- OTP rate limiting
+- Tenant isolation
+- API rate limiting
+- Input validation
+- CSRF protection
+- XSS protection
+- SQL injection protection
+- IDOR prevention
+- Secure secret management
+- Encryption of sensitive data
+- Secure file uploads
+- Payment security
+- Audit logging
+- Dependency scanning
+- Security testing
+- Backup and restore
+- Disaster recovery
+- Data privacy
+- Configurable data retention
+
+Protect identity documents, payment credentials, customer information, and financial records.
+
+Do not expose production credentials in repositories, frontend bundles, logs, or documentation.
+
+Use least-privilege infrastructure permissions.
+
+Implement automated tenant isolation tests.
+
+Perform a security threat-modeling exercise before production deployment.
+
+---
+
+## 26. Infrastructure Requirements for Iran
+
+Evaluate infrastructure suitable for operating an Iranian commercial platform.
+
+Consider:
+
+- Domestic hosting options
+- International service accessibility
+- Internet connectivity restrictions
+- External API availability
+- Self-hosted alternatives
+- Local media storage
+- Database backups
+- Media backups
+- Off-site backup options
+- Disaster recovery
+- Dependency availability
+- Payment callback reliability
+- SMS delivery reliability
+- Domain management
+- SSL certificate management
+
+Avoid unnecessary dependencies on external services that may be inaccessible from Iran.
+
+Prefer self-hostable and replaceable infrastructure components.
+
+Ensure the system can operate without mandatory dependency on inaccessible international SaaS services.
+
+Provide:
+
+- Local development environment
+- Staging environment
+- Production environment
+- Docker-based deployment
+- Environment configuration templates
+- Health checks
+- Structured logging
+- Error monitoring
+- Performance monitoring
+- Backup automation
+- Tested restore procedures
+- Deployment rollback procedures
+
+Estimate infrastructure costs for different seller counts, traffic levels, order volumes, and image storage requirements.
+
+Clearly document assumptions used in these estimates.
+
+---
+
+## 27. Future Extensibility
+
+Prepare the architecture for future capabilities without implementing all of them during the MVP.
+
+Potential future modules:
+
+- Centralized opt-in marketplace
+- Cross-seller product comparison
+- Cash versus installment comparison
+- External financing providers
+- AI-powered inventory recommendations
+- AI-powered pricing recommendations
+- Intelligent sales forecasting
+- Automated replenishment suggestions
+- Accounting integrations
+- Iranian tax system integrations
+- POS integrations
+- Multiple warehouses
+- Supplier portals
+- Public APIs
+- Webhooks
+- Mobile applications
+- Marketing automation
+- Customer loyalty programs
+- Advanced search
+- Premium theme marketplace
+- Plugin and extension ecosystem
+
+The centralized marketplace should be optional for sellers.
+
+Document the architectural extension points and dependencies.
+
+Do not introduce unnecessary MVP complexity for speculative future features.
+
+---
+
+## 28. Phase Zero — Required Research and Documentation
+
+The first assignment is Phase Zero only.
+
+Do not start full application implementation before Phase Zero has been reviewed and approved.
+
+Create a comprehensive documentation structure in the project repository.
+
+Required documents:
+
+- PROJECT_VISION.md
+- REQUIREMENTS.md
+- PRD.md
+- COMPETITOR_ANALYSIS.md
+- BUILD_VS_BUY.md
+- ARCHITECTURE.md
+- DATABASE_DESIGN.md
+- ERD.md
+- TENANCY_MODEL.md
+- SECURITY_MODEL.md
+- PAYMENT_ARCHITECTURE.md
+- PAYMENT_ADAPTER_SPECIFICATION.md
+- IRAN_PAYMENT_PROVIDER_COMPARISON.md
+- SELLER_PAYMENT_ONBOARDING_FLOW.md
+- INSTALLMENT_ENGINE.md
+- THEME_SYSTEM.md
+- MEDIA_STORAGE.md
+- INVENTORY_MANAGEMENT.md
+- ANALYTICS_SPECIFICATION.md
+- COMPLIANCE_AND_LEGAL.md
+- IRAN_COMPLIANCE_REQUIREMENTS.md
+- IRAN_MARKET_REQUIREMENTS.md
+- PERSIAN_LOCALIZATION_SPECIFICATION.md
+- API_DESIGN.md
+- UI_UX_SPECIFICATION.md
+- TESTING_STRATEGY.md
+- DEPLOYMENT_STRATEGY.md
+- INFRASTRUCTURE_COST_ESTIMATE.md
+- ROADMAP.md
+- BACKLOG.md
+- RISK_REGISTER.md
+- DECISION_LOG.md
+- PROJECT_STATUS.md
+
+Related documents may be consolidated if doing so improves maintainability and avoids unnecessary duplication.
+
+Include:
+
+- System architecture diagrams
+- Module dependency diagrams
+- Data flow diagrams
+- Database relationships
+- ER diagrams
+- State machines
+- User journeys
+- Permission matrices
+- Seller onboarding flows
+- Payment flows
+- Installment workflows
+- Inventory workflows
+- UI wireframes
+- Security boundaries
+- Infrastructure diagrams
+
+Use Mermaid diagrams where appropriate.
+
+Create a requirements traceability matrix mapping every business requirement to:
+
+- Requirement ID
+- Responsible module
+- Implementation phase
+- Priority
+- Dependencies
+- Acceptance criteria
+- Automated tests
+- Implementation status
+
+Maintain a clear distinction between verified facts, assumptions, recommendations, and unresolved questions.
+
+---
+
+## 29. Implementation Roadmap
+
+Organize development into the following phases.
+
+### Phase 0 — Discovery and Architecture
+
+- Requirements analysis
+- Competitor research
+- Framework evaluation
+- Build versus buy analysis
+- Technical architecture
+- Database architecture
+- Security model
+- Payment provider research
+- Legal and compliance research
+- UI/UX planning
+- MVP definition
+- Infrastructure planning
+- Implementation roadmap
+
+### Phase 1 — Core Infrastructure
+
+- Repository structure
+- Development environment
+- Database
+- Authentication
+- Authorization
+- Multi-tenancy
+- Tenant isolation
+- Audit logging
+- Testing infrastructure
+- CI/CD foundations
+
+### Phase 2 — Seller Management
+
+- Seller registration
+- Identity verification
+- Business documents
+- Seller agreements
+- Administrative approval
+- Seller accounts
+- Staff accounts
+- Store configuration
+
+### Phase 3 — Catalog, Media, and Inventory
+
+- Global categories
+- Brands
+- Product catalog
+- Master products
+- Seller offers
+- Product variants
+- SKUs
+- Image upload
+- Image deduplication
+- Inventory management
+- Stock movements
+- Product imports
+
+### Phase 4 — Storefront and Themes
+
+- Public storefronts
+- Theme engine
+- Initial themes
+- Theme customization
+- Product pages
+- Search
+- Filters
+- Store navigation
+- Domain routing
+- SEO
+
+### Phase 5 — Orders and Cash Payments
+
+- Shopping cart
+- Checkout
+- Orders
+- Inventory reservations
+- Payment engine
+- Iranian payment adapters
+- Simple seller gateway configuration
+- Payment verification
+- Shipping
+- Invoices
+- Returns and refunds
+
+### Phase 6 — Installment Engine
+
+- Installment plans
+- Installment applications
+- Approval workflows
+- Contract acceptance
+- Down payments
+- Payment schedules
+- Receivables
+- Payment reminders
+- Overdue installments
+- Installment reports
+
+### Phase 7 — Dashboards and Analytics
+
+- Seller dashboard
+- Financial reporting
+- Sales analytics
+- Product analytics
+- Inventory analytics
+- Replenishment recommendations
+- Super admin dashboard
+- Seller drill-down
+- Reporting exports
+
+### Phase 8 — Billing and Compliance
+
+- Seller subscriptions
+- Plan management
+- Feature entitlements
+- Platform billing
+- Product moderation
+- Complaint management
+- Advanced compliance workflows
+
+### Phase 9 — Production Readiness
+
+- Security hardening
+- Tenant isolation verification
+- Integration testing
+- End-to-end testing
+- Performance testing
+- Load testing
+- Backup and restore testing
+- Monitoring
+- Deployment procedures
+- Legal readiness review
+- Controlled pilot launch
+
+### Phase 10 — Advanced Features
+
+- Centralized marketplace
+- Cross-seller comparison
+- Advanced analytics
+- AI capabilities
+- External financing integrations
+- Accounting integrations
+- Advanced inventory management
+- Mobile applications
+- API ecosystem
+
+Security, tenant isolation, essential compliance, and audit logging must be implemented from the earliest relevant phases.
+
+Do not postpone essential legal and security controls until the final phases.
+
+For every phase, define:
+
+- Objectives
+- Scope
+- Dependencies
+- Deliverables
+- Technical tasks
+- Acceptance criteria
+- Automated tests
+- Estimated effort
+- Risks
+- Definition of Done
+
+---
+
+## 30. Development and Git Workflow
+
+Follow a disciplined software engineering process.
+
+Requirements:
+
+- Use version control.
+- Use separate working branches for implementation phases.
+- Create meaningful commits.
+- Keep documentation synchronized with implementation.
+- Maintain a continuously updated project status report.
+- Use database migrations.
+- Maintain automated tests.
+- Document architectural decisions.
+- Record known issues and technical debt.
+- Report incomplete functionality.
+- Avoid unnecessary dependencies.
+- Avoid unnecessary code duplication.
+- Avoid hardcoded business rules that should be configurable.
+
+Do not:
+
+- Build a superficial demo instead of a real application.
+- Hardcode sellers, products, orders, or analytics.
+- Use mock APIs as completed production integrations.
+- Present fabricated financial reports as real data.
+- Claim features are complete without verification.
+- Overwrite existing repositories or code without authorization.
+- Merge into the main branch without explicit approval.
+- Deploy to production without explicit approval.
+- Activate real payments without explicit approval.
+- Activate real financing without explicit approval.
+- Purchase paid services without explicit approval.
+
+Clearly distinguish:
+
+- Production functionality
+- Sandbox functionality
+- Development seed data
+- Mock integrations
+- Incomplete functionality
+- Future planned features
+
+---
+
+## 31. Testing and Acceptance Criteria
+
+Create comprehensive automated tests for all critical workflows.
+
+Required test areas:
+
+- Seller registration
+- Seller approval
+- Agreement acceptance
+- Tenant isolation
+- Role permissions
+- Product management
+- Product variants
+- Image deduplication
+- Concurrent image uploads
+- Safe media deletion
+- Inventory reservations
+- Concurrent checkout
+- Overselling prevention
+- Order lifecycle
+- Payment initiation
+- Payment verification
+- Duplicate callbacks
+- Payment retries
+- Currency conversion
+- Gateway switching
+- Refunds
+- Installment calculations
+- Payment schedules
+- Partial installment payments
+- Overdue receivables
+- Historical financial accuracy
+- Dashboard metric calculations
+- Subscription limits
+- Administrative impersonation
+- Product moderation
+- Store suspension
+- Backup and restore
+
+Test critical workflows using multiple independent tenants.
+
+Test Persian RTL interfaces on desktop and mobile.
+
+A feature is not complete until its acceptance criteria are satisfied and verification results are documented.
+
+---
+
+## 32. Phase Zero Final Report and Approval Gate
+
+At the end of Phase Zero, provide a comprehensive report in Persian for the project owner.
+
+The report must contain:
+
+1. Executive summary
+2. Understanding of the business model
+3. Complete system architecture
+4. Recommended technology stack
+5. Existing framework comparison
+6. Build versus buy recommendation
+7. Database and tenancy model
+8. Payment gateway architecture
+9. Iranian payment provider comparison
+10. Seller payment configuration workflow
+11. Installment engine architecture
+12. Theme and storefront architecture
+13. Media storage and deduplication architecture
+14. Seller and admin dashboard specifications
+15. Legal and compliance requirements
+16. Recommended MVP scope
+17. Deferred features
+18. Implementation phases
+19. Estimated development effort
+20. Infrastructure cost estimates
+21. Security-critical components
+22. Risks and mitigation strategies
+23. Assumptions made
+24. Unresolved requirements
+25. Decisions requiring owner approval
+26. Recommended immediate next steps
+
+Use Persian for owner-facing reports and discussions.
+
+Use English for source code, technical identifiers, and technical documentation where appropriate.
+
+If a requirement cannot be verified, explicitly state the limitation.
+
+Do not silently make major business, financial, legal, or architectural decisions.
+
+After completing Phase Zero, present the findings and wait for explicit owner approval before beginning full implementation.
+
+The final objective is a secure, scalable, maintainable, commercially viable multi-tenant e-commerce SaaS platform designed specifically for Iran.
+
+This project must be engineered as a real long-term product, not as a temporary prototype.
