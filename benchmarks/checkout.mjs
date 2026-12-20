@@ -10,6 +10,10 @@ assert.equal(process.env.COMMERCE_PG_TEST,'1','Run only through the disposable d
 assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
 assert.equal(process.env.PGDATABASE,'commerce');
 const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
+const distributed=process.env.COMMERCE_CHECKOUT_DISTRIBUTED==='1';
+const instrument=process.env.COMMERCE_CHECKOUT_PROFILE==='1';
+const reserveStats=[];
+let measuringWrites=false;
 const reserveConnections=Number(process.env.COMMERCE_CHECKOUT_RESERVED_CONNECTIONS??0);
 assert.ok([0,1,2].includes(reserveConnections),'Select shared five, split one/four or split two/three');
 const split=reserveConnections>0;
@@ -18,24 +22,45 @@ const runtimeLimit=split?reserveConnections:5,readLimit=split?5-reserveConnectio
 const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:runtimeLimit});
 const reader=split?new pg.Pool({user:'commerce_runtime',max:readLimit}):null;
 const allowedRead=new Set(['public_store','public_shop_categories','public_catalog_page']);
-const routed={query:(sql,args)=>{
+const routed={query:async(sql,args)=>{
  const name=typeof sql==='string'?sql.match(/commerce[.]([a-z_]+)\(/)?.[1]:null;
  if(reader&&args?.[0]==='read-pressure'&&allowedRead.has(name))return reader.query(sql,args);
- return runtime.query(sql,args);
+ if(!instrument||!measuringWrites||name!=='reserve_cart_with_local_shipping')return runtime.query(sql,args);
+ const at=performance.now(),client=await runtime.connect(),connected=performance.now();
+ let err;
+ try{return await client.query(sql,args);}
+ catch(error){err=error;throw error;}
+ finally{
+  reserveStats.push({queue:connected-at,roundTrip:performance.now()-connected});
+  client.release(err);
+ }
 },connect:()=>runtime.connect()};
-const server=application(split?routed:runtime,{localCheckout:true});
+const server=application(split||instrument?routed:runtime,{localCheckout:true});
 const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const concurrency=25,stock=12;
 const percentile=(values,p)=>Number([...values].sort((a,b)=>a-b)[Math.ceil(values.length*p)-1].toFixed(1));
-const balance=async()=> (await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0];
+const targets=[{tenant,store,offer,sku,shopKey:'checkout-benchmark',product:'benchmark-kettle',stock:distributed?3:12,cash:'180005'}];
+if(distributed){
+ const [otherTenant,otherStore]=[randomUUID(),randomUUID()];
+ for(let i=1;i<4;i++)targets.push({tenant:i<2?tenant:otherTenant,store:i<2?store:otherStore,
+  offer:randomUUID(),sku:randomUUID(),shopKey:i<2?'checkout-benchmark':'checkout-benchmark-other',
+  product:i%2===0?'benchmark-kettle':'benchmark-other-kettle',stock:3,cash:String(180005+i*100)});
+}
+const balance=async id=> (await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE sku_id=$1',[id])).rows[0];
 try{
- await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Checkout benchmark','active')",[tenant]);
- await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label,published) VALUES($1,$2,'checkout-benchmark','فروشگاه تسویهٔ نمونه',true)",[store,tenant]);
- await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state)
-  VALUES($1,$2,$3,'benchmark-kettle','کتری نمونه','کتری نمونه','published')`,[offer,tenant,store]);
- await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr)
-  VALUES($1,$2,$3,$4,'BENCH-CHECKOUT','آبی',180005)`,[sku,tenant,store,offer]);
- await admin.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand) VALUES($1,$2,$3,$4)',[tenant,store,sku,stock]);
+ const seen=new Set();
+ for(const x of targets){
+  if(!seen.has(x.store)){
+   seen.add(x.store);
+   await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Checkout benchmark','active')",[x.tenant]);
+   await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label,published) VALUES($1,$2,$3,'فروشگاه تسویهٔ نمونه',true)",[x.store,x.tenant,x.shopKey]);
+  }
+  await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state)
+   VALUES($1,$2,$3,$4,'کتری نمونه','کتری نمونه','published')`,[x.offer,x.tenant,x.store,x.product]);
+  await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr)
+   VALUES($1,$2,$3,$4,$5,'آبی',$6)`,[x.sku,x.tenant,x.store,x.offer,x.product,x.cash]);
+  await admin.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand) VALUES($1,$2,$3,$4)',[x.tenant,x.store,x.sku,x.stock]);
+ }
  if(searchPressure){
   const [readerTenant,readerStore]=[randomUUID(),randomUUID()];
   await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Search pressure','active')",[readerTenant]);
@@ -57,15 +82,15 @@ try{
   const r=await fetch(shop+path,{redirect:'error',signal:AbortSignal.timeout(5000)});
   assert.equal(r.status,200);await r.text();
  }
- assert.deepEqual(await balance(),{on_hand:stock,reserved:0});
- async function reserve(guest,key){
+ for(const t of targets)assert.deepEqual(await balance(t.sku),{on_hand:t.stock,reserved:0});
+ async function reserve(target,guest,key,chosen=target.sku){
   const started=performance.now();
-  const res=await fetch(origin+'/api/local-checkout/checkout-benchmark/cart',{
+  const res=await fetch(origin+'/api/local-checkout/'+target.shopKey+'/cart',{
    method:'POST',signal:AbortSignal.timeout(5000),redirect:'error',
    headers:{Origin:origin,'Content-Type':'application/json','X-Guest-Token':guest,'Idempotency-Key':key},
-   body:JSON.stringify({items:[{product:'benchmark-kettle',skuId:sku,quantity:1,expectedCashIrr:'180005'}]})});
+   body:JSON.stringify({items:[{product:target.product,skuId:chosen,quantity:1,expectedCashIrr:target.cash}]})});
   const data=await res.json();
-  return {guest,key,status:res.status,data,ms:performance.now()-started};
+  return {target,guest,key,status:res.status,data,ms:performance.now()-started};
  }
  const searchPath='/shop/read-pressure?'+new URLSearchParams({q:'کتری',cat:'home',sort:'low',min:'100000',max:'300000'});
  let activeSearch=0;
@@ -90,6 +115,12 @@ try{
   assert.equal(r.status,200);assert.deepEqual(await r.json(),{status:'ready'});
   return performance.now()-start;
  }
+ if(distributed){
+  const wrongShop=await reserve(targets[0],token(),randomUUID(),targets[2].sku);
+  assert.equal(wrongShop.status,404);
+  assert.equal(wrongShop.data.code,'missing');
+  for(const t of targets)assert.deepEqual(await balance(t.sku),{on_hand:t.stock,reserved:0});
+ }
  if(searchPressure){
   const sockets=await Promise.all([...Array.from({length:runtimeLimit},()=>runtime.connect()),
    ...(reader?Array.from({length:readLimit},()=>reader.connect()):[])]);
@@ -102,7 +133,9 @@ try{
   return results;
  })):Promise.resolve([]);
  assert.equal(activeSearch,searchPressure?25:0);
- const writes=Promise.all(Array.from({length:concurrency},()=>reserve(token(),randomUUID())));
+ measuringWrites=true;
+ const writes=Promise.all(Array.from({length:concurrency},(_,i)=>reserve(targets[i%targets.length],token(),randomUUID())))
+  .finally(()=>{measuringWrites=false;});
  const probes=Promise.all(Array.from({length:4},async(_,i)=>{
   if(i)await new Promise(r=>setTimeout(r,100*i));
   return ready();
@@ -114,25 +147,35 @@ try{
  assert.ok(denials.every(x=>x.data.code==='checkout_unavailable'));
  const ids=new Set(successes.map(x=>x.data.id));
  assert.equal(ids.size,stock);
- for(const {data} of successes){
-  assert.equal(data.paymentEnabled,false);assert.equal(data.totalIrr,'180005');
+ for(const {data,target} of successes){
+  assert.equal(data.paymentEnabled,false);assert.equal(data.totalIrr,target.cash);
   const duration=Date.parse(data.expiresAt)-Date.parse(data.serverTime);
   assert.ok(duration>895000&&duration<=900000);
  }
- const prior=successes[0],replay=await reserve(prior.guest,prior.key);
- assert.equal(replay.status,200);assert.equal(replay.data.id,prior.data.id);
- assert.equal(replay.data.expiresAt,prior.data.expiresAt);
- assert.deepEqual(await balance(),{on_hand:stock,reserved:stock});
+ for(const target of targets){
+  const wins=successes.filter(x=>x.target===target);
+  assert.equal(wins.length,target.stock);
+  const prior=wins[0],replay=await reserve(target,prior.guest,prior.key);
+  assert.equal(replay.status,200);assert.equal(replay.data.id,prior.data.id);
+  assert.equal(replay.data.expiresAt,prior.data.expiresAt);
+  assert.deepEqual(await balance(target.sku),{on_hand:target.stock,reserved:target.stock});
+  const {rows:[{count}]}=await admin.query(`SELECT count(*)::int AS count FROM commerce.checkout_drafts
+   WHERE tenant_id=$1 AND store_id=$2 AND sku_id=$3 AND state='held'`,[target.tenant,target.store,target.sku]);
+  assert.equal(count,target.stock);
+ }
  const {rows:[counts]}=await admin.query(`SELECT
-  (SELECT count(*)::int FROM commerce.checkout_drafts WHERE tenant_id=$1) AS drafts,
-  (SELECT count(*)::int FROM commerce.local_orders WHERE tenant_id=$1) AS orders,
-  (SELECT count(*)::int FROM commerce.local_payment_exercise_attempts) AS payment_exercises,
-  (SELECT count(*)::int FROM commerce.checkout_drafts WHERE tenant_id<>$1) AS other_drafts`,[tenant]);
- assert.deepEqual(counts,{drafts:stock,orders:0,payment_exercises:0,other_drafts:0});
+  (SELECT count(*)::int FROM commerce.checkout_drafts) AS drafts,
+  (SELECT count(*)::int FROM commerce.local_cart_receipts) AS receipts,
+  (SELECT count(*)::int FROM commerce.local_orders) AS orders,
+  (SELECT count(*)::int FROM commerce.local_payment_exercise_attempts) AS payment_exercises`);
+ assert.deepEqual(counts,{drafts:stock,receipts:stock,orders:0,payment_exercises:0});
  assert.equal(readsMs.length,searchPressure?200:0);
+ assert.equal(reserveStats.length,instrument?concurrency:0);
  const timings=attempts.map(x=>x.ms);
  console.log(JSON.stringify({concurrency,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:true,
-  orders:0,paymentEnabled:false,searchPressure,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},searches:readsMs.length,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
+  orders:0,paymentEnabled:false,searchPressure,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
+  reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
+  reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},searches:readsMs.length,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
   readinessProbes:readiness.length,readinessMaxMs:percentile(readiness,1),
   p50Ms:percentile(timings,.5),p95Ms:percentile(timings,.95),maxMs:percentile(timings,1),targetP95Ms:500}));
 }finally{
