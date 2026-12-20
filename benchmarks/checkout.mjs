@@ -15,7 +15,8 @@ assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
 assert.equal(process.env.PGDATABASE,'commerce');
 const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
 const snapshotTrial=process.env.COMMERCE_CHECKOUT_PRICE_SNAPSHOT??'';
-assert.ok(['','existing','synchronized'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
+assert.ok(['','existing','synchronized','synchronized-set-store'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
+const snapshotEnabled=snapshotTrial==='synchronized'||snapshotTrial==='synchronized-set-store';
 let snapshotReads=0;
 const distributed=process.env.COMMERCE_CHECKOUT_DISTRIBUTED==='1';
 const instrument=process.env.COMMERCE_CHECKOUT_PROFILE==='1';
@@ -40,7 +41,7 @@ function noteBroadRead(sql){
 const routed={query:async(sql,args)=>{
  const name=typeof sql==='string'?sql.match(/commerce[.]([a-z_]+)\(/)?.[1]:null;
  noteBroadRead(sql);
- if(snapshotTrial==='synchronized'&&name==='public_catalog_bounded_price'&&args?.[0]==='read-pressure'&&args[2]==='high'&&args[6]===null){
+ if(snapshotEnabled&&name==='public_catalog_bounded_price'&&args?.[0]==='read-pressure'&&args[2]==='high'&&args[6]===null){
   snapshotReads++;
   return runtime.query(snapshotQueries.high,args);
  }
@@ -131,9 +132,11 @@ try{
    FROM commerce.offers o CROSS JOIN (VALUES('-blue','آبی',2000000,true),('-navy','سرمه‌ای',2400000,true),('-inactive','ناموجود',500000,false))
     v(suffix,label,price,active) WHERE o.tenant_id=$1`,[readerTenant]);
   await admin.query('ANALYZE commerce.offers');await admin.query('ANALYZE commerce.skus');
-  if(snapshotTrial==='synchronized'){
+  if(snapshotEnabled){
    await installOrderedPriceSnapshot(admin);
    await admin.query(await readFile(new URL('./catalog-ordered-price-sync.sql',import.meta.url),'utf8'));
+   if(snapshotTrial==='synchronized-set-store')await admin.query(`ALTER POLICY bench_frozen_public_store ON commerce.benchmark_ordered_prices
+    USING((tenant_id,store_id) IN (SELECT s.tenant_id,s.id FROM commerce.stores s))`);
   }
   if(snapshotTrial){
    const args=['read-pressure','کتری','high','1000000','3000000',1,null];
@@ -142,7 +145,7 @@ try{
    const expected=(await runtime.query(source,args)).rows;
    assert.equal(expected[0].slug,'pressure-kettle-41');
    assert.equal(expected[0].cash_irr,'2400000');
-   if(snapshotTrial==='synchronized')assert.deepEqual((await runtime.query(snapshotQueries.high,args)).rows,expected);
+   if(snapshotEnabled)assert.deepEqual((await runtime.query(snapshotQueries.high,args)).rows,expected);
   }
  }
  server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -301,7 +304,7 @@ try{
  if(!listingAdmission)assert.equal(temporaryRejections,0);
  assert.ok(!broadPricePreview||broadReads>=readsMs.length);
  assert.ok(!narrowPricePreview||narrowReads>=readsMs.length);
- assert.ok(snapshotTrial!=='synchronized'||snapshotReads>=readsMs.length);
+ assert.ok(!snapshotEnabled||snapshotReads>=readsMs.length);
  assert.equal(reserveStats.length,instrument?writeCount:0);
  const timings=attempts.map(x=>x.ms);
  const reservationWaves=Array.from({length:searchOnly?0:stagger?5:1},(_,wave)=>{
