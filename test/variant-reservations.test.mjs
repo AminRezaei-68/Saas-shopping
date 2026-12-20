@@ -172,6 +172,14 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await editor.getByLabel('قیمت جدید به تومان',{exact:true}).fill('۱٬۱۰۰');
   await editor.getByRole('button',{name:'ذخیرهٔ قیمت',exact:true}).click();
   await editor.getByText('قیمت جدید ذخیره شد.',{exact:true}).waitFor();
+  const filteredPath='/shop/test-variant-shop?'+new URLSearchParams({q:'دونوعی',sort:'low',min:'۱۱۰۰',max:'۱۱۰۰'});
+  const priceBuyer=await browser.newPage({viewport:{width:390,height:844}});
+  const foundPrice=priceBuyer.locator('section[aria-label="کالاها"] article .price');
+  assert.equal((await priceBuyer.goto(origin+filteredPath)).status(),200);
+  assert.equal(await foundPrice.textContent(),'۱٬۱۰۰ تومان');
+  const firstUrl='/shop/test-variant-shop';
+  assert.equal((await priceBuyer.goto(origin+firstUrl)).status(),200);
+  assert.equal(await foundPrice.textContent(),'۱٬۱۰۰ تومان');
   assert.equal((await request(pricePath,'GET',undefined,sales)).status,404);
   assert.equal((await request(pricePath.replace(store,randomUUID()),'GET',undefined,owner)).status,404);
   assert.equal((await request(pricePath)).status,401);
@@ -217,6 +225,14 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   assert.equal(subset.goods_subtotal_irr,'11000');assert.equal(subset.payment_state,'disabled');
   const inventory=(await (await request(base,'GET',undefined,owner)).json()).find(x=>x.id===second.id);
   assert.equal(inventory.stock,4);assert.equal(inventory.reservedStock,4);assert.equal(inventory.availableStock,0);
+  await admin.query('UPDATE commerce.skus SET active=false WHERE id=$1',[offer.sku]);
+  assert.equal((await priceBuyer.goto(origin+firstUrl)).status(),200);
+  assert.equal(await foundPrice.textContent(),'۱٬۵۵۰٫۵ تومان');
+  await priceBuyer.goto(origin+filteredPath);
+  await priceBuyer.getByText('کالایی برای نمایش پیدا نشد.',{exact:true}).waitFor();
+  const afterDeactivation=(await admin.query('SELECT receipt FROM commerce.local_cart_receipts WHERE id=$1',[receipt.id])).rows[0].receipt;
+  assert.equal(afterDeactivation.totalIrr,originalCart.totalIrr);
+  assert.equal(afterDeactivation.expiresAt,originalCart.expiresAt);
  }
  await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[receipt.id]);
  await admin.query("UPDATE commerce.checkout_drafts d SET expires_at=clock_timestamp()-interval '1 second' FROM commerce.local_cart_receipts c, jsonb_array_elements(c.receipt->'lines') l(v) WHERE c.id=$1 AND d.id=(l.v->>'draftId')::uuid",[receipt.id]);

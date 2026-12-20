@@ -149,6 +149,13 @@ try{
  console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:searchCategory,
   errors:0,successes:completed.length,temporaryRejections:timings.length-completed.length,
   p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300,scale,host}));
+ if(process.env.COMMERCE_LOAD_PRICE_PROJECTION==='1'){
+  assert.ok(scale&&offersPerStore===5000);
+  const {comparePriceProjection}=await import('./catalog-price-projection.mjs');
+  const result=await comparePriceProjection({admin,runtime,url,search,concurrency,rounds});
+  assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify(result));
+ }
  if(process.env.COMMERCE_LOAD_TEXT_COMPARE==='1'){
   assert.equal(searchCategory,'home','Use the same mixed, categorized fixture');
   const {compareTextCandidate}=await import('./catalog-text-candidate.mjs');
