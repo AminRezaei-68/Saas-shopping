@@ -209,12 +209,15 @@ if(cart){
   const area=document.createElement('section'), heading=document.createElement('strong'), progress=document.createElement('p'), list=document.createElement('ol');
   const stages=[['registered','ثبت سفارش'],['preparing','آماده‌سازی'],['shipped','ارسال'],['delivered','تحویل']];
   const path='/api/local-checkout/'+encodeURIComponent(shop)+'/orders/'+encodeURIComponent(orderId)+'/tracking';
+  const tracking=document.createElement('p'), code=document.createElement('bdi');
+  tracking.append('شمارهٔ پیگیری آزمایشی: ',code);tracking.className='simulation-tracking-code';
+  code.dir='ltr';tracking.hidden=true;
   let request=0;
   heading.textContent='پیگیری سفارش';progress.setAttribute('role','status');list.className='order-tracking';
-  area.append(heading,progress,list);
+  area.append(heading,progress,tracking,list);
   async function check(){
    const current=++request;
-   progress.textContent='در حال دریافت وضعیت سفارش…';list.replaceChildren();
+   progress.textContent='در حال دریافت وضعیت سفارش…';list.replaceChildren();tracking.hidden=true;code.textContent='';
    try{
     const response=await fetch(path,{headers:{'X-Guest-Token':buyer()}}), result=await response.json();
     if(current!==request)return;
@@ -222,6 +225,9 @@ if(cart){
     if(!response.ok||result.simulation!==true||(index<0&&result.status!=='cancelled'))throw new Error('tracking unavailable');
     if(result.status==='cancelled'){progress.textContent='سفارش لغو شده است.';return;}
     progress.textContent='وضعیت آزمایشی: '+stages[index][1]+' (بدون ارسال واقعی)';
+    if(index>=2&&/^DEMO-[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/.test(result.trackingCode??'')){
+     code.textContent=result.trackingCode;tracking.hidden=false;
+    }
     stages.forEach(([,label],i)=>{
      const item=document.createElement('li');item.textContent=label;
      if(i===index)item.setAttribute('aria-current','step');

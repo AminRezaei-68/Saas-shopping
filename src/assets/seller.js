@@ -273,6 +273,11 @@ async function loadLocalOrders(prefix,view){
    const stages=['شروع نشده','بسته‌بندی تمرینی','ارسال شبیه‌سازی‌شده','تحویل شبیه‌سازی‌شده'];
    const stage=document.createElement('p');stage.textContent='تمرین ارسال (بدون مرسوله): '+stages[x.simulation_step];
    details.append(summary,orderId,content,stage);
+   if(x.reservation_status!=='cancelled'&&x.simulation_tracking_code){
+    const tracking=document.createElement('p'), code=document.createElement('bdi');
+    code.dir='ltr';code.textContent=x.simulation_tracking_code;
+    tracking.className='simulation-tracking-code';tracking.append('شمارهٔ پیگیری آزمایشی: ',code);details.append(tracking);
+   }
    if(x.can_simulate&&x.reservation_status==='held'&&x.simulation_step<3){
     const advance=document.createElement('button');advance.type='button';
     advance.textContent='ثبت '+stages[x.simulation_step+1];

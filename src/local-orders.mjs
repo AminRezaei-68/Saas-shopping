@@ -43,6 +43,9 @@ export async function listLocalOrders(pool,scope){
    SELECT o.id,item_snapshot,goods_subtotal_irr,hold_expires_at,created_at,payment_state,
     commerce.can_access(o.tenant_id,o.store_id,ARRAY['owner','manager','sales']) AS can_simulate,
     coalesce((SELECT max(e.step) FROM commerce.local_fulfillment_events e WHERE e.order_id=o.id AND e.tenant_id=o.tenant_id AND e.store_id=o.store_id),0) AS simulation_step,
+    (SELECT e.simulation_tracking_code FROM commerce.local_fulfillment_events e
+     WHERE e.order_id=o.id AND e.tenant_id=o.tenant_id AND e.store_id=o.store_id AND e.step=2
+      AND commerce.can_access(o.tenant_id,o.store_id,ARRAY['owner','manager','sales'])) AS simulation_tracking_code,
     CASE WHEN cancelled_at IS NOT NULL THEN 'cancelled' WHEN hold_expires_at>now() THEN 'held' ELSE 'expired' END AS reservation_status
    FROM commerce.local_orders o WHERE tenant_id=$1 AND store_id=$2 ORDER BY created_at DESC,id DESC LIMIT 50
   `,[scope.tenant,scope.store])).rows;

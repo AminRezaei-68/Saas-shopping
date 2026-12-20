@@ -57,7 +57,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
  assert.deepEqual(raced.map(r=>r.status).sort(),[201,409]);assert.deepEqual(await balances(),[2,3,0]);
  const checkout=(cartId,secret,shop='test-cart-a')=>fetch(addr+'/api/local-checkout/'+shop+'/orders',{
   method:'POST',headers:{Origin:addr,'Content-Type':'application/json','X-Guest-Token':secret},body:JSON.stringify({cartId})});
- await t.test('local order registration is guest scoped, idempotent and unpaid',async()=>{
+ await t.test('local order registration is guest scoped, idempotent and unpaid',async(orderTest)=>{
   assert.equal((await checkout(receipts[0].id,token())).status,404);
   assert.equal((await checkout(receipts[0].id,guest,'test-cart-b')).status,404);
   const responses=await Promise.all([checkout(receipts[0].id,guest),checkout(receipts[0].id,guest)]);
@@ -129,11 +129,25 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   const once=await Promise.all([simulation(ownerCookie,0),simulation(ownerCookie,0)]);
   assert.deepEqual(once.map(x=>x.status).sort(),[200,201]);
   await expectTrack('preparing');
-  assert.equal((await simulation(ownerCookie,1)).status,201);
-  await expectTrack('shipped');
-  const done=await simulation(ownerCookie,2);assert.equal(done.status,201);
-  assert.deepEqual(await done.json(),{simulationStep:3,replayed:false,realShipment:false});
-  await expectTrack('delivered');
+  await orderTest.test('one stable tracking code is visible only after simulated shipping and to authorized viewers',async()=>{
+   const simultaneous=await Promise.all([simulation(ownerCookie,1),simulation(ownerCookie,1)]);
+   assert.deepEqual(simultaneous.map(x=>x.status).sort(),[200,201]);
+   const shipped=await (await track()).json();
+   const trackingCode=shipped.trackingCode;
+   assert.match(trackingCode,/^DEMO-[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}$/);
+   assert.deepEqual(shipped,{status:'shipped',simulation:true,trackingCode});
+   assert.equal((await track(token())).status,404);
+   assert.equal((await track(guest,'test-cart-b')).status,404);
+   for(const roleCookie of [ownerCookie,salesCookie]){
+    const visible=(await (await fetch(addr+path,{headers:{Cookie:roleCookie}})).json()).find(x=>x.id===orders[0].id);
+    assert.equal(visible.simulation_tracking_code,trackingCode);
+   }
+   assert.equal((await fetch(addr+path,{headers:{Cookie:outsiderCookie}})).status,404);
+   assert.equal((await pool.query('SELECT simulation_tracking_code FROM commerce.local_fulfillment_events')).rowCount,0);
+   const done=await simulation(ownerCookie,2);assert.equal(done.status,201);
+   assert.deepEqual(await done.json(),{simulationStep:3,replayed:false,realShipment:false});
+   assert.deepEqual(await (await track()).json(),{status:'delivered',simulation:true,trackingCode});
+  });
   assert.equal((await simulation(ownerCookie,0)).status,409);
   assert.deepEqual(await balances(),[2,3,0]);
   assert.equal((await admin.query("SELECT payment_state FROM commerce.local_orders WHERE id=$1",[rows[0].id])).rows[0].payment_state,'disabled');
@@ -421,13 +435,20 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    assert.equal(await printable.locator('html').getAttribute('dir'),'rtl');
    await printable.close();
 
+   assert.equal(await seller.locator('#localOrdersRows details[open] .simulation-tracking-code').count(),0);
    await seller.getByRole('button',{name:'ثبت ارسال شبیه‌سازی‌شده',exact:true}).click();
+   const staffCode=seller.locator('#localOrdersRows details[open] .simulation-tracking-code bdi');
+   await staffCode.waitFor();
+   const displayedCode=await staffCode.textContent();
+   assert.match(displayedCode,/^DEMO-/);
    await seller.getByRole('button',{name:/ثبت تحویل/}).click();
    await page.getByRole('link',{name:'مشاهدهٔ سفارش',exact:true}).click();
    await page.getByRole('heading',{name:'سفارش‌های من',exact:true}).waitFor();
    await page.locator('#guest-history-list summary').first().click();
    await page.getByText('وضعیت آزمایشی: تحویل (بدون ارسال واقعی)',{exact:true}).waitFor();
    assert.equal(await page.locator('.order-tracking [aria-current=step]').textContent(),'تحویل');
+   const buyerCode=page.locator('#guest-history-list .simulation-tracking-code:visible bdi');
+   assert.equal(await buyerCode.textContent(),displayedCode);
    const address=page.url();
    const beforePrint=await balances();
    await page.getByRole('button',{name:'مشاهدهٔ پیش‌فاکتور',exact:true}).click();
