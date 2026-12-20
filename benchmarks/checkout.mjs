@@ -46,7 +46,7 @@ const listingAdmission=listingLimit?catalogAdmission({activeLimit:listingLimit,w
 const abandon=process.env.COMMERCE_CHECKOUT_ABANDON==='1';
 const cancellation=process.env.COMMERCE_CHECKOUT_CANCEL==='1';
 assert.ok(!abandon||searchPressure&&listingAdmission&&!split,'Use the same admission and shared pool for abandonment comparison');
-assert.ok(!cancellation||abandon);
+assert.ok(!cancellation||searchPressure&&listingAdmission&&!split,'Compare cancellation against the same admitted shared-pool workload');
 const reuseListingClient=process.env.COMMERCE_CHECKOUT_CANCEL_REUSE==='1';
 assert.ok(!reuseListingClient||cancellation);
 const control=cancellation?new pg.Pool({user:'commerce_runtime',max:1,statement_timeout:1000}):null;
@@ -202,6 +202,10 @@ try{
  const [attempts,readWorkers,readiness,locks,abandonedPages]=await Promise.all([writes,reads,probes,sampleLocks?lockSamples():[],closedPages]);
  assert.equal(abandonedPages.length,plannedAbandon);
  if(abandon)assert.ok(abandonedPages.some(x=>x==='closed'),'This workload must include disconnects');
+ else {
+  assert.equal(cancellationSignals,0);
+  assert.equal(control?.totalCount??0,0,'The control pool must stay closed when nothing is abandoned');
+ }
  if(sampleLocks)assert.ok(locks.length>0&&locks.every(x=>x.locked<=x.active));
  const responses=readWorkers.flat();
  const readsMs=responses.filter(x=>x.status===200).map(x=>x.ms);
