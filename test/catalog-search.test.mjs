@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
+import { catalogAdmission } from '../src/catalog-admission.mjs';
 
 test('public price filters and pagination show only published shop offers', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
  const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'});
@@ -21,7 +22,8 @@ test('public price filters and pagination show only published shop offers', {ski
  await admin.query(`UPDATE commerce.offers o SET category_id=(SELECT id FROM commerce.categories WHERE slug=
   CASE WHEN o.slug IN ('filter-item-1','filter-item-2') THEN 'kitchen-appliances' ELSE 'digital-accessories' END)
   WHERE slug IN ('filter-item-1','filter-item-2','filter-item-27','filter-item-28')`);
- const server=application(pool,{warn:e=>t.diagnostic(e)});
+ const listingAdmission=catalogAdmission({activeLimit:1,waitingLimit:0,waitMs:1000});
+ const server=application(pool,{warn:e=>t.diagnostic(e),listingAdmission});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const addr='http://127.0.0.1:'+server.address().port;
@@ -66,6 +68,21 @@ test('public price filters and pagination show only published shop offers', {ski
   const browser=await chromium.launch();
   try{
    const page=await browser.newPage({viewport:{width:390,height:844}});
+   const hold=await listingAdmission(new EventEmitter());
+   const target=path+'?q='+encodeURIComponent('کتری')+'&cat=home';
+   try{
+    const busy=await page.goto(target);
+    assert.equal(busy.status(),503);
+    assert.equal(busy.headers()['retry-after'],'15');
+    await page.getByRole('link',{name:'تلاش دوباره',exact:true}).waitFor();
+    assert.equal((await fetch(addr+'/health/ready')).status,200);
+    assert.equal((await fetch(path+'/products/filter-item-1')).status,200);
+   }finally{hold();}
+   await page.getByRole('link',{name:'تلاش دوباره',exact:true}).click();
+   await page.getByLabel('جست‌وجوی کالا').waitFor();
+   assert.equal(new URL(page.url()).searchParams.get('cat'),'home');
+   assert.equal(await page.getByLabel('جست‌وجوی کالا').inputValue(),'کتری');
+   assert.equal(await page.locator('section[aria-label="کالاها"] article').count(),2);
    await page.goto(path);
    await page.getByLabel('مرتب‌سازی').selectOption('low');
    await page.getByRole('button',{name:'جست‌وجو',exact:true}).click();

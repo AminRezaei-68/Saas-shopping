@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { EventEmitter } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { catalogAdmission } from '../src/catalog-admission.mjs';
+
+test('listing queue has a FIFO bound and releases disconnected, expired and completed slots',async()=>{
+ const take=catalogAdmission({activeLimit:1,waitingLimit:2,waitMs:100});
+ const res=()=>new EventEmitter();
+ const active=await take(res());
+ const disconnected=res(), waiting=take(disconnected);
+ const second=take(res());
+ assert.equal(await take(res()),null);
+ disconnected.emit('close');
+ assert.equal(await waiting,null);
+ const expired=take(res());
+ assert.equal(await take(res()),null);
+ active();
+ active();
+ const next=await second;
+ assert.equal(typeof next,'function');
+ const keepAlive=sleep(110);
+ assert.equal(await expired,null);
+ await keepAlive;
+ next();
+ const reusable=await take(res());
+ assert.equal(typeof reusable,'function');
+ reusable();
+ const closed=res();
+ closed.destroyed=true;
+ assert.equal(await take(closed),null);
+});

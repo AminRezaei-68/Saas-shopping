@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
 import { token } from '../src/security.mjs';
+import { catalogAdmission } from '../src/catalog-admission.mjs';
 
 assert.equal(process.env.COMMERCE_PG_TEST,'1','Run only through the disposable database script');
 assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
@@ -38,7 +39,11 @@ const routed={query:async(sql,args)=>{
   client.release(err);
  }
 },connect:()=>runtime.connect()};
-const server=application(split||instrument?routed:runtime,{localCheckout:true});
+const listingLimit=Number(process.env.COMMERCE_CHECKOUT_LISTING_LIMIT??0);
+const listingWaiting=Number(process.env.COMMERCE_CHECKOUT_LISTING_WAITING??25);
+assert.ok([0,5,8,12].includes(listingLimit)&&[12,25].includes(listingWaiting));
+const listingAdmission=listingLimit?catalogAdmission({activeLimit:listingLimit,waitingLimit:listingWaiting,waitMs:1000}):null;
+const server=application(split||instrument?routed:runtime,{localCheckout:true,listingAdmission});
 const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const concurrency=25,stock=12;
 const percentile=(values,p)=>Number([...values].sort((a,b)=>a-b)[Math.ceil(values.length*p)-1].toFixed(1));
@@ -102,14 +107,20 @@ try{
   const start=performance.now();
   try{
    const r=await fetch(origin+searchPath,{redirect:'error',signal:AbortSignal.timeout(7000)});
-   assert.equal(r.status,200);
    const html=await r.text();
+   if(listingAdmission&&r.status===503){
+    assert.equal(r.headers.get('retry-after'),'15');
+    assert.match(html,/تلاش دوباره/);
+    assert.doesNotMatch(html,/pressure-kettle-|SQL|commerce[.]/);
+    return {ms:performance.now()-start,status:503};
+   }
+   assert.equal(r.status,200);
    assert.match(html,/۲۰۰٬۰۰۰ تومان/);
    assert.doesNotMatch(html,/benchmark-kettle|کتری نمونه/);
    const ids=[...html.matchAll(/href="\/shop\/read-pressure\/products\/pressure-kettle-(\d+)"/g)].map(x=>Number(x[1]));
    assert.equal(ids.length,24);
    assert.ok(ids.every(id=>id%20!==0));
-   return performance.now()-start;
+   return {ms:performance.now()-start,status:200};
   }finally{activeSearch--;}
  }
  async function ready(){
@@ -159,7 +170,10 @@ try{
  }
  const [attempts,readWorkers,readiness,locks]=await Promise.all([writes,reads,probes,sampleLocks?lockSamples():[]]);
  if(sampleLocks)assert.ok(locks.length>0&&locks.every(x=>x.locked<=x.active));
- const readsMs=readWorkers.flat();
+ const responses=readWorkers.flat();
+ const readsMs=responses.filter(x=>x.status===200).map(x=>x.ms);
+ const retries=responses.length-readsMs.length;
+ if(listingAdmission&&searchPressure)assert.equal((await search()).status,200);
  const successes=attempts.filter(x=>x.status===201),denials=attempts.filter(x=>x.status===409);
  assert.equal(successes.length,stock);assert.equal(denials.length,concurrency-stock);
  assert.ok(denials.every(x=>x.data.code==='checkout_unavailable'));
@@ -187,13 +201,15 @@ try{
   (SELECT count(*)::int FROM commerce.local_orders) AS orders,
   (SELECT count(*)::int FROM commerce.local_payment_exercise_attempts) AS payment_exercises`);
  assert.deepEqual(counts,{drafts:stock,receipts:stock,orders:0,payment_exercises:0});
- assert.equal(readsMs.length,searchPressure?200:0);
+ assert.equal(responses.length,searchPressure?200:0);
+ if(!listingAdmission)assert.equal(retries,0);
  assert.equal(reserveStats.length,instrument?concurrency:0);
  const timings=attempts.map(x=>x.ms);
  console.log(JSON.stringify({concurrency,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:true,
   orders:0,paymentEnabled:false,searchPressure,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
-  reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},searches:readsMs.length,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
+  reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
+  searches:responses.length,retries,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
   readinessProbes:readiness.length,readinessMaxMs:percentile(readiness,1),
   lockSamples:sampleLocks?{snapshots:locks.length,withActive:locks.filter(x=>x.active>0).length,
     withLock:locks.filter(x=>x.locked>0).length,maxConcurrentLockWaiters:Math.max(...locks.map(x=>x.locked))}:null,

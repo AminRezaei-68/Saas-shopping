@@ -8,6 +8,7 @@ import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, ve
 import { activeAgreement, applications, apply, OnboardingError } from './onboarding.mjs';
 
 import { exportCatalog } from './catalog-export.mjs';
+import { catalogAdmission } from './catalog-admission.mjs';
 import { css,themeCss,catalogCss,receiptCss,shoppingCss,catalogFilters,invalidCatalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,listSkuPriceHistory,saveSkuPrice,addDraftVariant,activateDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
 
 import { adjust, stockHistory, InventoryError } from './inventory.mjs';
@@ -91,7 +92,13 @@ function scopedPath(path){
  if(!m)return null;if(!uuid(m[1])||(m[2]&&!uuid(m[2])))stop(404,'missing');
  return {tenant:m[1],store:m[2]??null};
 }
-export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null,paymentExerciseEnabled=false,installmentExerciseEnabled=false}={}){
+function retryPublic(res){
+ res.writeHead(503,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Retry-After':'15',
+  'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'X-Content-Type-Options':'nosniff'});
+ return res.end(publicUnavailable);
+}
+export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null,paymentExerciseEnabled=false,installmentExerciseEnabled=false,listingAdmission=null}={}){
  const configured=origin?new URL(origin):null;
  const shippingProvider=localShippingProvider(pool,{enabled:localCheckout});
  const paymentExercises=localCheckout===true?storedPaymentExercise(pool):null;
@@ -144,7 +151,14 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
      }
     }
     publicDocument=true;
-    const page=await storefront(pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot),shop[3]??null);
+    let release,page;
+    if(listingAdmission&&!shop[2]&&!shop[3]){
+     release=await listingAdmission(res);
+     if(res.destroyed){release?.();return;}
+     if(!release)return retryPublic(res);
+    }
+    try{page=await storefront(pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot),shop[3]??null);}
+    finally{release?.();}
     if(!page)return publicNotFound(res,shop[1],Boolean(shop[2]||shop[3]),Boolean(shop[2]));
     res.writeHead(filters?.validationError?422:200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(page);
@@ -622,11 +636,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
   }catch(e){
    if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError || e instanceof CheckoutError || e instanceof ReportError || e instanceof MediaError || e instanceof ImportError || e instanceof ThemeError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId,...(e instanceof CheckoutError&&Array.isArray(e.recovery)?{recovery:e.recovery}:{})});
    warn(JSON.stringify({event:'request_failed',requestId}));
-   if(!res.headersSent&&publicDocument){
-    res.writeHead(503,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Retry-After':'15',
-     'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
-     'X-Content-Type-Options':'nosniff'});return res.end(publicUnavailable);
-   }
+   if(!res.headersSent&&publicDocument)return retryPublic(res);
    if(!res.headersSent)reply(res,503,{code:'unavailable',message:messages.unavailable,requestId});
    else res.end();
   }
@@ -638,7 +648,9 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
  const localCheckout=process.env.COMMERCE_ENABLE_LOCAL_CHECKOUT==='1';
  const paymentExerciseEnabled=process.env.COMMERCE_ENABLE_LOCAL_PAYMENT_EXERCISE==='1'&&process.env.PGDATABASE==='commerce_preview';
  const installmentExerciseEnabled=process.env.COMMERCE_ENABLE_LOCAL_INSTALLMENT_EXERCISE==='1'&&process.env.PGDATABASE==='commerce_preview';
- const pool=poolFromEnv(),server=application(pool,{paymentExerciseEnabled,installmentExerciseEnabled,origin:'http://127.0.0.1:'+port,localCheckout,mediaRoot:process.env.COMMERCE_MEDIA_ROOT??null});
+ const listingAdmission=process.env.COMMERCE_ENABLE_LOCAL_LISTING_ADMISSION==='1'&&process.env.PGDATABASE==='commerce_preview'
+  ?catalogAdmission({activeLimit:8,waitingLimit:25,waitMs:1000}):null;
+ const pool=poolFromEnv(),server=application(pool,{paymentExerciseEnabled,installmentExerciseEnabled,origin:'http://127.0.0.1:'+port,localCheckout,listingAdmission,mediaRoot:process.env.COMMERCE_MEDIA_ROOT??null});
  const stopWorker=localCheckout?expirationWorker(pool):()=>{};
  server.requestTimeout=10000;
  server.headersTimeout=5000;
