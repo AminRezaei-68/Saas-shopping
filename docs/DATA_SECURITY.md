@@ -47,6 +47,9 @@ tenant = کسب‌وکار فروشنده؛ store موجودیت فرزند؛ ش
  
 Impersonation فقط مجوز مستقل + MFA + دلیل/تیکت، زمان محدود، banner ثابت، تاریخچه actor و subject؛ نه تغییر رمز، MFA، نقش، اطلاعات بانکی یا refund. شروع/پایان ثبت و ترجیح MVP استفاده از read-only support view تا کنترل کامل ساخته شود. جلسه server-side قابل ابطال، hash رمز توسط کتابخانه معتبر، OTP کوتاه‌عمر با حد session/user/channel، CSRF و cookie امن، CSP و منع HTML ناامن، پارامتری‌کردن DB، مجوز export بر سطح query و خروجی، اسکن dependency و فهرست مجوز. برای صف، cache، export، URL مدیا و media CDN تست جداسازی ویژه. [ASVS](https://owasp.org/www-project-application-security-verification-standard/).
 
+### توقف نشستِ حساب غیرفعال (محلی)
+غیرفعال‌کردن هویت، همهٔ نشست‌های پیشین همان حساب را در همان تراکنش باطل می‌کند؛ دوباره فعال‌کردن حساب آن نشست‌ها را برنمی‌گرداند. ورود هم‌زمان تا نتیجهٔ تغییر حساب صبر می‌کند و برای حساب غیرفعال نشستی صادر نمی‌شود. آزمون فقط با حساب‌های ساختگی انجام شد؛ هیچ مسیر جدیدی برای غیرفعال‌کردن حساب در پنل، بازیابی رمز، یا دسترسی به نشست‌های کاربران دیگر ایجاد نشده است.
+
 ## مدیا
 قرنطینه → محدودیت اندازه/ابعاد و تشخیص نوع واقعی → اسکن و پردازش در worker محدود → حذف EXIF → SHA-256 روی بایت canonical با تعریف نسخهٔ transform؛ scope محصول از KYC جدا. تنها محصول عمومی امکان dedup سراسری از پشت service دارد؛ DB UNIQUE(blob_kind, hash, transform_version) و انتشار اتمیک فایل/نام، reference یکتای tenant/store و quota بر حسب اندازهٔ منطقی نه پاسخ hit. هیچ API جست‌وجو بر hash، فرق پاسخ/هزینه به کاربر یا URL خام KYC. بعد از unlink رابطه، recheck مراجع زیر lock و grace period قبل delete؛ tombstone و GC مقاوم به upload همزمان و worker قطع‌شده. فایل خصوصی KYC بدون dedup سراسری، signed URL کوتاه‌عمر پس از مجوز، عدم CDN/caching، کدگذاری در حالت ذخیره، محدودیت export، retention مصوب. قرارداد `put/open/delete` و migration backfill/reconcile + rollback، بدون تغییر منطق محصول. Perceptual hash فقط برای پیشنهاد انسانی، نه حذف خودکار.
  

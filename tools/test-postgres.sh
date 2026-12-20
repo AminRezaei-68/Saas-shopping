@@ -57,6 +57,8 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  after="$(psql -XAtqc "$query" commerce_restore)"
  [[ "$before" == "$after" && "$after" != '0:0:0:0:0:0:0:0:0:0:0' ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(*) FROM commerce.stores' commerce_restore)" == 0 ]]
+ [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.revoke_disabled_identity_sessions()'::regprocedure" commerce_restore)" == commerce_session_revoker ]]
+ [[ "$(psql -XAtqc "SELECT count(*) FROM pg_trigger WHERE tgrelid='commerce.identities'::regclass AND tgname='revoke_disabled_identity_sessions' AND tgenabled='O'" commerce_restore)" == 1 ]]
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.decide_seller_application(uuid,text,text)'::regprocedure" commerce_restore)" == commerce_onboarding_decider ]]
  [[ "$(psql -XAtqc "SELECT has_function_privilege('commerce_runtime','commerce.decide_seller_application(uuid,text,text)','EXECUTE') OR has_table_privilege('commerce_onboarding_operator','commerce.seller_review_log','INSERT')" commerce_restore)" == f ]]
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.public_store(text)'::regprocedure" commerce_restore)" == commerce_public_reader ]]

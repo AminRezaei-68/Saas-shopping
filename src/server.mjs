@@ -180,10 +180,12 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     try{
      const user=(await pool.query('SELECT * FROM commerce.lookup_login($1)',[address])).rows[0];
      if(!await verifyPassword(input.password,user?.password_hash))stop(401,'auth');
-     const previous=sessionCookie(req), raw=token();
+     const previous=sessionCookie(req), raw=token(), key=digest(raw);
      await transaction(pool,null,async(c)=>{
+      await c.query('SELECT commerce.open_session($1,$2)',[user.id,key]);
+      const {rows:[created]}=await c.query('SELECT commerce.session_actor($1) AS actor',[key]);
+      if(created.actor!==user.id)stop(401,'auth');
       if(previous)await c.query('SELECT commerce.revoke_session($1)',[previous]);
-      await c.query('SELECT commerce.open_session($1,$2)',[user.id,digest(raw)]);
      });
      setSession(res,raw,8*3600,expected.protocol==='https:');return reply(res,201,{status:'signed-in'});
     }finally{loginSlots--;}

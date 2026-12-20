@@ -5,7 +5,7 @@ import pg from 'pg';
 import { randomUUID } from 'node:crypto';
 import { application } from '../src/server.mjs';
 import { transaction } from '../src/db.mjs';
-import { hashPassword } from '../src/security.mjs';
+import { hashPassword,digest,token } from '../src/security.mjs';
 const go=process.env.COMMERCE_PG_TEST==='1';
 test('runtime RLS and authenticated HTTP isolate two sellers and two stores', {skip:!go},async(t)=>{
  const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime',max:1});
@@ -67,6 +67,46 @@ test('runtime RLS and authenticated HTTP isolate two sellers and two stores', {s
   assert.equal((await log.json()).length,1);
   assert.equal((await call('GET','/api/tenants/'+a+'/audit',{cookie:lower})).status,200);
   assert.equal((await (await call('GET','/api/tenants/'+a+'/audit',{cookie:lower})).json()).length,0);
+ });
+ await t.test('disabling an account revokes active sessions permanently without affecting other users',async()=>{
+  const secondLogin=await call('POST','/api/session',{payload:{email:'a@example.test',password:pass}});
+  assert.equal(secondLogin.status,201);
+  const secondCookie=secondLogin.headers.get('set-cookie').split(';')[0];
+  const pendingToken=digest(token());
+  const maintenance=await admin.connect(), issuer=await pool.connect();
+  let issuance;
+  try{
+   const pid=(await issuer.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+   await maintenance.query('BEGIN');
+   await maintenance.query('UPDATE commerce.identities SET active=false WHERE id=$1',[owner]);
+   issuance=issuer.query('SELECT commerce.open_session($1,$2)',[owner,pendingToken]);
+   issuance.catch(()=>{});
+   let observed=false;
+   for(let attempt=0;attempt<80&&!observed;attempt++){
+    observed=(await admin.query("SELECT wait_event_type='Lock' AS locked FROM pg_stat_activity WHERE pid=$1",[pid])).rows[0]?.locked===true;
+    if(!observed)await new Promise(resolve=>setTimeout(resolve,10));
+   }
+   assert.equal(observed,true,'issuance waits for the account change');
+   await maintenance.query('COMMIT');
+   await issuance;
+   assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.sessions WHERE token_hash=$1',[pendingToken])).rows[0].n,0);
+  }finally{
+   await maintenance.query('ROLLBACK');
+   maintenance.release();
+   if(issuance)await issuance.catch(()=>{});
+   issuer.release();
+  }
+  assert.equal((await call('GET','/api/me/stores',{cookie:auth})).status,401);
+  assert.equal((await call('GET','/api/me/stores',{cookie:secondCookie})).status,401);
+  assert.equal((await call('POST','/api/session',{payload:{email:'a@example.test',password:pass}})).status,401);
+  assert.equal((await call('GET','/api/me/stores',{cookie:lower})).status,200);
+  await admin.query('UPDATE commerce.identities SET active=true WHERE id=$1',[owner]);
+  assert.equal((await call('GET','/api/me/stores',{cookie:auth})).status,401);
+  assert.equal((await call('GET','/api/me/stores',{cookie:secondCookie})).status,401);
+  const fresh=await call('POST','/api/session',{payload:{email:'a@example.test',password:pass}});
+  assert.equal(fresh.status,201);auth=fresh.headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('GET','/api/me/stores',{cookie:auth})).status,200);
+  await assert.rejects(pool.query('SET ROLE commerce_session_revoker'),{code:'42501'});
  });
  await t.test('logout revokes old cookie',async()=>{
   assert.equal((await call('DELETE','/api/session',{cookie:auth})).status,200);
