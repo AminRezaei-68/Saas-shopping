@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { performance } from 'node:perf_hooks';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
@@ -12,6 +13,8 @@ assert.equal(process.env.PGDATABASE,'commerce');
 const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
 const distributed=process.env.COMMERCE_CHECKOUT_DISTRIBUTED==='1';
 const instrument=process.env.COMMERCE_CHECKOUT_PROFILE==='1';
+const sampleLocks=process.env.COMMERCE_CHECKOUT_SAMPLE_LOCKS==='1';
+assert.ok(!sampleLocks||instrument,'Measure queue alongside sampled locks');
 const reserveStats=[];
 let measuringWrites=false;
 const reserveConnections=Number(process.env.COMMERCE_CHECKOUT_RESERVED_CONNECTIONS??0);
@@ -19,7 +22,7 @@ assert.ok([0,1,2].includes(reserveConnections),'Select shared five, split one/fo
 const split=reserveConnections>0;
 assert.ok(!split||searchPressure,'Use the same search workload when comparing pools');
 const runtimeLimit=split?reserveConnections:5,readLimit=split?5-reserveConnections:0;
-const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:runtimeLimit});
+const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:runtimeLimit,application_name:'checkout-fixture-runtime'});
 const reader=split?new pg.Pool({user:'commerce_runtime',max:readLimit}):null;
 const allowedRead=new Set(['public_store','public_shop_categories','public_catalog_page']);
 const routed={query:async(sql,args)=>{
@@ -140,7 +143,22 @@ try{
   if(i)await new Promise(r=>setTimeout(r,100*i));
   return ready();
  }));
- const [attempts,readWorkers,readiness]=await Promise.all([writes,reads,probes]);
+ async function lockSamples(){
+  const samples=[];
+  while(measuringWrites){
+   const {rows:[row]}=await admin.query(`SELECT count(*)::int AS active,
+    count(*) FILTER(WHERE wait_event_type='Lock')::int AS locked
+    FROM pg_catalog.pg_stat_activity
+    WHERE application_name='checkout-fixture-runtime' AND usename='commerce_runtime'
+     AND datname=current_database() AND state='active'
+     AND query LIKE 'SELECT commerce.reserve_cart_with_local_shipping(%'`);
+   samples.push(row);
+   await sleep(10);
+  }
+  return samples;
+ }
+ const [attempts,readWorkers,readiness,locks]=await Promise.all([writes,reads,probes,sampleLocks?lockSamples():[]]);
+ if(sampleLocks)assert.ok(locks.length>0&&locks.every(x=>x.locked<=x.active));
  const readsMs=readWorkers.flat();
  const successes=attempts.filter(x=>x.status===201),denials=attempts.filter(x=>x.status===409);
  assert.equal(successes.length,stock);assert.equal(denials.length,concurrency-stock);
@@ -177,6 +195,8 @@ try{
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},searches:readsMs.length,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
   readinessProbes:readiness.length,readinessMaxMs:percentile(readiness,1),
+  lockSamples:sampleLocks?{snapshots:locks.length,withActive:locks.filter(x=>x.active>0).length,
+    withLock:locks.filter(x=>x.locked>0).length,maxConcurrentLockWaiters:Math.max(...locks.map(x=>x.locked))}:null,
   p50Ms:percentile(timings,.5),p95Ms:percentile(timings,.95),maxMs:percentile(timings,1),targetP95Ms:500}));
 }finally{
  if(server.listening)await new Promise(resolve=>server.close(resolve));
