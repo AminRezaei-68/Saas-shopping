@@ -119,6 +119,7 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
    assert.deepEqual(await page.locator('#billingLimitsRows li').allTextContents(),
     ['تعداد کالا: ۲ از ۵۰','فضای عکس کالا (بایت): ۱٬۰۰۳ از ۱٬۰۰۰ (بیشتر از سقف پلن)','حساب‌های فعال تیم: ۴ از ۳ (بیشتر از سقف پلن)','تعداد فروشگاه‌ها: ۲ از ۱ (بیشتر از سقف پلن)']);
    assert.equal(await page.getByText('دریافت وجه و اعمال سقف‌های پلن هنوز فعال نیست.',{exact:true}).isVisible(),true);
+   assert.match(await page.locator('#billingLimits p').textContent(),/هر حساب فعال تیم و عکس یکسان/);
 
    assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
    const login=await browser.newPage();
