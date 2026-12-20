@@ -171,6 +171,18 @@ test('seller payment readiness is store scoped, read-only and never reports live
    await oldVersion.getByText('قیمت نقدی ثبت‌شده در این نسخه: ۱۲٬۰۰۰ تومان',{exact:true}).waitFor();
    await oldVersion.getByText('قیمت نقدی امروز: ۱۲٬۵۰۱ تومان',{exact:true}).waitFor();
    assert.equal(await oldVersion.getByRole('list',{name:'جدول اقساط این نسخه'}).locator('li').count(),3);
+   await oldVersion.getByRole('button',{name:'پیش‌نمایش کارت اقساط',exact:true}).click();
+   const card=page.getByRole('dialog',{name:'پیش‌نمایش کارت اقساط'});
+   await card.getByText('فقط برای فروشنده؛ این طرح در ویترین خریدار منتشر نشده است.',{exact:true}).waitFor();
+   await card.getByText('این پیش‌نمایش مربوط به قیمت ثبت‌شدهٔ نسخه است، نه قیمت امروز کالا.',{exact:true}).waitFor();
+   assert.equal(await card.getByText('۱۲٬۰۰۰ تومان',{exact:true}).count(),1);
+   await card.getByText('مبلغ هر قسط و سررسید نمونه',{exact:true}).click();
+   assert.equal(await card.locator('ol li').count(),3);
+   assert.equal(await card.locator('form,a').count(),0);
+   assert.equal(await card.locator('button').count(),1);
+   assert.equal(await card.evaluate(node=>node.getBoundingClientRect().width<=innerWidth),true);
+   await card.getByRole('button',{name:'بستن پیش‌نمایش',exact:true}).click();
+   await card.waitFor({state:'hidden'});
    await oldVersion.getByRole('button',{name:'استفاده از شرایط این نسخه',exact:true}).click();
    await drafts.getByText('شرایط در فرم کپی شد؛ هنوز نسخهٔ تازه ذخیره نشده است.',{exact:true}).waitFor();
    assert.equal(await drafts.getByLabel('مبلغ کل طرح (تومان)',{exact:true}).inputValue(),'14000');

@@ -67,6 +67,29 @@ function configureInstallmentPreview(prefix,view){
  };
  box.hidden=false;
 }
+function showInstallmentCard(x,title,toman,money){
+ const dialog=by('installmentCard'),body=by('installmentCardBody');
+ if(dialog.open)return;
+ const name=document.createElement('h4'), warning=document.createElement('p'), summary=document.createElement('dl');
+ const terms=document.createElement('details'), termLabel=document.createElement('summary'), schedule=document.createElement('ol');
+ name.textContent=title;
+ warning.textContent=x.priceState==='matches'?'مبلغ‌ها نمونه‌اند و درخواست اعتبار یا خرید ایجاد نمی‌کنند.':
+  'این پیش‌نمایش مربوط به قیمت ثبت‌شدهٔ نسخه است، نه قیمت امروز کالا.';
+ for(const [label,value] of [
+  ['قیمت نقدی این نسخه',toman(x.cashIrr)],['مبلغ کل اقساط',toman(x.totalIrr)],
+  ['پیش‌پرداخت',toman(x.downIrr)],['تعداد اقساط ماهانه',money.format(x.count)],
+  ['تفاوت با قیمت نقدی',toman(BigInt(x.totalIrr)-BigInt(x.cashIrr))]
+ ]){
+  const dt=document.createElement('dt'),dd=document.createElement('dd');
+  dt.textContent=label;dd.textContent=value;summary.append(dt,dd);
+ }
+ termLabel.textContent='مبلغ هر قسط و سررسید نمونه';
+ list(schedule,x.schedule,r=>'قسط '+money.format(r.sequence)+' • '+toman(r.unitsIrr)+' • '+r.jalali.replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[n]).replaceAll('-','/'));
+ terms.append(termLabel,schedule);body.replaceChildren(name,warning,summary,terms);dialog.showModal();
+}
+by('closeInstallmentCard').addEventListener('click',()=>by('installmentCard').close());
+by('installmentCard').addEventListener('close',()=>by('installmentCardBody').replaceChildren());
+
 async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred}={}){
  const box=by('installmentDraftBox'),form=by('installmentDraftForm'),message=by('installmentDraftStatus');
  const field=by('installmentDraftSku'),cash=by('installmentDraftCash'),rows=by('installmentDraftRows');
@@ -102,6 +125,10 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
    dates.setAttribute('aria-label','جدول اقساط این نسخه');
    list(dates,x.schedule,line=>'قسط '+money.format(line.sequence)+' • '+toman(line.unitsIrr)+' • '+line.jalali.replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[n]).replaceAll('-','/'));
    details.append(amounts,note,label,dates);
+   const preview=document.createElement('button');preview.type='button';preview.className='secondary';
+   preview.textContent='پیش‌نمایش کارت اقساط';
+   preview.addEventListener('click',()=>{if(current())showInstallmentCard(x,title,toman,money);});
+   details.append(preview);
    const sku=names.get(x.skuId);
    if(sku){
     const reuse=document.createElement('button');reuse.type='button';reuse.className='secondary';
@@ -260,6 +287,7 @@ async function loadOffers(){
  for(const x of installment.elements)x.disabled=false;
  by('installmentPreviewStatus').textContent='';by('installmentPreviewRows').replaceChildren();
  by('installmentDraftBox').hidden=true;by('installmentDraftBox').open=false;
+ if(by('installmentCard').open)by('installmentCard').close();
  by('installmentDraftStatus').textContent='';by('installmentDraftRows').replaceChildren();by('installmentDraftCash').textContent='';
  const draftForm=by('installmentDraftForm');draftForm.hidden=true;draftForm.onsubmit=null;draftForm.reset();
  for(const x of draftForm.elements)x.disabled=false;
