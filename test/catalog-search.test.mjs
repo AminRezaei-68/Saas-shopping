@@ -85,6 +85,24 @@ test('public price filters and pagination show only published shop offers', {ski
  assert.deepEqual(list(firstHtml),first.slice(0,24).map(x=>Number(x.slug.slice('filter-item-'.length))));
  assert.match(firstHtml,/rel="next"/);
 
+ const recentRows=(key,page)=>pool.query('SELECT * FROM commerce.public_catalog_recent_page($1,$2)',[key,page]).then(x=>x.rows);
+ const genericRows=(key,page)=>pool.query("SELECT * FROM commerce.public_catalog_page($1,'','recent',NULL,NULL,$2,NULL)",[key,page]).then(x=>x.rows);
+ for(const key of ['filter-shop-a','filter-shop-b','missing-store']){
+  for(const p of [null,1,2,3,250])assert.deepEqual(await recentRows(key,p),await genericRows(key,p));
+ }
+ const secondRecent=await recentRows('filter-shop-a',2);
+ assert.equal(secondRecent.length,2);
+ assert.deepEqual(secondRecent[0],first[24]);
+ const secondHtml=await(await fetch(path+'?p=2')).text();
+ assert.deepEqual(list(secondHtml),secondRecent.map(x=>Number(x.slug.slice('filter-item-'.length))));
+ assert.match(secondHtml,/rel="prev"/);assert.doesNotMatch(secondHtml,/rel="next"/);
+ assert.deepEqual(list(await(await fetch(path+'?p=3')).text()),[]);
+ const {rows:[recentRole]}=await admin.query(`SELECT pg_get_userbyid(proowner) AS owner,prosecdef AS definer,
+  has_function_privilege('commerce_runtime',oid,'EXECUTE') AS app,
+  has_function_privilege('commerce_catalog_moderator',oid,'EXECUTE') AS moderator
+  FROM pg_catalog.pg_proc WHERE oid='commerce.public_catalog_recent_page(text,integer)'::regprocedure`);
+ assert.deepEqual(recentRole,{owner:'commerce_public_reader',definer:true,app:true,moderator:false});
+
  assert.deepEqual(list(await(await fetch(path+'?cat=electronics')).text()),[]);
  const hiddenOffer=await fetch(path+'/products/filter-item-27');
  const unknownOffer=await fetch(path+'/products/filter-item-does-not-exist');
@@ -117,6 +135,12 @@ test('public price filters and pagination show only published shop offers', {ski
    assert.equal(await page.getByLabel('جست‌وجوی کالا').inputValue(),'کتری');
    assert.equal(await page.locator('section[aria-label="کالاها"] article').count(),2);
    await page.goto(path);
+   await page.getByRole('link',{name:'صفحهٔ بعد'}).click();
+   await page.waitForURL(/p=2/);
+   assert.equal(await page.locator('section[aria-label="کالاها"] article').count(),2);
+   await page.getByRole('link',{name:'صفحهٔ قبل'}).click();
+   await page.waitForURL(url=>url.searchParams.get('p')==='1');
+   assert.equal(await page.locator('section[aria-label="کالاها"] article').count(),24);
    await page.getByLabel('مرتب‌سازی').selectOption('low');
    await page.getByRole('button',{name:'جست‌وجو',exact:true}).click();
    await page.getByRole('link',{name:'صفحهٔ بعد'}).click();
