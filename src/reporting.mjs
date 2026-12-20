@@ -2,7 +2,7 @@ import { transaction } from './db.mjs';
 export class ReportError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 export async function overview(pool,{actor,tenant,store}){
  return transaction(pool,{actor,tenant,store},async(c)=>{
-  const allowed=(await c.query("SELECT commerce.can_access($1,$2,ARRAY['owner','manager','sales','finance']) AS allowed",[tenant,store])).rows[0].allowed;
+  const {allowed,can_export_catalog}=(await c.query("SELECT commerce.can_access($1,$2,ARRAY['owner','manager','sales','finance']) AS allowed,commerce.can_access($1,$2,ARRAY['owner','manager']) AS can_export_catalog",[tenant,store])).rows[0];
   if(!allowed)throw new ReportError(404,'missing');
   const inventory=(await c.query(`
    SELECT count(*)::text sku_count,COALESCE(sum(b.on_hand),0)::text on_hand,COALESCE(sum(b.reserved),0)::text reserved,
@@ -41,7 +41,7 @@ export async function overview(pool,{actor,tenant,store}){
    SELECT (count(*) FILTER(WHERE on_hand-reserved=0))::text empty,
     (count(*) FILTER(WHERE on_hand-reserved BETWEEN 1 AND 3))::text low
    FROM commerce.stock_balances WHERE tenant_id=$1 AND store_id=$2`,[tenant,store])).rows[0];
-  return {inventory,drafts,daily,operations:{orders,simulation,levels,lowStockThreshold:3},sales:{status:'not_connected',grossIrr:null,netIrr:null,collectedIrr:null},timezone:'Asia/Tehran'};
+  return {inventory,drafts,daily,operations:{orders,simulation,levels,lowStockThreshold:3},canExportCatalog:can_export_catalog,sales:{status:'not_connected',grossIrr:null,netIrr:null,collectedIrr:null},timezone:'Asia/Tehran'};
  });
 }
 

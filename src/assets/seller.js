@@ -53,6 +53,8 @@ async function loadOffers(){
  by('dashboard').hidden=!stats;
  if(!stats)return;
  by('opsReport').href=prefix+'/overview.html';
+ by('catalogExport').hidden=!stats.canExportCatalog;
+ if(stats.canExportCatalog)by('catalogExport').href=prefix+'/catalog-export.csv';
  const fa=new Intl.NumberFormat('fa-IR');
  const raw=BigInt(stats.inventory.catalog_valuation_irr), rem=raw%10n;
  const worth=fa.format(raw/10n)+(rem?'٫'+fa.format(rem):'')+' تومان';

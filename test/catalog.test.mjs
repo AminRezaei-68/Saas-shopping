@@ -29,7 +29,10 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const login=async email=>{
   const x=await r('/api/session','POST',null,{email,password:pw});assert.equal(x.status,201);return x.headers.get('set-cookie').split(';')[0];
  };
- const cookie=await login('catalog@example.test'),foreignCookie=await login('catalog-other@example.test');
+ const cashier=randomUUID();
+ await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'catalog-cashier@example.test',$2)",[cashier,ph]);
+ await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'sales')",[randomUUID(),cashier,a,store]);
+ const cookie=await login('catalog@example.test'),foreignCookie=await login('catalog-other@example.test'),staffCookie=await login('catalog-cashier@example.test');
  const api='/api/tenants/'+a+'/stores/'+store+'/offers';
  const product={slug:'tea-maker',title:'چاي‌ساز ۱۲ <نمونه>',description:'شرح <em>آزمایشی</em>',sku:'TEA-001',variant:'استاندارد',cashIrr:'17000005'};
  assert.equal((await r('/shop/test-catalog')).status,404);
@@ -73,6 +76,10 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByText('وارد حساب شدی.').waitFor();
    await page.getByRole('heading',{name:'وضعیت فروشگاه',exact:true}).waitFor();
    await page.getByText('فروش و وجه وصولی: به درگاه واقعی متصل نیست.').waitFor();
+   const downloadPromise=page.waitForEvent('download');
+   await page.getByRole('link',{name:'دانلود گزارش CSV کاتالوگ همین فروشگاه',exact:true}).click();
+   assert.equal((await downloadPromise).suggestedFilename(),'catalog-report.csv');
+
    await page.getByLabel('نام کالا',{exact:true}).fill('کتری مرورگر');
    await page.getByLabel('دستهٔ کالا (اختیاری)',{exact:true}).selectOption('kitchen-appliances');
    await page.getByLabel('نشانی کالا',{exact:true}).fill('browser-kettle');
@@ -166,6 +173,16 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const second=(await colliding.json()).batch;
  assert.equal((await r(imp+'/'+second+'/apply','POST',cookie,{})).status,409);
  assert.equal((await admin.query("SELECT id FROM commerce.offers WHERE slug='import-atomic'")).rowCount,0);
+ const csvPath='/api/tenants/'+a+'/stores/'+store+'/catalog-export.csv';
+ assert.equal((await r(csvPath)).status,401);
+ assert.equal((await r(csvPath,'GET',foreignCookie)).status,404);
+ assert.equal((await r(csvPath,'GET',staffCookie)).status,404);
+ const file=await r(csvPath,'GET',cookie);
+ assert.equal(file.status,200);assert.equal(file.headers.get('cache-control'),'no-store');
+ assert.match(file.headers.get('content-disposition'),/attachment/);
+ const sheet=await file.text();assert.match(sheet,/category_slug,price_irr/);
+ assert.match(sheet,/"cat-good".*"kitchen-appliances".*"1000".*"draft"/);
+ assert.doesNotMatch(sheet,/catalog@example.test/);
  await admin.query("UPDATE commerce.tenants SET state='suspended' WHERE id=$1",[a]);
  assert.equal((await r('/shop/test-catalog')).status,404);
 });
