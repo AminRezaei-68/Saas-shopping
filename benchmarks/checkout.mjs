@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -15,10 +16,12 @@ assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
 assert.equal(process.env.PGDATABASE,'commerce');
 const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
 const snapshotTrial=process.env.COMMERCE_CHECKOUT_PRICE_SNAPSHOT??'';
-assert.ok(['','existing','synchronized','synchronized-set-store','synchronized-bundled'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
+assert.ok(['','existing','synchronized','synchronized-set-store','synchronized-bundled','synchronized-full-bundled'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
 const snapshotEnabled=snapshotTrial.startsWith('synchronized');
-const snapshotBundle=snapshotTrial==='synchronized-bundled';
-let snapshotReads=0,bundleReads=0;
+const fullBundle=snapshotTrial==='synchronized-full-bundled';
+const snapshotBundle=snapshotTrial==='synchronized-bundled'||fullBundle;
+const readContext=new AsyncLocalStorage();
+let snapshotReads=0,bundleReads=0,fullBundleReads=0;
 const waitingCategories=[];
 const bundleSql=`SELECT
  (SELECT coalesce(jsonb_agg(to_jsonb(c)-'ordinality' ORDER BY c.ordinality),'[]'::jsonb)
@@ -45,9 +48,29 @@ function noteBroadRead(sql){
  if(sql.includes('commerce.public_catalog_broad_low_price('))broadReads++;
  if(sql.includes('commerce.public_catalog_narrow_low_price('))narrowReads++;
 }
+const bundleArgs=['read-pressure','کتری','high','1000000','3000000',1,null];
+const fullBundleSql=bundleSql+`,
+ (SELECT to_jsonb(x) FROM (
+  SELECT s.slug,s.label,t.preset,t.headline FROM commerce.public_store($1) s
+  LEFT JOIN LATERAL commerce.public_store_theme(s.slug) t ON true
+ ) x) AS header`;
 const routed={query:async(sql,args)=>{
  const name=typeof sql==='string'?sql.match(/commerce[.]([a-z_]+)\(/)?.[1]:null;
  noteBroadRead(sql);
+ const context=fullBundle?readContext.getStore():null;
+ if(context&&args?.[0]==='read-pressure'){
+  if(name==='public_store'&&sql.includes('commerce.public_store_theme(')){
+   context.result=(await runtime.query(fullBundleSql,bundleArgs)).rows[0];
+   fullBundleReads++;bundleReads++;
+   return {rows:context.result.header?[context.result.header]:[]};
+  }
+  if(context.result&&name==='public_shop_categories')return {rows:context.result.categories};
+  if(context.result&&name==='public_catalog_bounded_price'){
+   assert.deepEqual(args,bundleArgs);
+   snapshotReads++;
+   return {rows:context.result.products};
+  }
+ }
  if(snapshotBundle&&name==='public_shop_categories'&&args?.[0]==='read-pressure'){
   // The unchanged listing launches categories and prices in the same call stack. In
   // the fixture only, join those two reads when both arrive; fall back independently.
@@ -176,9 +199,24 @@ try{
     const {rows:[result]}=await runtime.query(bundleSql,args);
     assert.deepEqual(result.products,expected);
     assert.deepEqual(result.categories,(await runtime.query('SELECT * FROM commerce.public_shop_categories($1)',[args[0]])).rows);
+    if(fullBundle){
+     const {rows:[full]}=await runtime.query(fullBundleSql,args);
+     const {rows:[head]}=await runtime.query(`SELECT s.slug,s.label,t.preset,t.headline FROM commerce.public_store($1) s
+      LEFT JOIN LATERAL commerce.public_store_theme(s.slug) t ON true`,[args[0]]);
+     assert.deepEqual(full.header,head);
+     assert.deepEqual(full.categories,result.categories);
+     assert.deepEqual(full.products,result.products);
+    }
    }
   }
  }
+ if(fullBundle)server.prependListener('request',req=>{
+  const url=new URL(req.url,'http://127.0.0.1'),p=url.searchParams;
+  const match=req.method==='GET'&&url.pathname==='/shop/read-pressure'&&[...p].length===4&&
+   p.get('q')==='کتری'&&p.get('sort')==='high'&&p.get('min')==='100000'&&p.get('max')==='300000';
+  // In the benchmark only, simulate a listing request carrying one response envelope.
+  readContext.enterWith(match?{}:null);
+ });
  server.listen(0,'127.0.0.1');await once(server,'listening');
  const origin='http://127.0.0.1:'+server.address().port,shop=origin+'/shop/checkout-benchmark';
  for(const path of ['/products/benchmark-kettle','/cart','/checkout']){
@@ -337,6 +375,7 @@ try{
  assert.ok(!narrowPricePreview||narrowReads>=readsMs.length);
  assert.ok(!snapshotEnabled||snapshotReads>=readsMs.length);
  assert.ok(!snapshotBundle||bundleReads>=readsMs.length);
+ assert.ok(!fullBundle||fullBundleReads>=readsMs.length);
  assert.equal(reserveStats.length,instrument?writeCount:0);
  const timings=attempts.map(x=>x.ms);
  const reservationWaves=Array.from({length:searchOnly?0:stagger?5:1},(_,wave)=>{
@@ -345,7 +384,7 @@ try{
   return {wave,requests:selected.length,reserved:selected.filter(x=>x.status===201).length,
    activeSearchAtSubmit:Math.min(...selected.map(x=>x.cooperativeReads)),maxMs:percentile(selected.map(x=>x.ms),1)};
  });
- console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotReads,bundleReads,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
+ console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotReads,bundleReads,fullBundleReads,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
   orders:0,paymentEnabled:false,searchPressure,broadPricePreview,broadReads,narrowPricePreview,narrowReads,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
