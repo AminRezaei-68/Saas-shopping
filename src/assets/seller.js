@@ -556,6 +556,7 @@ async function loadOffers(){
  by('opsReportCsv').hidden=true;by('opsReportCsv').removeAttribute('href');
  by('billing').hidden=true;by('billingLimits').hidden=true;by('billingLimitsRows').replaceChildren();for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();clearImport();
+ const nextStep=by('catalogNextStep');nextStep.hidden=true;nextStep.textContent='';
  const canManage=selected?.can_manage_catalog===true;
  by('catalogShortcuts').hidden=!selected;by('catalogListTitle').hidden=!selected;by('catalogEmpty').hidden=true;
  for(const id of ['newOffer','importBox','newOfferLink','importShortcut'])by(id).hidden=!canManage;
@@ -577,6 +578,13 @@ async function loadOffers(){
  if(view!==viewCounter||selected?.id!==chosen.id)return;
  renderOffers(offers,prefix,choices);
  by('catalogEmpty').hidden=offers.length!==0;
+ if(canManage){
+  const hasPublished=offers.some(o=>o.state==='published'),hasDraft=offers.some(o=>o.state==='draft');
+  if(!offers.length)nextStep.textContent='برای شروع «افزودن کالا» را بزنید. کالا ابتدا به‌صورت پیش‌نویس می‌ماند.';
+  else if(!hasPublished&&hasDraft&&offers.length<100)nextStep.textContent='پیش‌نویس کالا ثبت شده است. از «فهرست کالاها» مشخصاتش را تکمیل کنید. پیش‌نویس در ویترین نیست.';
+  else if(hasPublished&&!chosen.published)nextStep.textContent='کالا برای نمایش آماده است، اما ویترین این فروشگاه هنوز منتشر نشده است.';
+  nextStep.hidden=!nextStep.textContent;
+ }
  by('dashboard').hidden=!stats;
  if(!stats)return;
  by('opsReport').href=prefix+'/overview.html';

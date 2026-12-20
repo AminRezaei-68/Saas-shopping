@@ -247,6 +247,17 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    assert.equal(await scoped.getByLabel('نام کالا',{exact:true}).inputValue(),'');
    assert.equal(await scoped.locator('#importBox').evaluate(x=>x.open),false);
    assert.equal(await scoped.locator('#importFile').evaluate(x=>x.files.length),0);
+   const guidance=scoped.locator('#catalogNextStep');
+   await scoped.getByText('برای شروع «افزودن کالا» را بزنید. کالا ابتدا به‌صورت پیش‌نویس می‌ماند.',{exact:true}).waitFor();
+   await scoped.getByRole('link',{name:'افزودن کالا',exact:true}).click();
+   await scoped.getByLabel('نام کالا',{exact:true}).fill('اولین کالای فروشگاه محتوا');
+   await scoped.getByLabel('کد کالا',{exact:true}).fill('FIRST-OWNER-GUIDE');
+   await scoped.getByLabel('قیمت نقدی (تومان)',{exact:true}).fill('۴۰۰٬۰۰۰');
+   await scoped.getByRole('button',{name:'ذخیرهٔ پیش‌نویس',exact:true}).click();
+   await scoped.getByText('پیش‌نویس کالا ثبت شده است. از «فهرست کالاها» مشخصاتش را تکمیل کنید. پیش‌نویس در ویترین نیست.',{exact:true}).waitFor();
+   assert.equal((await r('/shop/test-catalog-zz-permission')).status,404);
+   await scoped.locator('#stores').selectOption(store);
+   assert.equal(await guidance.isVisible(),false);
    assert.equal(await scoped.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }finally{await browser.close();}
  }
