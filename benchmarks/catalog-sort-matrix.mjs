@@ -106,6 +106,12 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   await experiment.installOrderedPriceSnapshot(admin);
   snapshotQueries=experiment.snapshotQueries;
  }
+ if(process.env.COMMERCE_LOAD_SORT_FROZEN_PLAN==='1'){
+  assert.ok(compareSnapshot);
+  const {inspectOrderedPriceFunction}=await import('./catalog-price-function-plan.mjs');
+  await inspectOrderedPriceFunction({admin,snapshotQueries});
+  return;
+ }
  if(process.env.COMMERCE_LOAD_SORT_POLICY_PLAN==='1'){
   assert.ok(!compareHigh&&process.env.COMMERCE_LOAD_PRICED_ANCHOR!=='1');
   const {inspectPriceVisibilityPolicy}=await import('./catalog-price-policy-plan.mjs');
