@@ -76,7 +76,7 @@ async function loadLocalOrders(prefix,view){
   for(const x of orders){
    const details=document.createElement('details'), summary=document.createElement('summary'), row=document.createElement('li');
    const total=BigInt(x.goods_subtotal_irr), rem=total%10n;
-   summary.textContent=(x.reservation_status==='held'?'رزرو فعال':'رزرو منقضی')+' • '+date.format(new Date(x.created_at))+' • '+fa.format(total/10n)+(rem?'٫'+fa.format(rem):'')+' تومان';
+   summary.textContent=(x.reservation_status==='cancelled'?'لغوشده':x.reservation_status==='held'?'رزرو فعال':'رزرو منقضی')+' • '+date.format(new Date(x.created_at))+' • '+fa.format(total/10n)+(rem?'٫'+fa.format(rem):'')+' تومان';
    const orderId=document.createElement('bdi');orderId.dir='ltr';orderId.textContent=x.id;
    const content=document.createElement('ul');list(content,x.item_snapshot,p=>p.title+' • '+fa.format(p.quantity)+' عدد');
    details.append(summary,orderId,content);row.append(details);el.append(row);

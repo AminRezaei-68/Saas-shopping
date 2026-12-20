@@ -15,7 +15,7 @@ import { makeDraft, makeCart, expirationWorker, CheckoutError } from './checkout
 
 import { overview,ReportError } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
-import { registerLocalOrder,listLocalOrders } from './local-orders.mjs';
+import { registerLocalOrder,listLocalOrders,cancelLocalOrder } from './local-orders.mjs';
 import { applyTheme,readTheme,ThemeError } from './themes.mjs';
 
 import { attachImage,listImages,removeImage,publicImage,binaryImageBody,MediaError } from './media.mjs';
@@ -116,6 +116,12 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
      });
      setSession(res,raw,8*3600,expected.protocol==='https:');return reply(res,201,{status:'signed-in'});
     }finally{loginSlots--;}
+   }
+   const cancelOrder=/^\/api\/local-checkout\/([^/]+)\/orders\/([^/]+)\/cancel$/.exec(path);
+   if(req.method==='POST' && cancelOrder && localCheckout){
+    if(!slugOk(cancelOrder[1])||!uuid(cancelOrder[2]))stop(404,'missing');
+    if(!buyerBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
+    return reply(res,200,await cancelLocalOrder(pool,cancelOrder[1],req.headers['x-guest-token'],cancelOrder[2]));
    }
    const orderWrite=/^\/api\/local-checkout\/([^/]+)\/orders$/.exec(path);
    if(req.method==='POST' && orderWrite && localCheckout){

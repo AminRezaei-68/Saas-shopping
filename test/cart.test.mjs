@@ -89,6 +89,23 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
  const previousOrder=await checkout(receipts[0].id,guest);assert.equal(previousOrder.status,200);
  assert.equal((await previousOrder.json()).reservationStatus,'expired');
  assert.equal((await checkout(notRegistered,raceGuests[raced.findIndex(x=>x.status===201)])).status,409);
+ await t.test('cancelling an active two-line order releases stock only once',async()=>{
+  const customer=token(), requestId=randomUUID();
+  const hold=await call([first,second],requestId,customer);assert.equal(hold.status,201);
+  const c=await hold.json(), placed=await (await checkout(c.id,customer)).json();
+  const cancel=(secret,shop='test-cart-a')=>fetch(addr+'/api/local-checkout/'+shop+'/orders/'+placed.id+'/cancel',
+    {method:'POST',headers:{Origin:addr,'X-Guest-Token':secret}});
+  assert.equal((await cancel(token())).status,404);
+  assert.equal((await cancel(customer,'test-cart-b')).status,404);
+  assert.deepEqual(await balances(),[1,1,0]);
+  const twice=await Promise.all([cancel(customer),cancel(customer)]);
+  assert.deepEqual(twice.map(x=>x.status),[200,200]);
+  assert.deepEqual((await Promise.all(twice.map(x=>x.json()))).map(x=>x.replayed).sort(),[false,true]);
+  assert.deepEqual(await balances(),[0,0,0]);
+  const old=await (await checkout(c.id,customer)).json();assert.equal(old.reservationStatus,'cancelled');
+  const formerCart=await (await call([first,second],requestId,customer)).json();assert.equal(formerCart.status,'cancelled');
+  assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
+ });
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
@@ -107,6 +124,9 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.getByText('پرداخت و ارسال غیرفعال است.',{exact:false}).waitFor();
    assert.match(await page.locator('#cart-order-result').textContent(),/شناسهٔ سفارش آزمایشی/);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   page.once('dialog',dialog=>dialog.accept());
+   await page.locator('#cart-cancel-order').click();
+   await page.getByText('سفارش آزمایشی لغو شد؛',{exact:false}).waitFor();
    await page.goto(addr+'/shop/test-cart-b');
    assert.equal(await page.locator('#cart-lines li').count(),0);
    await page.goto(addr+'/seller');
@@ -114,8 +134,9 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.locator('#password').fill(pw);
    await page.locator('#login button').click();
    await page.locator('#localOrders:visible').waitFor();
-   assert.equal(await page.locator('#localOrdersRows > li').count(),2);
-   assert.deepEqual(await balances(),[1,1,0]);
+   assert.equal(await page.locator('#localOrdersRows > li').count(),3);
+   assert.match(await page.locator('#localOrdersRows').textContent(),/لغوشده/);
+   assert.deepEqual(await balances(),[0,0,0]);
   }finally{await browser.close();}
  }
 });
