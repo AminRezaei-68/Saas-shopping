@@ -10,7 +10,7 @@ import { activeAgreement, applications, apply, OnboardingError } from './onboard
 import { exportCatalog } from './catalog-export.mjs';
 import { css,themeCss,catalogCss,catalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,addDraftVariant,activateDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
 
-import { adjust, InventoryError } from './inventory.mjs';
+import { adjust, stockHistory, InventoryError } from './inventory.mjs';
 
 import { makeDraft, makeCart, expirationWorker, CheckoutError } from './checkout.mjs';
 
@@ -268,12 +268,14 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     return res.end(operationsHtml(snapshot));
    }
    const stock=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/skus\/([^/]+)\/adjustments$/.exec(path);
-   if(req.method==='POST' && stock){
+   if(stock && ['GET','POST'].includes(req.method)){
     if(!stock.slice(1).every(uuid))stop(404,'missing');
     if(!session)stop(401,'required');
     const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
     if(!actor)stop(401,'required');
-    const result=await adjust(pool,{actor,tenant:stock[1],store:stock[2],sku:stock[3]},await body(req),req.headers['idempotency-key']);
+    const scope={actor,tenant:stock[1],store:stock[2],sku:stock[3]};
+    if(req.method==='GET')return reply(res,200,await stockHistory(pool,scope));
+    const result=await adjust(pool,scope,await body(req),req.headers['idempotency-key']);
     return reply(res,result.replayed?200:201,result);
    }
    if(req.method==='GET' && path==='/assets/catalog-template.csv'){

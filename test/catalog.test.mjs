@@ -47,6 +47,9 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const stock='/api/tenants/'+a+'/stores/'+store+'/skus/'+sku+'/adjustments', key=randomUUID();
  const update=(delta,reason,code=key,actor=cookie)=>r(stock,'POST',actor,{delta,reason},code);
  assert.equal((await update(1,'موجودی اول',key,foreignCookie)).status,404);
+ assert.equal((await r(stock)).status,401);
+ assert.equal((await r(stock,'GET',foreignCookie)).status,404);
+ assert.equal((await r(stock,'GET',staffCookie)).status,404);
  assert.equal((await update(1,'موجودی اول')).status,201);
  const repeated=await update(1,'موجودی اول');
  assert.equal(repeated.status,200);assert.equal((await repeated.json()).onHand,1);
@@ -54,6 +57,11 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const attempts=await Promise.all([update(-1,'خروج',randomUUID()),update(-1,'خروج',randomUUID())]);
  assert.deepEqual(attempts.map(x=>x.status).sort(),[201,409]);
  assert.equal((await admin.query('SELECT id FROM commerce.stock_movements WHERE sku_id=$1',[sku])).rowCount,2);
+ const movementResult=await r(stock,'GET',cookie);assert.equal(movementResult.status,200);
+ const movementView=await movementResult.json();
+ assert.equal(movementView.movements.length,2);
+ assert.equal(movementView.stock,0);assert.equal(movementView.availableStock,0);
+ assert.ok(movementView.movements.every(x=>!('actor_id' in x)&&!('request_key' in x)));
  assert.equal((await r(api,'POST',cookie,product)).status,409);
  assert.equal((await r(api,'GET',foreignCookie)).status,404);
  const before=(await (await r(api,'GET',cookie)).json())[0];
@@ -143,6 +151,26 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByRole('button',{name:'افزودن گونهٔ غیرفعال',exact:true}).click();
    await page.getByText('گونهٔ غیرفعال ذخیره شد.',{exact:true}).waitFor();
    await page.getByText(/رنگ دوم.*BR-002.*۳٬۰۰۰٫۵ تومان.*غیرفعال در ویترین/).waitFor();
+   const stockButton=page.getByText('مدیریت موجودی رنگ دوم',{exact:true}),stockPanel=stockButton.locator('..');
+   await stockButton.click();
+   await stockPanel.getByLabel('تعداد تغییر موجودی',{exact:true}).fill('۳');
+   await stockPanel.getByLabel('دلیل تغییر موجودی',{exact:true}).fill('رسید انبار آزمایشی');
+   let dropped=false;
+   await page.route('**/skus/*/adjustments',async route=>{
+    if(route.request().method()==='POST'&&!dropped){dropped=true;await route.fetch();await route.abort();}
+    else await route.continue();
+   });
+   await stockPanel.getByRole('button',{name:'ثبت تغییر موجودی',exact:true}).click();
+   await page.getByText(/نتیجه نرسید.*بررسی دوبارهٔ همین تغییر/).waitFor();
+   await stockPanel.getByRole('button',{name:'بررسی دوبارهٔ همین تغییر',exact:true}).click();
+   await page.getByText(/افزایش ۳.*رسید انبار آزمایشی/).waitFor();
+   assert.equal(await page.getByText(/افزایش ۳.*رسید انبار آزمایشی/).count(),1);
+   await page.getByText(/BR-002.*فیزیکی ۳، رزروشده ۰، قابل فروش ۳/).waitFor();
+   await stockPanel.getByLabel('نوع تغییر موجودی',{exact:true}).selectOption('subtract');
+   await stockPanel.getByLabel('تعداد تغییر موجودی',{exact:true}).fill('۳');
+   await stockPanel.getByLabel('دلیل تغییر موجودی',{exact:true}).fill('بازگشت آزمایشی');
+   await stockPanel.getByRole('button',{name:'ثبت تغییر موجودی',exact:true}).click();
+   await page.getByText(/کاهش ۳.*بازگشت آزمایشی/).waitFor();
    await page.getByText('ثبت گروهی کالا با Excel یا CSV',{exact:true}).click();
    await page.locator('#importFile').setInputFiles({name:'category.csv',mimeType:'text/csv',buffer:Buffer.from('slug,title,description,sku,variant,cash_irr,category_slug\nbrowser-csv,کتری گروهی,,B-CSV,عادی,1200,kitchen-appliances')});
    await page.getByRole('button',{name:'پیش‌نمایش فایل',exact:true}).click();

@@ -61,7 +61,8 @@ export async function listVariants(pool,scope,id){
   const offer=await c.query('SELECT id FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2 AND id=$3',keys);
   if(!offer.rowCount)fail(404,'missing');
   return (await c.query(`
-   SELECT k.id,k.code,k.label,k.cash_irr,k.active,b.on_hand,b.on_hand AS "stock",b.reserved AS "reservedStock",b.on_hand-b.reserved AS "availableStock"
+   SELECT k.id,k.code,k.label,k.cash_irr,k.active,b.on_hand,b.on_hand AS "stock",b.reserved AS "reservedStock",b.on_hand-b.reserved AS "availableStock",
+    commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager','inventory']) AS "canAdjustStock"
    FROM commerce.skus k JOIN commerce.stock_balances b
     ON b.tenant_id=k.tenant_id AND b.store_id=k.store_id AND b.sku_id=k.id
    WHERE k.tenant_id=$1 AND k.store_id=$2 AND k.offer_id=$3 ORDER BY k.active DESC,k.code,k.id LIMIT 20
@@ -89,7 +90,8 @@ export async function addDraftVariant(pool,scope,id,v){
     RETURNING id,code,label,cash_irr,active
    `,[...keys,sku,v.sku.trim(),v.variant.trim(),v.cashIrr])).rows[0];
    await c.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id) VALUES($1,$2,$3)',[scope.tenant,scope.store,sku]);
-   return {...row,on_hand:0,stock:0,reservedStock:0,availableStock:0};
+   const permission=(await c.query("SELECT commerce.can_access($1,$2,ARRAY['owner','manager','inventory']) AS allowed",[scope.tenant,scope.store])).rows[0].allowed;
+   return {...row,on_hand:0,stock:0,reservedStock:0,availableStock:0,canAdjustStock:permission};
   }catch(e){if(e.code==='23505')fail(409,'catalog_conflict');if(e.code==='42501'||e.code==='23503')fail(404,'missing');throw e;}
  });
 }

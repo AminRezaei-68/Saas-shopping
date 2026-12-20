@@ -2,9 +2,10 @@
 const by=(id)=>document.getElementById(id);
 const show=(message)=>{by('status').textContent=message??'';};
 let selected=undefined, agreement=undefined, shops=[], candidate=null, themeState=null, viewCounter=0;
+const stockIntents=new Map();
 const label={draft:'پیش‌نویس',published:'منتشرشده',archived:'بایگانی',submitted:'در صف بازبینی',needs_changes:'نیاز به اصلاح',approved:'تأییدشده',rejected:'ردشده'};
-async function request(path,method='GET',value){
- const r=await fetch(path,{method,headers:value?{'Content-Type':'application/json'}:{},body:value?JSON.stringify(value):undefined});
+async function request(path,method='GET',value,headers={}){
+ const r=await fetch(path,{method,headers:{...(value?{'Content-Type':'application/json'}:{}),...headers},body:value?JSON.stringify(value):undefined});
  const x=await r.json();if(!r.ok)throw Object.assign(new Error(x.message??'درخواست انجام نشد.'),{status:r.status});return x;
 }
 function list(el,items,render){
@@ -204,7 +205,7 @@ function renderOffers(items,prefix,choices){
   setSummary(x);
   details.append(summary);li.append(details);el.append(li);
   if(x.revision&&choices)addDraftEditor(details,prefix+'/offers/'+x.id,x,choices,setSummary);
-  addVariantPanel(details,prefix+'/offers/'+x.id+'/variants',x);
+  addVariantPanel(details,prefix+'/offers/'+x.id+'/variants',x,prefix);
   const api=prefix+'/offers/'+x.id+'/media';
   const display=document.createElement('ul'),form=document.createElement('form'),file=document.createElement('input'),cap=document.createElement('input'),save=document.createElement('button');
   const labelFile=document.createElement('label'),labelCaption=document.createElement('label');
@@ -235,7 +236,7 @@ function renderOffers(items,prefix,choices){
   });
  }
 }
-function addVariantPanel(parent,api,offer){
+function addVariantPanel(parent,api,offer,prefix){
  const panel=document.createElement('details'),heading=document.createElement('summary'),rows=document.createElement('ul'),status=document.createElement('p');
  heading.textContent='گونه‌ها و قیمت‌ها';status.setAttribute('role','status');
  panel.append(heading,rows,status);parent.append(panel);
@@ -244,8 +245,12 @@ function addVariantPanel(parent,api,offer){
  const render=()=>{
   rows.replaceChildren();
   for(const x of variants){
-   const row=document.createElement('li'),price=BigInt(x.cash_irr),remainder=price%10n;
-   row.textContent=x.label+' • '+x.code+' • '+fa.format(price/10n)+(remainder?'٫'+fa.format(remainder):'')+' تومان • '+'فیزیکی '+fa.format(x.stock)+'، رزروشده '+fa.format(x.reservedStock)+'، قابل فروش '+fa.format(x.availableStock)+' • '+(x.active?'فعال':'غیرفعال در ویترین');
+   const row=document.createElement('li'),description=document.createElement('span'),price=BigInt(x.cash_irr),remainder=price%10n;
+   function describe(){
+    description.textContent=x.label+' • '+x.code+' • '+fa.format(price/10n)+(remainder?'٫'+fa.format(remainder):'')+' تومان • '+'فیزیکی '+fa.format(x.stock)+'، رزروشده '+fa.format(x.reservedStock)+'، قابل فروش '+fa.format(x.availableStock)+' • '+(x.active?'فعال':'غیرفعال در ویترین');
+   }
+   describe();row.append(description);
+   if(x.canAdjustStock)addStockControls(row,prefix+'/skus/'+x.id+'/adjustments',x,describe);
    if(offer.revision&&!x.active){
     const activate=document.createElement('button');activate.type='button';activate.className='secondary';
     activate.textContent='فعال‌سازی '+x.label;row.append(' ',activate);
@@ -293,6 +298,66 @@ function addVariantPanel(parent,api,offer){
    variants.push(saved);render();form.reset();status.textContent='گونهٔ غیرفعال ذخیره شد.';
   }catch(e){status.textContent=e.message;}
   finally{pending=false;for(const x of fields)x.disabled=false;save.disabled=variants.length>=20;}
+ });
+}
+function addStockControls(parent,api,sku,describe){
+ const panel=document.createElement('details'),summary=document.createElement('summary'),form=document.createElement('form');
+ const direction=document.createElement('select'),amount=document.createElement('input'),reason=document.createElement('input');
+ const save=document.createElement('button'),history=document.createElement('ul'),status=document.createElement('p');
+ const fa=new Intl.NumberFormat('fa-IR'),date=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'medium',timeStyle:'short'});
+ let busy=false;
+ summary.textContent='مدیریت موجودی '+sku.label;
+ status.setAttribute('role','status');
+ direction.append(new Option('افزایش','add'),new Option('کاهش','subtract'));
+ amount.inputMode='numeric';amount.required=true;amount.maxLength=7;
+ reason.required=true;reason.maxLength=160;
+ save.textContent='ثبت تغییر موجودی';
+ for(const [key,name,field] of [['direction','نوع تغییر موجودی',direction],['quantity','تعداد تغییر موجودی',amount],['reason','دلیل تغییر موجودی',reason]]){
+  const label=document.createElement('label');field.id=key+'-stock-'+sku.id;label.htmlFor=field.id;label.textContent=name;form.append(label,field);
+ }
+ const title=document.createElement('p');title.textContent='۲۰ تغییر اخیر این گونه';
+ form.append(save);panel.append(summary,form,status,title,history);parent.append(panel);
+ function sync(){
+  const saved=stockIntents.get(api);
+  if(saved){
+   direction.value=saved.payload.delta>0?'add':'subtract';
+   amount.value=String(Math.abs(saved.payload.delta));reason.value=saved.payload.reason;
+  }
+  for(const control of [direction,amount,reason])control.disabled=busy||Boolean(saved);
+  save.disabled=busy;
+  save.textContent=saved?'بررسی دوبارهٔ همین تغییر':'ثبت تغییر موجودی';
+ }
+ function balance(next){
+  Object.assign(sku,{stock:next.stock,reservedStock:next.reservedStock,availableStock:next.availableStock});describe();
+ }
+ async function refresh(){
+  const next=await request(api);balance(next);
+  list(history,next.movements,x=>date.format(new Date(x.created_at))+' • '+(x.delta>0?'افزایش ':'کاهش ')+fa.format(Math.abs(x.delta))+' • '+x.reason+' • موجودی فیزیکی پس از تغییر: '+fa.format(x.resulting_on_hand));
+  if(!next.movements.length){const empty=document.createElement('li');empty.textContent='هنوز تغییری ثبت نشده است.';history.append(empty);}
+ }
+ panel.addEventListener('toggle',()=>{if(panel.open&&!busy)void refresh().catch(e=>{status.textContent=e.message;});});
+ sync();
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();if(busy)return;
+  let intent=stockIntents.get(api);
+  if(!intent){
+   const digits=amount.value.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632)));
+   const quantity=Number(digits),why=reason.value.trim();
+   if(!/^\d{1,7}$/.test(digits)||quantity<1||quantity>1000000||!why){status.textContent='تعداد صحیح و دلیل تغییر را وارد کن.';return;}
+   intent={id:crypto.randomUUID(),payload:{delta:direction.value==='subtract'?-quantity:quantity,reason:why}};
+   stockIntents.set(api,intent);
+  }
+  busy=true;sync();
+  try{
+   const saved=await request(api,'POST',intent.payload,{'Idempotency-Key':intent.id});
+   stockIntents.delete(api);form.reset();
+   status.textContent='تغییر موجودی ثبت شد.';
+   try{await refresh();}
+   catch{status.textContent='تغییر ثبت شد، اما فهرست تازه نرسید. برای دیدن موجودی و گردش، بخش را دوباره باز کن.';}
+  }catch(err){
+   if(err.status&&err.status<500){stockIntents.delete(api);status.textContent=err.message;}
+   else status.textContent='نتیجه نرسید. «بررسی دوبارهٔ همین تغییر» از ثبت دوباره جلوگیری می‌کند.';
+  }finally{busy=false;sync();}
  });
 }
 function addDraftEditor(details,api,row,choices,setSummary){
@@ -403,6 +468,6 @@ by('applyImport').addEventListener('click',async e=>{
 });
 by('stores').addEventListener('change',()=>{selected=shops.find(x=>x.id===by('stores').value);loadOffers().catch(e=>show(e.message));});
 by('logout').addEventListener('click',async()=>{
- try{await request('/api/session','DELETE');by('offers').replaceChildren();by('applications').replaceChildren();by('stores').replaceChildren();shops=[];selected=undefined;agreement=undefined;themeState=null;++viewCounter;openWorkspace(false);show('از حساب خارج شدی.');}catch(e){show(e.message);}
+ try{await request('/api/session','DELETE');stockIntents.clear();by('offers').replaceChildren();by('applications').replaceChildren();by('stores').replaceChildren();shops=[];selected=undefined;agreement=undefined;themeState=null;++viewCounter;openWorkspace(false);show('از حساب خارج شدی.');}catch(e){show(e.message);}
 });
 load().catch(e=>{if(e.status===401)openWorkspace(false);else show(e.message);});
