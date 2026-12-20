@@ -241,6 +241,34 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
     checked.addEventListener('click',()=>void save('checked'));
     confirm.addEventListener('click',()=>void save('changes_requested'));
    }
+   if(x.canExercise){
+    const exercise=document.createElement('details'),heading=document.createElement('summary');
+    const notice=document.createElement('p'),label=document.createElement('label'),scenario=document.createElement('select');
+    const run=document.createElement('button'),status=document.createElement('p');
+    heading.textContent='تمرین درخواست اقساط';
+    notice.textContent='این تمرین فقط در پنل است. هیچ درخواست، مدرک، نتیجهٔ اعتبار، قرارداد یا پرداختی ثبت نمی‌شود.';
+    scenario.id='application-exercise-'+x.id;label.htmlFor=scenario.id;label.textContent='سناریوی نمونه';
+    scenario.append(new Option('رسیدن به پایان مسیر نمونه','sample_pass'),new Option('توقف در بررسی شرایط نمونه','sample_stop'));
+    run.type='button';run.className='secondary';run.textContent='اجرای تمرین';
+    status.setAttribute('role','status');
+    exercise.append(heading,notice,label,scenario,run,status);details.append(exercise);
+    scenario.addEventListener('change',()=>{status.textContent='';});
+    run.addEventListener('click',async()=>{
+     if(!current()||run.disabled)return;
+     run.disabled=true;scenario.disabled=true;status.textContent='در حال اجرای تمرین…';
+     try{
+      const answer=await request(path+'/'+encodeURIComponent(x.id)+'/application-exercise','POST',{scenario:scenario.value});
+      if(!current())return;
+      const outcomes={walkthrough_complete:'تمرین به پایان رسید. درخواست یا نتیجهٔ اعتبار ثبت نشد.',
+       walkthrough_stopped:'تمرین در بررسی شرایط متوقف شد. درخواست یا نتیجهٔ اعتبار ثبت نشد.'};
+      if(answer.draftId!==x.id||answer.version!==x.version||answer.simulation!==true||
+       ['requestSaved','creditDecision','contractCreated','moneyReceived'].some(name=>answer[name]!==false)||
+       !Object.hasOwn(outcomes,answer.outcome))throw new Error('نتیجهٔ معتبر نرسید.');
+      status.textContent=outcomes[answer.outcome];
+     }catch(error){if(current())status.textContent=error.message;}
+     finally{if(current()){run.disabled=false;scenario.disabled=false;}}
+    });
+   }
    const preview=document.createElement('button');preview.type='button';preview.className='secondary';
    preview.textContent='پیش‌نمایش کارت اقساط';
    preview.addEventListener('click',()=>{if(current())showInstallmentCard(x,title,toman,money);});

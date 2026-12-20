@@ -24,7 +24,7 @@ test('P6 local preview takes one plan from manager draft to owner review without
   [manager,managerEmail,owner,ownerEmail,await hashPassword(password)]);
  await admin.query(`INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES
   (gen_random_uuid(),$1,$3,$4,'manager'),(gen_random_uuid(),$2,$3,NULL,'owner')`,[manager,owner,tenant,store]);
- const server=application(pool,{localCheckout:true,paymentExerciseEnabled:true,warn:e=>t.diagnostic(e)});
+ const server=application(pool,{localCheckout:true,paymentExerciseEnabled:true,installmentExerciseEnabled:true,warn:e=>t.diagnostic(e)});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const addr='http://127.0.0.1:'+server.address().port,shop=addr+'/shop/'+slug;
@@ -61,6 +61,10 @@ test('P6 local preview takes one plan from manager draft to owner review without
   await managerPanel.getByLabel('مبلغ کل طرح (تومان)',{exact:true}).fill('۱٬۳۰۰');
   await managerPanel.getByLabel('پیش‌پرداخت طرح (تومان)',{exact:true}).fill('۳۰۰');
   await managerPanel.getByLabel('فاصلهٔ قسط‌های طرح',{exact:true}).selectOption('2');
+  await managerPanel.getByText('شروط نمونهٔ این طرح',{exact:true}).click();
+  await managerPanel.getByLabel('شیوهٔ بررسی درخواست',{exact:true}).selectOption('manual_review');
+  await managerPanel.getByLabel('وضعیت مدارک طرح',{exact:true}).selectOption('none_in_demo');
+  await managerPanel.getByLabel('وضعیت تضمین طرح',{exact:true}).selectOption('none_in_demo');
   const [created]=await Promise.all([
    managerPage.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/installment-drafts')),
    managerPanel.getByRole('button',{name:'ذخیرهٔ پیش‌نویس طرح',exact:true}).click()
@@ -86,13 +90,27 @@ test('P6 local preview takes one plan from manager draft to owner review without
   const ownerPanel=await login(ownerPage,ownerEmail);
   await ownerPanel.getByLabel('نمای نسخه‌ها',{exact:true}).selectOption('waiting');
   const version=ownerPanel.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۱'});
-  await version.locator('summary').click();
+  await version.locator(':scope > summary').click();
   await version.getByRole('button',{name:'بررسی شد',exact:true}).click();
   await ownerPanel.getByText('طرح معتبری در انتظار بازبینی نیست.',{exact:true}).waitFor();
   assert.equal(await ownerPanel.locator('#installmentDraftRows > li').count(),0);
   await ownerPanel.getByLabel('نمای نسخه‌ها',{exact:true}).selectOption('all');
-  await version.locator('summary').click();
+  await version.locator(':scope > summary').click();
   await version.getByText('نتیجهٔ داخلی این نسخه: بررسی شد؛ مجوز انتشار نیست.',{exact:true}).waitFor();
+  const exercise=version.locator('details').filter({hasText:'تمرین درخواست اقساط'});
+  await version.getByText('تمرین درخواست اقساط',{exact:true}).click();
+  const exercisePath=addr+'/api/tenants/'+tenant+'/stores/'+store+'/installment-drafts/'+draft.id+'/application-exercise';
+  const options=data=>({headers:{origin:addr},data});
+  assert.equal((await guest.request.post(exercisePath,options({scenario:'sample_pass'}))).status(),401);
+  assert.equal((await ownerPage.request.post(exercisePath.replace(tenant,randomUUID()),options({scenario:'sample_pass'}))).status(),404);
+  assert.equal((await managerPage.request.post(exercisePath,options({scenario:'sample_stop',unexpected:'fixture-only'}))).status(),422);
+  const run=exercise.getByRole('button',{name:'اجرای تمرین',exact:true});
+  await run.click();
+  await exercise.getByText('تمرین به پایان رسید. درخواست یا نتیجهٔ اعتبار ثبت نشد.',{exact:true}).waitFor();
+  await exercise.getByLabel('سناریوی نمونه',{exact:true}).selectOption('sample_stop');
+  await run.click();
+  await exercise.getByText('تمرین در بررسی شرایط متوقف شد. درخواست یا نتیجهٔ اعتبار ثبت نشد.',{exact:true}).waitFor();
+
 
   await checkStorefront();
   const {rows:[result]}=await admin.query(`SELECT d.cash_irr::text,d.total_irr::text,d.step_months,d.schedule,
@@ -107,6 +125,10 @@ test('P6 local preview takes one plan from manager draft to owner review without
    (SELECT count(*)::int FROM commerce.local_payment_exercise_attempts WHERE store_id=$1) AS exercises,
    (SELECT reserved FROM commerce.stock_balances WHERE store_id=$1 AND sku_id=$2) AS reserved`,[store,sku])).rows[0];
   assert.deepEqual(counters,{orders:0,exercises:0,reserved:0});
+  const attemptLogs=(await admin.query("SELECT count(*)::int AS n FROM commerce.audit_events WHERE store_id=$1 AND kind LIKE 'installment.%'",[store])).rows[0].n;
+  assert.equal(attemptLogs,3,'Only draft, submission and review were recorded');
+  await admin.query('UPDATE commerce.skus SET cash_irr=cash_irr+1 WHERE id=$1',[sku]);
+  assert.equal((await ownerPage.request.post(exercisePath,options({scenario:'sample_pass'}))).status(),409);
   assert.deepEqual(remote,[]);
  }finally{await browser.close();}
 });

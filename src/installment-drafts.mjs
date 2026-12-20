@@ -35,7 +35,7 @@ async function withStore(pool,scope,fn){
  });
 }
 
-export function sellerInstallmentDrafts(pool,scope,onlyWaiting=false){
+export function sellerInstallmentDrafts(pool,scope,onlyWaiting=false,exerciseEnabled=false){
  return withStore(pool,scope,async(c,args,store)=>{
   const {rows:skus}=await c.query(`SELECT k.id,o.title,k.label,k.cash_irr::text AS "cashIrr",
    COALESCE((SELECT max(d.version) FROM commerce.local_installment_drafts d
@@ -67,9 +67,10 @@ export function sellerInstallmentDrafts(pool,scope,onlyWaiting=false){
   return {skus,waitingCount:sample[0].waiting,drafts:rows.map(row=>{
    const priceState=row.currentCashIrr===null?'unavailable':row.currentCashIrr===row.cashIrr?'matches':'changed';
    const current=row.latest&&priceState==='matches';
-   return draft({...row,priceState,canSubmitReview:current&&!row.reviewSubmittedAt,
+   const item=draft({...row,priceState,canSubmitReview:current&&!row.reviewSubmittedAt,
     canDecideReview:Boolean(store.is_owner&&current&&row.reviewSubmittedAt&&!row.reviewDecision),
     reviewState:row.reviewSubmittedAt?(!row.latest?'superseded':current?'submitted':'needs_update'):'not_submitted'});
+   return {...item,canExercise:exerciseEnabled&&current&&row.reviewDecision==='checked'&&item.exampleConditionsComplete};
   })};
  });
 }
@@ -169,4 +170,28 @@ export async function decideInstallmentReview(pool,scope,draftId,input){
    return {id,decision:saved.decision,reason:saved.reason,reviewDecidedAt:saved.decided_at,published:false,contractCreated:false,replayed:false};
   });
  }catch(e){if(e.code==='PC040')stop(409,'installment_review_stale');throw e;}
+}
+
+/** A read-only, synthetic walkthrough. No applicant, decision, or financial side effects. */
+export function exerciseInstallmentApplication(pool,scope,draftId,input){
+ return withStore(pool,scope,async(c,args)=>{
+  const {rows:[row]}=await c.query(`SELECT d.id,d.version,d.conditions,v.decision,
+   k.active AND k.cash_irr=d.cash_irr AND o.state<>'archived' AND NOT EXISTS (
+    SELECT 1 FROM commerce.local_installment_drafts n WHERE n.tenant_id=d.tenant_id
+     AND n.store_id=d.store_id AND n.sku_id=d.sku_id AND n.version>d.version
+   ) AS current
+   FROM commerce.local_installment_drafts d
+   JOIN commerce.skus k ON k.tenant_id=d.tenant_id AND k.store_id=d.store_id AND k.id=d.sku_id
+   JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
+   LEFT JOIN commerce.local_installment_review_decisions v
+    ON v.tenant_id=d.tenant_id AND v.store_id=d.store_id AND v.draft_id=d.id
+   WHERE d.tenant_id=$1 AND d.store_id=$2 AND d.id=$3`,[...args,draftId]);
+  if(!row)stop(404,'missing');
+  if(!row.current||row.decision!=='checked'||!draft(row).exampleConditionsComplete)
+   stop(409,'installment_exercise_unavailable');
+  if(Object.keys(input).length!==1||!['sample_pass','sample_stop'].includes(input.scenario))stop(422,'invalid');
+  return {draftId:row.id,version:row.version,simulation:true,
+   outcome:input.scenario==='sample_pass'?'walkthrough_complete':'walkthrough_stopped',
+   requestSaved:false,creditDecision:false,contractCreated:false,moneyReceived:false};
+ });
 }
