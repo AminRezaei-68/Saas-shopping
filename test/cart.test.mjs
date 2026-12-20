@@ -4,12 +4,13 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
-import { token } from '../src/security.mjs';
+import { hashPassword,token } from '../src/security.mjs';
 
 test('atomic store-scoped cart reservations preserve stock, totals and retries', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
  const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'});
  t.after(async()=>{await pool.end();await admin.end()});
  const a=randomUUID(),b=randomUUID(),store=randomUUID(),other=randomUUID(),offerA=randomUUID(),offerB=randomUUID(),offerC=randomUUID();
+ const owner=randomUUID(),outsider=randomUUID(),pw='Local order fixture 2581';
  const [skuA,skuB,skuC]=[randomUUID(),randomUUID(),randomUUID()].sort();
  await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Cart A','active'),($2,'Cart B','active')",[a,b]);
  await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label,published) VALUES($1,$2,'test-cart-a','آزمایش سبد',true),($3,$4,'test-cart-b','آزمایش دوم',true)",[store,a,other,b]);
@@ -19,6 +20,8 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   VALUES($1,$2,$3,$4,'CART1','نمونه',99005),($5,$2,$3,$6,'CART2','نمونه',129000),($7,$8,$9,$10,'CART3','نمونه',9000)`,[skuA,a,store,offerA,skuB,offerB,skuC,b,other,offerC]);
  await admin.query(`INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand)
   VALUES($1,$2,$3,5),($1,$2,$4,3),($5,$6,$7,3)`,[a,store,skuA,skuB,b,other,skuC]);
+ await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'order-owner@example.test',$3),($2,'order-outsider@example.test',$3)",[owner,outsider,await hashPassword(pw)]);
+ await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,role) VALUES($1,$2,$3,'owner'),($4,$5,$6,'owner')",[randomUUID(),owner,a,randomUUID(),outsider,b]);
  const server=application(pool,{localCheckout:true,warn:e=>t.diagnostic(e)});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  t.after(()=>new Promise(resolve=>server.close(resolve)));
@@ -47,14 +50,45 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
  assert.equal((await call([first,second],key,guest,'test-cart-b')).status,404);
  assert.deepEqual(await balances(),[1,1,0]);
  await assert.rejects(pool.query('SELECT guest_hash FROM commerce.local_cart_receipts'),{code:'42501'});
- const raced=await Promise.all([call([first,{...second,quantity:2}],randomUUID(),token()),call([first,{...second,quantity:2}],randomUUID(),token())]);
+ const raceGuests=[token(),token()];
+ const raced=await Promise.all(raceGuests.map(secret=>call([first,{...second,quantity:2}],randomUUID(),secret)));
  assert.deepEqual(raced.map(r=>r.status).sort(),[201,409]);assert.deepEqual(await balances(),[2,3,0]);
+ const checkout=(cartId,secret,shop='test-cart-a')=>fetch(addr+'/api/local-checkout/'+shop+'/orders',{
+  method:'POST',headers:{Origin:addr,'Content-Type':'application/json','X-Guest-Token':secret},body:JSON.stringify({cartId})});
+ await t.test('local order registration is guest scoped, idempotent and unpaid',async()=>{
+  assert.equal((await checkout(receipts[0].id,token())).status,404);
+  assert.equal((await checkout(receipts[0].id,guest,'test-cart-b')).status,404);
+  const responses=await Promise.all([checkout(receipts[0].id,guest),checkout(receipts[0].id,guest)]);
+  assert.deepEqual(responses.map(r=>r.status).sort(),[200,201]);
+  const orders=await Promise.all(responses.map(r=>r.json()));
+  assert.equal(orders[0].id,orders[1].id);
+  assert.equal(orders[0].paymentEnabled,false);assert.equal(orders[0].fulfillmentEnabled,false);
+  assert.equal(orders[0].goodsSubtotalIrr,'228005');assert.equal(orders[0].items[0].title,'محصول اول');
+  assert.deepEqual(await balances(),[2,3,0]);
+  const login=async email=>{
+   const r=await fetch(addr+'/api/session',{method:'POST',headers:{Origin:addr,'Content-Type':'application/json'},body:JSON.stringify({email,password:pw})});
+   assert.equal(r.status,201);return r.headers.get('set-cookie').split(';')[0];
+  };
+  const path='/api/tenants/'+a+'/stores/'+store+'/local-orders';
+  const fetchOrders=async address=>fetch(addr+path,{headers:{Cookie:await login(address)}});
+  assert.equal((await fetch(addr+path)).status,401);
+  assert.equal((await fetchOrders('order-outsider@example.test')).status,404);
+  const read=await fetchOrders('order-owner@example.test');assert.equal(read.status,200);
+  const rows=await read.json();assert.equal(rows.length,1);assert.equal(rows[0].payment_state,'disabled');
+  assert.equal(Object.hasOwn(rows[0],'cart_id'),false);
+  assert.equal((await pool.query('SELECT id FROM commerce.local_orders')).rowCount,0);
+ });
+ const notRegistered=(await raced.find(x=>x.status===201).json()).id;
  await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE tenant_id=$1",[a]);
  await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE tenant_id=$1",[a]);
+ await admin.query("UPDATE commerce.local_orders SET hold_expires_at=now()-interval '1 second' WHERE tenant_id=$1",[a]);
  assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,4);
  assert.deepEqual(await balances(),[0,0,0]);
  const replay=await call([first,second],key,guest);assert.equal(replay.status,200);assert.equal((await replay.json()).status,'expired');
  assert.deepEqual(await balances(),[0,0,0]);
+ const previousOrder=await checkout(receipts[0].id,guest);assert.equal(previousOrder.status,200);
+ assert.equal((await previousOrder.json()).reservationStatus,'expired');
+ assert.equal((await checkout(notRegistered,raceGuests[raced.findIndex(x=>x.status===201)])).status,409);
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
@@ -69,9 +103,18 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.locator('#cart-reserve').click();
    await page.getByText('هیچ پرداختی انجام نشده است.',{exact:false}).waitFor();
    assert.match(await page.locator('#cart-result').textContent(),/۲۲٬۸۰۰٫۵ تومان/);
+   await page.locator('#cart-order').click();
+   await page.getByText('پرداخت و ارسال غیرفعال است.',{exact:false}).waitFor();
+   assert.match(await page.locator('#cart-order-result').textContent(),/شناسهٔ سفارش آزمایشی/);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.goto(addr+'/shop/test-cart-b');
    assert.equal(await page.locator('#cart-lines li').count(),0);
+   await page.goto(addr+'/seller');
+   await page.locator('#email').fill('order-owner@example.test');
+   await page.locator('#password').fill(pw);
+   await page.locator('#login button').click();
+   await page.locator('#localOrders:visible').waitFor();
+   assert.equal(await page.locator('#localOrdersRows > li').count(),2);
    assert.deepEqual(await balances(),[1,1,0]);
   }finally{await browser.close();}
  }

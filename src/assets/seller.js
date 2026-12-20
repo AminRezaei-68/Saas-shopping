@@ -33,7 +33,7 @@ async function loadBilling(chosen){
  }
 }
 async function loadOffers(){
- const view=++viewCounter;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
+ const view=++viewCounter;by('localOrders').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
  if(!selected){by('dashboard').hidden=true;return;}
@@ -43,8 +43,9 @@ async function loadOffers(){
  if(chosen.published){const a=document.createElement('a');a.textContent='مشاهدهٔ ویترین عمومی فروشگاه';a.href='/shop/'+encodeURIComponent(chosen.slug);goTo.append(a);}
  else goTo.textContent='ویترین این فروشگاه هنوز منتشر نشده است.';
  const prefix='/api/tenants/'+chosen.tenant+'/stores/'+chosen.id;
+ const localOrders=loadLocalOrders(prefix,view);
  const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
- const [offers,stats]=await Promise.all([request(prefix+'/offers'),report,billing,theme]);
+ const [offers,stats]=await Promise.all([request(prefix+'/offers'),report,billing,theme,localOrders]);
  if(selected?.id!==chosen.id)return;
  renderOffers(offers,prefix);
  by('dashboard').hidden=!stats;
@@ -64,6 +65,25 @@ async function loadOffers(){
   title.textContent=localDay.format(new Date(x.day+'T12:00:00Z'))+': '+fa.format(BigInt(x.reservations));
   m.min=0;m.max=max;m.value=Number(x.reservations);m.setAttribute('aria-label',title.textContent);li.append(title,m);by('draftTrend').append(li);
  }
+}
+async function loadLocalOrders(prefix,view){
+ try{
+  const orders=await request(prefix+'/local-orders');
+  if(view!==viewCounter||by('workspace').hidden)return;
+  const fa=new Intl.NumberFormat('fa-IR');
+  const date=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'short',timeStyle:'short'});
+  const el=by('localOrdersRows');el.replaceChildren();
+  for(const x of orders){
+   const details=document.createElement('details'), summary=document.createElement('summary'), row=document.createElement('li');
+   const total=BigInt(x.goods_subtotal_irr), rem=total%10n;
+   summary.textContent=(x.reservation_status==='held'?'رزرو فعال':'رزرو منقضی')+' • '+date.format(new Date(x.created_at))+' • '+fa.format(total/10n)+(rem?'٫'+fa.format(rem):'')+' تومان';
+   const orderId=document.createElement('bdi');orderId.dir='ltr';orderId.textContent=x.id;
+   const content=document.createElement('ul');list(content,x.item_snapshot,p=>p.title+' • '+fa.format(p.quantity)+' عدد');
+   details.append(summary,orderId,content);row.append(details);el.append(row);
+  }
+  by('localOrdersStatus').textContent=orders.length?'':'هنوز سفارش آزمایشی ثبت نشده است.';
+  by('localOrders').hidden=false;
+ }catch(e){if(e.status!==404&&view===viewCounter)show('سفارش‌های آزمایشی فعلاً در دسترس نیستند.');}
 }
 function renderThemeSample(){
  const box=by('themeSample'),preset=by('themePreset').value;
