@@ -177,6 +177,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.locator('#cart-add').click();
    await page.goto(addr+'/shop/test-cart-a');
    assert.equal(await page.locator('#cart-lines li').count(),2);
+   await page.getByRole('link',{name:'رفتن به تسویه‌حساب',exact:true}).click();
    await page.locator('#cart-reserve').click();
    await page.getByText('هیچ پرداختی انجام نشده است.',{exact:false}).waitFor();
    assert.match(await page.locator('#cart-result').textContent(),/۲۲٬۸۰۰٫۵ تومان/);

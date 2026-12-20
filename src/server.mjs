@@ -93,11 +93,11 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     res.writeHead(200,{'Content-Type':'image/webp','Content-Length':raw.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
     return res.end(raw);
    }
-   const shop=/^\/shop\/([^/]+)(?:\/products\/([^/]+))?$/.exec(path);
+   const shop=/^\/shop\/([^/]+)(?:\/products\/([^/]+)|\/(checkout))?$/.exec(path);
    if(req.method==='GET' && shop){
     if(!slugOk(shop[1])||(shop[2]&&!slugOk(shop[2])))stop(404,'missing');
-    const filters=shop[2]?undefined:catalogFilters(url.searchParams);
-    const page=await storefront(pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot));
+    const filters=shop[2]||shop[3]?undefined:catalogFilters(url.searchParams);
+    const page=await storefront(pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot),Boolean(shop[3]));
     if(!page)stop(404,'missing');
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(page);
@@ -154,7 +154,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     if(!slugOk(cart[1]))stop(404,'missing');
     if(!buyerBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
     const result=await makeCart(pool,cart[1],req.headers['x-guest-token'],req.headers['idempotency-key'],await body(req));
-    return reply(res,result.replayed?200:201,result);
+    return reply(res,result.replayed?200:201,{...result,serverTime:new Date().toISOString()});
    }
    const draft=/^\/api\/local-checkout\/([^/]+)\/products\/([^/]+)$/.exec(path);
    if(req.method==='POST' && draft && localCheckout){

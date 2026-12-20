@@ -61,7 +61,7 @@ export async function listVariants(pool,scope,id){
   const offer=await c.query('SELECT id FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2 AND id=$3',keys);
   if(!offer.rowCount)fail(404,'missing');
   return (await c.query(`
-   SELECT k.id,k.code,k.label,k.cash_irr,k.active,b.on_hand
+   SELECT k.id,k.code,k.label,k.cash_irr,k.active,b.on_hand,b.on_hand AS "stock",b.reserved AS "reservedStock",b.on_hand-b.reserved AS "availableStock"
    FROM commerce.skus k JOIN commerce.stock_balances b
     ON b.tenant_id=k.tenant_id AND b.store_id=k.store_id AND b.sku_id=k.id
    WHERE k.tenant_id=$1 AND k.store_id=$2 AND k.offer_id=$3 ORDER BY k.active DESC,k.code,k.id LIMIT 20
@@ -89,7 +89,7 @@ export async function addDraftVariant(pool,scope,id,v){
     RETURNING id,code,label,cash_irr,active
    `,[...keys,sku,v.sku.trim(),v.variant.trim(),v.cashIrr])).rows[0];
    await c.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id) VALUES($1,$2,$3)',[scope.tenant,scope.store,sku]);
-   return {...row,on_hand:0};
+   return {...row,on_hand:0,stock:0,reservedStock:0,availableStock:0};
   }catch(e){if(e.code==='23505')fail(409,'catalog_conflict');if(e.code==='42501'||e.code==='23503')fail(404,'missing');throw e;}
  });
 }
@@ -141,12 +141,12 @@ export function toman(irr){
  const amount=BigInt(irr), remainder=amount%10n;
  return fmt.format(amount/10n)+(remainder?'٫'+fmt.format(remainder):'')+' تومان';
 }
-function cartPanel(slug){
- return '<section class="local-cart" data-local-cart data-shop="'+esc(slug)+'" aria-labelledby="cart-heading"><h2 id="cart-heading">سبد آزمایشی همین فروشگاه</h2><p>رزرو سبد فقط کالاها را موقت نگه می‌دارد. پس از رزرو می‌توانی یک سفارش آزمایشی بدون پرداخت یا ارسال ثبت کنی.</p><ul id="cart-lines"></ul><p id="cart-total"></p><button id="cart-reserve" type="button" disabled>رزرو یک‌جای سبد</button><p id="cart-result" role="status" aria-live="polite"></p><section id="cart-recovery" hidden aria-labelledby="cart-recovery-title"><h3 id="cart-recovery-title">اقلامی که رزرو نشدند</h3><ul id="cart-excluded"></ul><p id="cart-recovery-note"></p><button id="cart-available" type="button" hidden>فقط اقلام موجود را رزرو کن</button></section><button id="cart-order" type="button" hidden>ثبت سفارش آزمایشی</button><button id="cart-cancel-order" type="button" hidden>لغو سفارش آزمایشی</button><p id="cart-order-result" role="status" aria-live="polite"></p><details id="guest-order-history"><summary>سوابق سفارش آزمایشی همین نشست</summary><p>فقط سفارش‌های همین نشست مرورگر و همین فروشگاه دیده می‌شوند.</p><button id="guest-history-refresh" type="button">به‌روزرسانی سوابق</button><ul id="guest-history-list"></ul><p id="guest-history-status" role="status"></p></details></section>';
+function cartPanel(slug,inCheckout){
+ return '<section class="local-cart" data-local-cart data-stage="'+(inCheckout?'checkout':'basket')+'" data-shop="'+esc(slug)+'" aria-labelledby="cart-heading"><h2 id="cart-heading">'+(inCheckout?'تسویه‌حساب آزمایشی':'سبد آزمایشی همین فروشگاه')+'</h2><p>'+(inCheckout?'با شروع تسویه‌حساب، کالاها برای ۱۵ دقیقه نگه داشته می‌شوند. در نسخهٔ آزمایشی پرداخت و ارسال فعال نیستند.':'افزودن به سبد موجودی را رزرو نمی‌کند.')+'</p><ul id="cart-lines"></ul><p id="cart-total"></p>'+(inCheckout?'<button id="cart-reserve" type="button" disabled>شروع تسویه‌حساب و رزرو</button>':'<a href="/shop/'+esc(slug)+'/checkout">رفتن به تسویه‌حساب</a><button id="cart-reserve" type="button" hidden disabled></button>')+'<p id="checkout-timer" hidden></p><p id="cart-result" role="status" aria-live="polite"></p><section id="cart-recovery" hidden aria-labelledby="cart-recovery-title"><h3 id="cart-recovery-title">اقلامی که رزرو نشدند</h3><ul id="cart-excluded"></ul><p id="cart-recovery-note"></p><button id="cart-available" type="button" hidden>فقط اقلام موجود را رزرو کن</button></section><button id="cart-order" type="button" hidden>ثبت سفارش آزمایشی</button><button id="cart-cancel-order" type="button" hidden>لغو سفارش آزمایشی</button><p id="cart-order-result" role="status" aria-live="polite"></p><details id="guest-order-history"><summary>سوابق سفارش آزمایشی همین نشست</summary><p>فقط سفارش‌های همین نشست مرورگر و همین فروشگاه دیده می‌شوند.</p><button id="guest-history-refresh" type="button">به‌روزرسانی سوابق</button><ul id="guest-history-list"></ul><p id="guest-history-status" role="status"></p></details></section>';
 }
-function shell(store,body,checkout=false){
+function shell(store,body,checkout=false,inCheckout=false){
  const preset=isTheme(store.preset)?store.preset:'general';
- return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(store.label)+'</title><link href="/assets/store.css" rel="stylesheet">'+(checkout?'<script defer src="/assets/checkout.js"></script>':'')+'<body class="theme-'+preset+'"><header><a href="/shop/'+esc(store.slug)+'">'+esc(store.label)+'</a></header><main>'+body+(checkout?cartPanel(store.slug):'')+'</main><footer>نسخهٔ محلی فروشگاه‌ساز • خرید و پرداخت فعال نیست</footer></body></html>';
+ return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(store.label)+'</title><link href="/assets/store.css" rel="stylesheet">'+(checkout?'<script defer src="/assets/checkout.js"></script>':'')+'<body class="theme-'+preset+'"><header><a href="/shop/'+esc(store.slug)+'">'+esc(store.label)+'</a></header><main>'+body+(checkout?cartPanel(store.slug,inCheckout):'')+'</main><footer>نسخهٔ محلی فروشگاه‌ساز • خرید و پرداخت فعال نیست</footer></body></html>';
 }
 const sorts={recent:'تازه‌ترین',low:'کمترین قیمت',high:'بیشترین قیمت'};
 function filterPrice(text){
@@ -178,10 +178,11 @@ function catalogNav(key,f,more){
   '<span>صفحهٔ '+fmt.format(f.page)+'</span>'+
   (more&&f.page<250?'<a rel="next" href="'+href(f.page+1)+'">صفحهٔ بعد</a>':'')+'</nav>';
 }
-export async function storefront(pool,key,product,filters=catalogFilters(new URLSearchParams()),localCheckout=false,media=false){
+export async function storefront(pool,key,product,filters=catalogFilters(new URLSearchParams()),localCheckout=false,media=false,inCheckout=false){
  const store=(await pool.query('SELECT * FROM commerce.public_store($1)',[key])).rows[0];
  if(!store)return null;
  Object.assign(store,(await pool.query('SELECT * FROM commerce.public_store_theme($1)',[key])).rows[0]??{});
+ if(inCheckout)return localCheckout?shell(store,'<nav><a href="/shop/'+esc(key)+'">بازگشت به فروشگاه</a></nav>',true,true):null;
  if(product){
   const item=(await pool.query('SELECT * FROM commerce.public_offer($1,$2)',[key,product])).rows[0];
   const images=item&&media?(await pool.query('SELECT * FROM commerce.public_images($1,$2)',[key,product])).rows:[];
@@ -190,7 +191,7 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
   const picker=variants.length>1?'<label for="choice-sku">گونهٔ کالا</label><select id="choice-sku" name="variant" aria-describedby="variant-availability">'+variants.map(x=>
    '<option value="'+esc(x.id)+'" data-label="'+esc(x.label)+'" data-cash="'+esc(x.cash_irr)+'" data-available="'+x.available+'">'+esc(x.label)+' • '+toman(x.cash_irr)+'</option>').join('')+
    '</select><p id="variant-availability" role="status"></p>':'';
-  const local=item&&localCheckout?'<form data-local-checkout data-shop="'+esc(key)+'" data-product="'+esc(item.slug)+'" data-cash="'+esc(item.cash_irr)+'" data-title="'+esc(item.title)+'">'+picker+'<label for="draft-qty">تعداد</label><div><input id="draft-qty" name="qty" type="number" min="1" max="10" value="1" required><button>رزرو آزمایشی</button></div><button id="cart-add" type="button">افزودن / تغییر تعداد در سبد</button><p id="local-result" role="status" aria-live="polite"></p></form>':'';
+  const local=item&&localCheckout?'<form data-local-checkout data-shop="'+esc(key)+'" data-product="'+esc(item.slug)+'" data-cash="'+esc(item.cash_irr)+'" data-title="'+esc(item.title)+'">'+picker+'<label for="draft-qty">تعداد</label><div><input id="draft-qty" name="qty" type="number" min="1" max="10" value="1" required><button id="cart-add" type="submit">افزودن / تغییر تعداد در سبد</button></div><p id="local-result" role="status" aria-live="polite"></p></form>':'';
   const publicChoices=variants.length>1&&!localCheckout?'<ul aria-label="گونه‌های کالا">'+variants.map(x=>'<li>'+esc(x.label)+' • '+toman(x.cash_irr)+'</li>').join('')+'</ul>':'';
   return item?shell(store,'<nav><a href="/shop/'+esc(key)+'">همه کالاها</a></nav><article><h1>'+esc(item.title)+'</h1><p class="price" id="product-price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p>'+gallery+publicChoices+local+'</article>',localCheckout):null;
  }

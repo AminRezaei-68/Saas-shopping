@@ -1,6 +1,6 @@
 'use strict';
-const form=document.querySelector('[data-local-checkout]'), msg=document.querySelector('#local-result');
-let key=null, lastRequest=null, guest=null, singleBusy=false;
+const form=document.querySelector('[data-local-checkout]');
+let guest=null;
 function buyer(){
  if(guest)return guest;
  const storage='commerce-local-guest';
@@ -28,41 +28,20 @@ function renderChoice(){
  if(!choice)return;
  document.querySelector('#product-price').textContent=price(selection().expectedCashIrr);
  stockNote.textContent=hasStock()?'این گونه برای رزرو آزمایشی موجود است.':'این گونه فعلاً موجود نیست.';
- form.querySelector('button').disabled=singleBusy||!hasStock();
 }
-choice?.addEventListener('change',()=>{renderChoice();msg.textContent='';});
+choice?.addEventListener('change',renderChoice);
 renderChoice();
-form?.addEventListener('submit',async e=>{
- e.preventDefault();
- const qty=Number(new FormData(form).get('qty')), button=form.querySelector('button');
- if(singleBusy||!hasStock()||!Number.isInteger(qty)||qty<1||qty>10)return;
- const {skuId,expectedCashIrr}=selection(), requestId=(skuId??'')+':'+qty+':'+expectedCashIrr;
- if(requestId!==lastRequest){key=null;lastRequest=requestId;}
- key??=crypto.randomUUID();singleBusy=true;button.disabled=true;if(choice)choice.disabled=true;
- msg.textContent='در حال بررسی موجودی…';
- try{
-  const path='/api/local-checkout/'+encodeURIComponent(form.dataset.shop)+'/products/'+encodeURIComponent(form.dataset.product);
-  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key,'X-Guest-Token':buyer()},
-   body:JSON.stringify({quantity:qty,expectedCashIrr,skuId})});
-  const result=await r.json();
-  if(!r.ok){msg.textContent=result.message??'رزرو انجام نشد.';return;}
-  if(result.status==='expired'){msg.textContent='مهلت این رزرو آزمایشی به پایان رسیده است.';key=null;return;}
-  const time=new Intl.DateTimeFormat('fa-IR',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit'}).format(new Date(result.expiresAt));
-  msg.textContent='رزرو آزمایشی ثبت شد. مبلغ: '+price(result.totalIrr)+' • تا '+time+' به وقت تهران. هیچ مبلغی پرداخت نشده است.';
- }catch{msg.textContent='ارتباط برقرار نشد. برای دیدن نتیجهٔ همان درخواست، دوباره بزن.';}
- finally{singleBusy=false;button.disabled=!hasStock();if(choice)choice.disabled=false;}
-});
 
 const cart=document.querySelector('[data-local-cart]');
 if(cart){
- const shop=cart.dataset.shop, storage='commerce-local-cart:'+shop;
+ const shop=cart.dataset.shop, inCheckout=cart.dataset.stage==='checkout',storage='commerce-local-cart:'+shop;
  const lines=document.querySelector('#cart-lines'), total=document.querySelector('#cart-total');
- const reserve=document.querySelector('#cart-reserve'), status=document.querySelector('#cart-result');
+ const reserve=document.querySelector('#cart-reserve'), status=document.querySelector('#cart-result'),timer=document.querySelector('#checkout-timer');
  const recoveryBox=document.querySelector('#cart-recovery'), excluded=document.querySelector('#cart-excluded');
  const recoveryNote=document.querySelector('#cart-recovery-note'), reserveAvailable=document.querySelector('#cart-available');
  const place=document.querySelector('#cart-order'), cancel=document.querySelector('#cart-cancel-order'), orderResult=document.querySelector('#cart-order-result');
  const add=document.querySelector('#cart-add'), slug=/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
- let busy=false, receipt=null, orderId=null, state={items:[],key:null}, saved, subset=null;
+ let busy=false, receipt=null, orderId=null, state={items:[],key:null,hold:null}, saved, subset=null;
  try{saved=JSON.parse(sessionStorage.getItem(storage)??'null');}catch{}
  if(saved&&Array.isArray(saved.items)&&saved.items.length<=8&&
     saved.items.every(x=>x&&slug.test(x.product)&&typeof x.title==='string'&&(x.skuId===undefined||variantId.test(x.skuId))&&
@@ -70,7 +49,14 @@ if(cart){
     new Set(saved.items.map(lineKey)).size===saved.items.length&&
     !saved.items.some(x=>!x.skuId&&saved.items.filter(y=>y.product===x.product).length>1)){
   state.items=saved.items;
-  if(/^[0-9a-f-]{36}$/i.test(saved.key??''))state.key=saved.key;
+  if(variantId.test(saved.key??''))state.key=saved.key;
+  if(state.key&&variantId.test(saved.hold?.id??'')&&Number.isFinite(saved.hold.until)&&saved.hold.until>Date.now()&&saved.hold.until<=Date.now()+900000){
+   state.hold={id:saved.hold.id,until:saved.hold.until};receipt=state.hold.id;
+   if(variantId.test(saved.hold.orderId??'')){orderId=saved.hold.orderId;state.hold.orderId=orderId;place.textContent='نمایش دوبارهٔ رسید سفارش';}
+  }else if(saved.hold){
+   state.key=null;
+   if(inCheckout)status.textContent='مهلت ۱۵ دقیقه‌ای تمام شد. برای رزرو تازه دوباره تسویه‌حساب را شروع کن.';
+  }
  }
  function persist(){
   try{sessionStorage.setItem(storage,JSON.stringify(state));}
@@ -135,7 +121,18 @@ if(cart){
  }
  history.addEventListener('toggle',()=>{if(history.open)void loadHistory();});
  refresh.addEventListener('click',loadHistory);
- function resetOrder(){receipt=null;orderId=null;orderResult.textContent='';place.textContent='ثبت سفارش آزمایشی';}
+ function resetOrder(){state.hold=null;receipt=null;orderId=null;orderResult.textContent='';place.textContent='ثبت سفارش آزمایشی';}
+ function updateTimer(){
+  timer.hidden=!inCheckout||!state.hold;
+  if(!state.hold)return;
+  const seconds=Math.max(0,Math.ceil((state.hold.until-Date.now())/1000));
+  if(!seconds){
+   state.key=null;resetOrder();persist();render();
+   status.textContent='مهلت ۱۵ دقیقه‌ای تمام شد. برای رزرو تازه دوباره تسویه‌حساب را شروع کن.';
+   return;
+  }
+  if(inCheckout)timer.textContent='زمان باقی‌ماندهٔ تسویه‌حساب: '+fmt.format(Math.floor(seconds/60))+':'+new Intl.NumberFormat('fa-IR',{minimumIntegerDigits:2}).format(seconds%60);
+ }
  function clearRecovery(){
   subset=null;recoveryBox.hidden=true;reserveAvailable.hidden=true;excluded.replaceChildren();recoveryNote.textContent='';
  }
@@ -163,20 +160,23 @@ if(cart){
   for(const item of state.items){
    const li=document.createElement('li'), remove=document.createElement('button');
    li.append(item.title+' • تعداد '+fmt.format(item.quantity)+' • '+price(item.expectedCashIrr)+' برای هر واحد');
-   remove.type='button';remove.textContent='حذف';remove.setAttribute('aria-label','حذف '+item.title+' از سبد');remove.disabled=busy;
+   remove.type='button';remove.textContent='حذف';remove.setAttribute('aria-label','حذف '+item.title+' از سبد');remove.disabled=busy||Boolean(state.hold);
    remove.addEventListener('click',()=>{
+    if(busy||state.hold)return;
     state.items=state.items.filter(x=>lineKey(x)!==lineKey(item));state.key=null;resetOrder();clearRecovery();status.textContent='';persist();render();
    });
    li.append(remove);lines.append(li);sum+=BigInt(item.expectedCashIrr)*BigInt(item.quantity);
   }
   total.textContent=state.items.length?'جمع قیمت کالاها: '+price(sum):'سبد خالی است.';
-  reserve.disabled=busy||!state.items.length;if(add)add.disabled=busy||!hasStock();
+  reserve.disabled=!inCheckout||busy||!state.items.length||Boolean(state.hold);if(add)add.disabled=busy||!hasStock()||Boolean(state.hold);
   reserveAvailable.disabled=busy||!subset;
-  place.hidden=!receipt;place.disabled=busy||!receipt;cancel.hidden=!orderId;cancel.disabled=busy||!orderId;
+  place.hidden=!inCheckout||!receipt;place.disabled=!inCheckout||busy||!receipt;cancel.hidden=!inCheckout||!orderId;cancel.disabled=!inCheckout||busy||!orderId;
+  updateTimer();
  }
  choice?.addEventListener('change',render);
- add?.addEventListener('click',()=>{
-  if(busy||!hasStock())return;
+ form?.addEventListener('submit',e=>{
+  e.preventDefault();
+  if(busy||state.hold||!hasStock())return;
   const quantity=Number(new FormData(form).get('qty'));
   if(!Number.isInteger(quantity)||quantity<1||quantity>10){form.reportValidity();return;}
   const item={product:form.dataset.product,quantity,...selection()};
@@ -189,7 +189,7 @@ if(cart){
   }else if(!status.textContent){status.textContent='این کالا با همین تعداد در سبد است.';}
  });
  async function reserveCart(){
-  if(busy||!state.items.length)return;
+  if(!inCheckout||busy||state.hold||!state.items.length)return;
   state.key??=crypto.randomUUID();persist();busy=true;render();
   status.textContent='در حال بررسی همهٔ کالاهای سبد…';
   try{
@@ -206,7 +206,9 @@ if(cart){
    }
    if(['expired','cancelled'].includes(result.status)){state.key=null;resetOrder();persist();status.textContent=result.status==='cancelled'?'این رزرو لغو شده است. برای رزرو تازه دوباره بزن.':'مهلت این رزرو تمام شد. برای رزرو تازه دوباره بزن.';return;}
    if(receipt!==result.id)resetOrder();
-   receipt=result.id;
+   const remaining=Date.parse(result.expiresAt)-Date.parse(result.serverTime);
+   if(!variantId.test(result.id??'')||!Number.isFinite(remaining)||remaining<=0){state.key=null;resetOrder();persist();status.textContent='مهلت این رزرو به پایان رسیده است.';return;}
+   receipt=result.id;state.hold={id:receipt,until:Date.now()+Math.min(900000,remaining)};persist();
    const end=new Intl.DateTimeFormat('fa-IR',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit'}).format(new Date(result.expiresAt));
    status.textContent='همهٔ کالاها تا '+end+' به وقت تهران رزرو شدند. جمع: '+price(result.totalIrr)+'؛ هیچ پرداختی انجام نشده است.';
   }catch{status.textContent='نتیجهٔ درخواست نرسید. برای بررسی همان رزرو دوباره بزن.';}
@@ -217,14 +219,14 @@ if(cart){
   clearRecovery();void reserveCart();
  });
  reserveAvailable.addEventListener('click',()=>{
-  if(busy||!subset)return;
+  if(!inCheckout||busy||state.hold||!subset)return;
   state.items=subset;subset=null;state.key=null;resetOrder();
   reserveAvailable.hidden=true;
   recoveryNote.textContent='اقلام بالا از این رزرو کنار گذاشته شدند.';
   void reserveCart();
  });
  place.addEventListener('click',async()=>{
-  if(!receipt||busy)return;
+  if(!inCheckout||!receipt||busy)return;
   busy=true;render();orderResult.textContent='در حال ثبت سفارش آزمایشی…';
   try{
    const r=await fetch('/api/local-checkout/'+encodeURIComponent(shop)+'/orders',{method:'POST',
@@ -235,7 +237,7 @@ if(cart){
     orderResult.textContent=result.message??'سفارش آزمایشی ثبت نشد.';return;
    }
    if(result.reservationStatus!=='held'){state.key=null;resetOrder();persist();}
-   else{orderId=result.id;place.textContent='نمایش دوبارهٔ رسید سفارش';}
+   else if(state.hold){orderId=result.id;state.hold.orderId=orderId;persist();place.textContent='نمایش دوبارهٔ رسید سفارش';}
    orderResult.textContent='شناسهٔ سفارش آزمایشی: '+result.id+' • جمع کالاها: '+price(result.goodsSubtotalIrr)+
     (result.reservationStatus==='cancelled'?' • لغو شده است.':result.reservationStatus==='expired'?' • مهلت نگه‌داری گذشته است.':'')+' • پرداخت و ارسال غیرفعال است.';
    if(history.open)void loadHistory();
@@ -243,7 +245,7 @@ if(cart){
   finally{busy=false;render();}
  });
  cancel.addEventListener('click',async()=>{
-  if(!orderId||busy||!window.confirm('سفارش آزمایشی لغو و موجودی رزروشده آزاد شود؟'))return;
+  if(!inCheckout||!orderId||busy||!window.confirm('سفارش آزمایشی لغو و موجودی رزروشده آزاد شود؟'))return;
   busy=true;render();
   try{
    const r=await fetch('/api/local-checkout/'+encodeURIComponent(shop)+'/orders/'+encodeURIComponent(orderId)+'/cancel',{
@@ -260,4 +262,5 @@ if(cart){
   finally{busy=false;render();}
  });
  render();
+ window.setInterval(updateTimer,1000);
 }

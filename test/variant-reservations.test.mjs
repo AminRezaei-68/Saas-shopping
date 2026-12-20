@@ -82,6 +82,10 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
  const cartKey=randomUUID(), cart=await hold(items,cartKey);assert.equal(cart.status,201);
  const receipt=await cart.json();
  assert.equal(receipt.totalIrr,'25505');assert.equal(receipt.paymentEnabled,false);
+ const millis=Date.parse(receipt.expiresAt)-Date.parse(receipt.serverTime);
+ assert.ok(millis>=890000&&millis<=900000);
+ const holds=(await admin.query("SELECT d.expires_at FROM commerce.checkout_drafts d JOIN commerce.local_cart_receipts c ON c.id=$1 JOIN jsonb_array_elements(c.receipt->'lines') l(v) ON d.id=(l.v->>'draftId')::uuid",[receipt.id])).rows;
+ assert.deepEqual(holds.map(x=>x.expires_at.getTime()),[Date.parse(receipt.expiresAt),Date.parse(receipt.expiresAt)]);
  assert.equal((await hold(items.toReversed(),cartKey)).status,200);
  assert.deepEqual(await balances(),{[offer.sku]:1,[second.id]:2,[hidden.id]:0});
  if(page){
@@ -94,13 +98,21 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await page.getByRole('button',{name:'افزودن / تغییر تعداد در سبد',exact:true}).click();
   await page.locator('#cart-lines').getByText(/کالای دونوعی.*رنگ اول/).waitFor();
   await page.locator('#cart-lines').getByText(/کالای دونوعی.*رنگ دوم/).waitFor();
-  await page.getByRole('button',{name:'رزرو یک‌جای سبد',exact:true}).click();
+  assert.deepEqual(await balances(),{[offer.sku]:1,[second.id]:2,[hidden.id]:0});
+  assert.equal(await page.locator('#cart-reserve').isVisible(),false);
+  await page.getByRole('link',{name:'رفتن به تسویه‌حساب',exact:true}).click();
+  await page.getByRole('heading',{name:'تسویه‌حساب آزمایشی',exact:true}).waitFor();
+  assert.deepEqual(await balances(),{[offer.sku]:1,[second.id]:2,[hidden.id]:0});
+  await page.getByRole('button',{name:'شروع تسویه‌حساب و رزرو',exact:true}).click();
+  await page.locator('#checkout-timer').waitFor({state:'visible'});
+  await page.reload();
+  await page.locator('#checkout-timer').getByText(/زمان باقی‌ماندهٔ تسویه‌حساب/).waitFor();
   await page.getByRole('button',{name:'ثبت سفارش آزمایشی',exact:true}).click();
   await page.locator('#cart-order-result').getByText(/پرداخت و ارسال غیرفعال است/).waitFor();
   assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:3,[hidden.id]:0});
   const order=(await admin.query('SELECT item_snapshot,payment_state FROM commerce.local_orders WHERE store_id=$1',[store])).rows[0];
   assert.equal(order.payment_state,'disabled');assert.deepEqual(order.item_snapshot.map(x=>x.title).sort(),['کالای دونوعی • رنگ اول','کالای دونوعی • رنگ دوم']);
-  await page.reload();
+  await page.goto(origin+productUrl);
   await page.getByLabel('گونهٔ کالا',{exact:true}).selectOption(second.id);
   await page.getByText('این گونه فعلاً موجود نیست.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
@@ -113,7 +125,8 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await selectNext.selectOption(offer.sku);await addNext.click();
   await selectNext.selectOption(second.id);await addNext.click();
   assert.equal((await one(second.id,'15505')).status,201);
-  await next.getByRole('button',{name:'رزرو یک‌جای سبد',exact:true}).click();
+  await next.getByRole('link',{name:'رفتن به تسویه‌حساب',exact:true}).click();
+  await next.getByRole('button',{name:'شروع تسویه‌حساب و رزرو',exact:true}).click();
   await next.locator('#cart-excluded').getByText('کالای دونوعی • رنگ دوم — برای تعداد انتخاب‌شده موجود نیست',{exact:true}).waitFor();
   assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:4,[hidden.id]:0});
   assert.equal(await next.locator('#cart-lines li').count(),2);
@@ -125,5 +138,16 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await next.locator('#cart-order-result').getByText(/پرداخت و ارسال غیرفعال است/).waitFor();
   const subset=(await admin.query('SELECT item_snapshot FROM commerce.local_orders WHERE store_id=$1 ORDER BY created_at DESC LIMIT 1',[store])).rows[0].item_snapshot;
   assert.deepEqual(subset.map(x=>x.title),['کالای دونوعی • رنگ اول']);
+  const inventory=(await (await request(base,'GET',undefined,owner)).json()).find(x=>x.id===second.id);
+  assert.equal(inventory.stock,4);assert.equal(inventory.reservedStock,4);assert.equal(inventory.availableStock,0);
  }
+ await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[receipt.id]);
+ await admin.query("UPDATE commerce.checkout_drafts d SET expires_at=clock_timestamp()-interval '1 second' FROM commerce.local_cart_receipts c, jsonb_array_elements(c.receipt->'lines') l(v) WHERE c.id=$1 AND d.id=(l.v->>'draftId')::uuid",[receipt.id]);
+ const over=await request(checkout+'/orders','POST',{cartId:receipt.id},null,{'X-Guest-Token':guest});
+ assert.equal(over.status,409);assert.equal((await over.json()).code,'checkout_expired');
+ const beforeExpire=await balances();
+ assert.equal((await runtime.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,2);
+ const afterExpire=await balances();
+ assert.equal(afterExpire[offer.sku],beforeExpire[offer.sku]-1);assert.equal(afterExpire[second.id],beforeExpire[second.id]-1);
+ assert.equal((await runtime.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
 });

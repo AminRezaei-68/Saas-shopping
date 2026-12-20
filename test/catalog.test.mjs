@@ -193,8 +193,10 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
   try{
    const page=await browser.newPage({viewport:{width:390,height:844}});
    await page.goto(origin+'/shop/test-catalog/products/tea-maker');
-   await page.getByRole('button',{name:'رزرو آزمایشی',exact:true}).click();
-   await page.getByText('هیچ مبلغی پرداخت نشده است.',{exact:false}).waitFor();
+   await page.getByRole('button',{name:'افزودن / تغییر تعداد در سبد',exact:true}).click();
+   await page.getByRole('link',{name:'رفتن به تسویه‌حساب',exact:true}).click();
+   await page.getByRole('button',{name:'شروع تسویه‌حساب و رزرو',exact:true}).click();
+   await page.getByText('هیچ پرداختی انجام نشده است.',{exact:false}).waitFor();
   }finally{await browser.close();}
  }
  const imp='/api/tenants/'+a+'/stores/'+store+'/catalog-imports';

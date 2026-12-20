@@ -245,7 +245,7 @@ function addVariantPanel(parent,api,offer){
   rows.replaceChildren();
   for(const x of variants){
    const row=document.createElement('li'),price=BigInt(x.cash_irr),remainder=price%10n;
-   row.textContent=x.label+' • '+x.code+' • '+fa.format(price/10n)+(remainder?'٫'+fa.format(remainder):'')+' تومان • '+fa.format(x.on_hand)+' موجودی • '+(x.active?'فعال':'غیرفعال در ویترین');
+   row.textContent=x.label+' • '+x.code+' • '+fa.format(price/10n)+(remainder?'٫'+fa.format(remainder):'')+' تومان • '+'فیزیکی '+fa.format(x.stock)+'، رزروشده '+fa.format(x.reservedStock)+'، قابل فروش '+fa.format(x.availableStock)+' • '+(x.active?'فعال':'غیرفعال در ویترین');
    if(offer.revision&&!x.active){
     const activate=document.createElement('button');activate.type='button';activate.className='secondary';
     activate.textContent='فعال‌سازی '+x.label;row.append(' ',activate);
