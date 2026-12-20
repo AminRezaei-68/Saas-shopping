@@ -15,9 +15,16 @@ assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
 assert.equal(process.env.PGDATABASE,'commerce');
 const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
 const snapshotTrial=process.env.COMMERCE_CHECKOUT_PRICE_SNAPSHOT??'';
-assert.ok(['','existing','synchronized','synchronized-set-store'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
-const snapshotEnabled=snapshotTrial==='synchronized'||snapshotTrial==='synchronized-set-store';
-let snapshotReads=0;
+assert.ok(['','existing','synchronized','synchronized-set-store','synchronized-bundled'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
+const snapshotEnabled=snapshotTrial.startsWith('synchronized');
+const snapshotBundle=snapshotTrial==='synchronized-bundled';
+let snapshotReads=0,bundleReads=0;
+const waitingCategories=[];
+const bundleSql=`SELECT
+ (SELECT coalesce(jsonb_agg(to_jsonb(c)-'ordinality' ORDER BY c.ordinality),'[]'::jsonb)
+  FROM commerce.public_shop_categories($1) WITH ORDINALITY c) AS categories,
+ (SELECT coalesce(jsonb_agg((to_jsonb(p)-'ordinality')||jsonb_build_object('cash_irr',p.cash_irr::text) ORDER BY p.ordinality),'[]'::jsonb)
+  FROM commerce.benchmark_snapshot_price_high($1,$2,$3,$4,$5,$6,$7) WITH ORDINALITY p) AS products`;
 const distributed=process.env.COMMERCE_CHECKOUT_DISTRIBUTED==='1';
 const instrument=process.env.COMMERCE_CHECKOUT_PROFILE==='1';
 const sampleLocks=process.env.COMMERCE_CHECKOUT_SAMPLE_LOCKS==='1';
@@ -41,9 +48,28 @@ function noteBroadRead(sql){
 const routed={query:async(sql,args)=>{
  const name=typeof sql==='string'?sql.match(/commerce[.]([a-z_]+)\(/)?.[1]:null;
  noteBroadRead(sql);
+ if(snapshotBundle&&name==='public_shop_categories'&&args?.[0]==='read-pressure'){
+  // The unchanged listing launches categories and prices in the same call stack. In
+  // the fixture only, join those two reads when both arrive; fall back independently.
+  return new Promise((resolve,reject)=>{
+   const ticket={resolve,reject};
+   waitingCategories.push(ticket);
+   queueMicrotask(()=>{
+    const i=waitingCategories.indexOf(ticket);
+    if(i>=0){waitingCategories.splice(i,1);runtime.query(sql,args).then(resolve,reject);}
+   });
+  });
+ }
  if(snapshotEnabled&&name==='public_catalog_bounded_price'&&args?.[0]==='read-pressure'&&args[2]==='high'&&args[6]===null){
   snapshotReads++;
-  return runtime.query(snapshotQueries.high,args);
+  const categories=snapshotBundle?waitingCategories.shift():null;
+  if(!categories)return runtime.query(snapshotQueries.high,args);
+  bundleReads++;
+  try{
+   const {rows:[result]}=await runtime.query(bundleSql,args);
+   categories.resolve({rows:result.categories});
+   return {rows:result.products};
+  }catch(error){categories.reject(error);throw error;}
  }
  if(reader&&args?.[0]==='read-pressure'&&allowedRead.has(name))return reader.query(sql,args);
  if(!instrument||!measuringWrites||name!=='reserve_cart_with_local_shipping')return runtime.query(sql,args);
@@ -135,7 +161,7 @@ try{
   if(snapshotEnabled){
    await installOrderedPriceSnapshot(admin);
    await admin.query(await readFile(new URL('./catalog-ordered-price-sync.sql',import.meta.url),'utf8'));
-   if(snapshotTrial==='synchronized-set-store')await admin.query(`ALTER POLICY bench_frozen_public_store ON commerce.benchmark_ordered_prices
+   if(snapshotTrial==='synchronized-set-store'||snapshotBundle)await admin.query(`ALTER POLICY bench_frozen_public_store ON commerce.benchmark_ordered_prices
     USING((tenant_id,store_id) IN (SELECT s.tenant_id,s.id FROM commerce.stores s))`);
   }
   if(snapshotTrial){
@@ -146,6 +172,11 @@ try{
    assert.equal(expected[0].slug,'pressure-kettle-41');
    assert.equal(expected[0].cash_irr,'2400000');
    if(snapshotEnabled)assert.deepEqual((await runtime.query(snapshotQueries.high,args)).rows,expected);
+   if(snapshotBundle){
+    const {rows:[result]}=await runtime.query(bundleSql,args);
+    assert.deepEqual(result.products,expected);
+    assert.deepEqual(result.categories,(await runtime.query('SELECT * FROM commerce.public_shop_categories($1)',[args[0]])).rows);
+   }
   }
  }
  server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -305,6 +336,7 @@ try{
  assert.ok(!broadPricePreview||broadReads>=readsMs.length);
  assert.ok(!narrowPricePreview||narrowReads>=readsMs.length);
  assert.ok(!snapshotEnabled||snapshotReads>=readsMs.length);
+ assert.ok(!snapshotBundle||bundleReads>=readsMs.length);
  assert.equal(reserveStats.length,instrument?writeCount:0);
  const timings=attempts.map(x=>x.ms);
  const reservationWaves=Array.from({length:searchOnly?0:stagger?5:1},(_,wave)=>{
@@ -313,7 +345,7 @@ try{
   return {wave,requests:selected.length,reserved:selected.filter(x=>x.status===201).length,
    activeSearchAtSubmit:Math.min(...selected.map(x=>x.cooperativeReads)),maxMs:percentile(selected.map(x=>x.ms),1)};
  });
- console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotReads,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
+ console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotReads,bundleReads,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
   orders:0,paymentEnabled:false,searchPressure,broadPricePreview,broadReads,narrowPricePreview,narrowReads,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
