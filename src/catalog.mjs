@@ -198,6 +198,22 @@ export function catalogFilters(params){
  if(min!==null&&max!==null&&BigInt(min)>BigInt(max))fail(422,'filters_invalid');
  return {q,sort,page:Number(pageText),lower,upper,min,max,category};
 }
+export function invalidCatalogFilters(params){
+ const raw=(name,max)=>(params.get(name)??'').slice(0,max);
+ const sort=raw('sort',16),category=raw('cat',62);
+ const lower=raw('min',20),upper=raw('max',20);
+ let validationError='فیلترهای جست‌وجو را بررسی کنید و دوباره جست‌وجو کنید.';
+ try{
+  const min=filterPrice(lower),max=filterPrice(upper);
+  if(min!==null&&max!==null&&BigInt(min)>BigInt(max))
+   validationError='کمترین قیمت نباید بیشتر از بیشترین قیمت باشد.';
+ }catch(e){
+  if(!(e instanceof CatalogError))throw e;
+  validationError='قیمت را به تومان و حداکثر با یک رقم اعشار وارد کنید.';
+ }
+ return {q:raw('q',80),sort:Object.hasOwn(sorts,sort)?sort:'recent',category:slugOk(category)?category:null,
+  lower,upper,min:null,max:null,page:1,validationError};
+}
 function catalogNav(key,f,more){
  const base='/shop/'+encodeURIComponent(key);
  const href=page=>{
@@ -234,13 +250,14 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
  const f=filters;
  const [categoryResult,pageResult]=await Promise.all([
   pool.query('SELECT * FROM commerce.public_shop_categories($1)',[key]),
-  pool.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)',[key,searchText(f.q),f.sort,f.min,f.max,f.page,f.category])
+  f.validationError?{rows:[]}:pool.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)',[key,searchText(f.q),f.sort,f.min,f.max,f.page,f.category])
  ]);
  const cats=categoryResult.rows;
  const categoryLabels=new Map(cats.map(x=>[x.slug,x.label]));
  const results=pageResult.rows;
  const list=results.slice(0,24);
- const form='<form method="get" class="catalog-filters">'+
+ const form=(f.validationError?'<p role="alert" id="catalog-filter-error">'+esc(f.validationError)+'</p>':'')+
+  '<form method="get" class="catalog-filters"'+(f.validationError?' aria-describedby="catalog-filter-error"':'')+'>'+
   '<label for="q">جست‌وجوی کالا<input id="q" name="q" maxlength="80" value="'+esc(f.q)+'"></label>'+
   '<label for="price-min">کمترین قیمت (تومان)<input id="price-min" name="min" inputmode="decimal" maxlength="20" value="'+esc(f.lower)+'"></label>'+
   '<label for="price-max">بیشترین قیمت (تومان)<input id="price-max" name="max" inputmode="decimal" maxlength="20" value="'+esc(f.upper)+'"></label>'+
@@ -250,8 +267,8 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
   '<label for="catalog-sort">مرتب‌سازی<select id="catalog-sort" name="sort">'+Object.entries(sorts).map(([k,v])=>'<option value="'+k+'"'+(k===f.sort?' selected':'')+'>'+v+'</option>').join('')+'</select></label>'+
   '<button>جست‌وجو</button><a href="/shop/'+esc(key)+'">پاک‌کردن فیلترها</a></form>';
  return shell(store,'<section class="intro"><h1>'+esc(store.label)+'</h1><p>'+esc(store.headline||'کالاهای فروشگاه')+'</p>'+form+'</section>'+
-  (list.length?'<section class="grid" aria-label="کالاها">'+list.map(x=>'<article><h2><a href="/shop/'+esc(key)+'/products/'+esc(x.slug)+'">'+esc(x.title)+'</a></h2><p class="price">'+toman(x.cash_irr)+'</p><p>'+esc([...x.description].slice(0,200).join(''))+'</p></article>').join('')+'</section>':'<p role="status">کالایی برای نمایش پیدا نشد.</p>')+
-  catalogNav(key,f,results.length>24),localCheckout);
+  (f.validationError?'':list.length?'<section class="grid" aria-label="کالاها">'+list.map(x=>'<article><h2><a href="/shop/'+esc(key)+'/products/'+esc(x.slug)+'">'+esc(x.title)+'</a></h2><p class="price">'+toman(x.cash_irr)+'</p><p>'+esc([...x.description].slice(0,200).join(''))+'</p></article>').join('')+'</section>':'<p role="status">کالایی برای نمایش پیدا نشد.</p>')+
+  (f.validationError?'':catalogNav(key,f,results.length>24)),localCheckout);
 
 }
 export const css='*{box-sizing:border-box}body{margin:0;background:#f8f2e9;color:#292b26;font:16px/1.8 Tahoma,sans-serif}header,footer{padding:1rem clamp(1rem,6vw,5rem);background:#253b34;color:#fff}header a{color:inherit;font-weight:bold;text-decoration:none}main{max-width:70rem;margin:auto;padding:clamp(1rem,5vw,3rem);min-height:70vh}.intro{background:#e8e4d7;border-radius:1rem;padding:clamp(1rem,4vw,2rem);margin-bottom:1.5rem}h1{font-size:clamp(1.7rem,5vw,3rem);line-height:1.3;margin:0 0 .4rem}form div{display:flex;gap:.5rem}input,button{font:inherit;border:1px solid #6b7165;border-radius:.5rem;padding:.45rem .7rem}input{width:min(25rem,100%);min-width:0}button{background:#8c402c;color:white;text-wrap:nowrap}a{color:#67331c}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #295143;outline-offset:3px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem}article{padding:1.2rem;border-radius:.8rem;background:#fffefa;border:1px solid #d6cec0;overflow-wrap:anywhere}article h2{margin:0;font-size:1.2rem}.price{color:#315747;font-weight:bold}nav{margin-bottom:1rem}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.75rem}.gallery img{display:block;width:100%;height:auto;border-radius:.6rem}';

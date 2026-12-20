@@ -34,7 +34,16 @@ test('public price filters and pagination show only published shop offers', {ski
  const exact=await(await fetch(path+'?'+new URLSearchParams({min:'۲۶۰۰٫۵',max:'۲۶۰۰٫۵'}))).text();
  assert.deepEqual(list(exact),[26]);assert.match(exact,/۲٬۶۰۰٫۵ تومان/);
  const reverse=await(await fetch(path+'?sort=high')).text();assert.equal(list(reverse)[0],26);
- assert.equal((await fetch(path+'?min=30&max=20')).status,422);
+ const invalidFilters=await fetch(path+'?min=300&max=200&q='+encodeURIComponent('کتری'));
+ assert.equal(invalidFilters.status,422);
+ const invalidHtml=await invalidFilters.text();
+ assert.match(invalidHtml,/کمترین قیمت نباید بیشتر از بیشترین قیمت باشد/);
+ assert.match(invalidHtml,/name="q" maxlength="80" value="کتری"/);
+ assert.deepEqual(list(invalidHtml),[]);
+ const injection=await fetch(path+'?min='+encodeURIComponent('<script>invalid</script>'));
+ assert.equal(injection.status,422);
+ assert.doesNotMatch(await injection.text(),/<script>invalid<\/script>/);
+
  assert.equal((await fetch(path+'?sort=bad')).status,422);
  assert.equal((await fetch(path+'?p=251')).status,422);
  const home=await(await fetch(path+'?cat=home')).text();
@@ -74,6 +83,16 @@ test('public price filters and pagination show only published shop offers', {ski
    await page.getByRole('link',{name:'بازگشت به فروشگاه',exact:true}).click();
    await page.getByRole('button',{name:'جست‌وجو',exact:true}).waitFor();
    assert.equal(page.url(),path);
+   const invalid=await page.goto(path+'?min=300&max=200&q='+encodeURIComponent('کتری'));
+   assert.equal(invalid.status(),422);
+   await page.getByRole('alert').getByText('کمترین قیمت نباید بیشتر از بیشترین قیمت باشد.',{exact:true}).waitFor();
+   assert.equal(await page.getByLabel('جست‌وجوی کالا').inputValue(),'کتری');
+   assert.equal(await page.getByLabel('کمترین قیمت (تومان)',{exact:true}).inputValue(),'300');
+   await page.getByLabel('بیشترین قیمت (تومان)',{exact:true}).fill('3000');
+   await page.getByRole('button',{name:'جست‌وجو',exact:true}).click();
+   await page.locator('section[aria-label="کالاها"] article').first().waitFor();
+   assert.equal(await page.getByRole('alert').count(),0);
+
 
 
   }finally{await browser.close();}

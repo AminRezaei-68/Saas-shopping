@@ -8,7 +8,7 @@ import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, ve
 import { activeAgreement, applications, apply, OnboardingError } from './onboarding.mjs';
 
 import { exportCatalog } from './catalog-export.mjs';
-import { css,themeCss,catalogCss,receiptCss,shoppingCss,catalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,addDraftVariant,activateDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
+import { css,themeCss,catalogCss,receiptCss,shoppingCss,catalogFilters,invalidCatalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,addDraftVariant,activateDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
 
 import { adjust, stockHistory, InventoryError } from './inventory.mjs';
 
@@ -134,11 +134,18 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
    const shop=/^\/shop\/([^/]+)(?:\/products\/([^/]+)|\/(cart|checkout|orders))?$/.exec(path);
    if(req.method==='GET' && shop){
     if(!slugOk(shop[1])||(shop[2]&&!slugOk(shop[2])))stop(404,'missing');
-    const filters=shop[2]||shop[3]?undefined:catalogFilters(url.searchParams);
+    let filters;
+    if(!shop[2]&&!shop[3]){
+     try{filters=catalogFilters(url.searchParams);}
+     catch(e){
+      if(!(e instanceof CatalogError)||e.code!=='filters_invalid')throw e;
+      filters=invalidCatalogFilters(url.searchParams);
+     }
+    }
     publicDocument=true;
     const page=await storefront(pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot),shop[3]??null);
     if(!page)return publicNotFound(res,shop[1],Boolean(shop[2]||shop[3]),Boolean(shop[2]));
-    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
+    res.writeHead(filters?.validationError?422:200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(page);
    }
    if(req.method==='GET' && path==='/health/live')return reply(res,200,{status:'ok'});
