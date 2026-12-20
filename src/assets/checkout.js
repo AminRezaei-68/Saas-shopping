@@ -44,6 +44,8 @@ if(cart){
  const add=document.querySelector('#cart-add'), productNote=document.querySelector('#local-result'), productCart=document.querySelector('#product-cart-link');
  const delivery=document.querySelector('#shipping-method'), shipCost=document.querySelector('#shipping-cost'), shipTotal=document.querySelector('#shipping-total');
  const freeNote=document.querySelector('#shipping-free-note');
+ let quote=null, quoteTimeout;
+ const requestItems=()=>state.items.map(({product,quantity,expectedCashIrr,skuId})=>({product,quantity,expectedCashIrr,skuId}));
  const subtotal=items=>items.reduce((sum,x)=>sum+BigInt(x.expectedCashIrr)*BigInt(x.quantity),0n);
  const amountPattern=/^(?:0|[1-9][0-9]{0,17})$/;
  const citySelect=document.querySelector('#shipping-city'), cityNote=document.querySelector('#shipping-city-note');
@@ -62,6 +64,7 @@ if(cart){
     !saved.items.some(x=>!x.skuId&&saved.items.filter(y=>y.product===x.product).length>1)){
   state.items=saved.items;
   if(validShipping(saved.shipping))state.shipping=saved.shipping;
+  state.weightedDelivery=saved.weightedDelivery===true;
   if(typeof saved.deliveryRule?.base==='string'&&amountPattern.test(saved.deliveryRule.base)&&
    typeof saved.deliveryRule.threshold==='string'&&/^[1-9][0-9]{0,17}$/.test(saved.deliveryRule.threshold))state.deliveryRule=saved.deliveryRule;
   if(Object.hasOwn(cityNames,saved.city)||saved.city==='other')state.city=saved.city;
@@ -86,21 +89,44 @@ if(cart){
   const base=Object.hasOwn(rates,city)?rates[city]:option.dataset.base, threshold=option.dataset.freeAbove;
   option.dataset.cityBase=base;
   option.dataset.cash=threshold&&subtotal(state.items)>=BigInt(threshold)?'0':base;
-  option.textContent=shipNames.seller_delivery+(option.disabled?'':' • '+shipText({cashIrr:option.dataset.cash}));
+  option.textContent=shipNames.seller_delivery+(option.disabled?'':option.dataset.weighted?' • بر اساس وزن':' • '+shipText({cashIrr:option.dataset.cash}));
   if(cityNote)cityNote.textContent=!city?'برای بررسی امکان ارسال، شهر را انتخاب کنید. اگر حضوری تحویل می‌گیرید، انتخاب شهر لازم نیست.':
    option.disabled?'ارسال فروشگاه به این شهر فعال نیست.':'ارسال فروشگاه به این شهر در دسترس است.';
  }
  function refreshSelectedQuote(){
   const option=delivery?.selectedOptions[0];
-  const next=option&&!option.disabled?{method:option.value,cashIrr:option.dataset.cash,...(citySelect&&option.value==='seller_delivery'?{city:citySelect.value}:{})}:null;
-  state.shipping=validShipping(next)?next:null;
+  const seller=option?.value==='seller_delivery'&&!option.disabled;
+  const city=seller?citySelect?.value:undefined;
+  state.weightedDelivery=Boolean(seller&&option.dataset.weighted);
+  if(state.weightedDelivery&&state.items.length){
+   const payload={items:requestItems(),city},key=JSON.stringify(payload);
+   if(quote?.key!==key){
+    const current={key};quote=current;
+    clearTimeout(quoteTimeout);
+    quoteTimeout=setTimeout(async()=>{
+     try{
+      const response=await fetch('/api/local-checkout/'+encodeURIComponent(shop)+'/shipping-quote',{
+       method:'POST',headers:{'Content-Type':'application/json'},body:key});
+      const result=await response.json();
+      if(response.ok&&validShipping(result)&&result.method==='seller_delivery'&&result.city===city)current.shipping=result;
+      else current.message=result.message??'هزینهٔ ارسال فعلاً مشخص نیست.';
+     }catch{current.message='هزینهٔ ارسال خوانده نشد. دوباره این روش را انتخاب کنید.';}
+     if(quote===current){render();persist();}
+    },160);
+   }
+   state.shipping=quote.shipping??null;
+  }else{
+   clearTimeout(quoteTimeout);quote=null;
+   const next=option&&!option.disabled?{method:option.value,cashIrr:option.dataset.cash,...(city?{city}:{})}:null;
+   state.shipping=validShipping(next)?next:null;
+  }
   state.deliveryRule=state.shipping?.method==='seller_delivery'&&option.dataset.freeAbove?
    {base:option.dataset.cityBase,threshold:option.dataset.freeAbove}:null;
  }
  if(citySelect)citySelect.value=state.city??'';
  availability();
  if(delivery&&state.shipping&&!state.hold){
-  const option=[...delivery.options].find(x=>x.value===state.shipping.method&&x.dataset.cash===state.shipping.cashIrr&&!x.disabled&&(x.value!=='seller_delivery'||state.shipping.city===(citySelect?citySelect.value:undefined)));
+  const option=[...delivery.options].find(x=>x.value===state.shipping.method&&(x.dataset.weighted||x.dataset.cash===state.shipping.cashIrr)&&!x.disabled&&(x.value!=='seller_delivery'||state.shipping.city===(citySelect?citySelect.value:undefined)));
   if(option)delivery.value=option.value;
   else{state.shipping=null;state.key=null;state.pending=false;}
  }
@@ -108,11 +134,12 @@ if(cart){
  citySelect?.addEventListener('change',()=>{
   if(state.hold||busy)return;
   state.city=citySelect.value;
-  if(state.shipping?.method==='seller_delivery'){delivery.value='';state.key=null;resetOrder();}
+  if(delivery?.value==='seller_delivery'){delivery.value='';state.key=null;resetOrder();}
   render();persist();
  });
  delivery?.addEventListener('change',()=>{
   if(state.hold||busy)return;
+  if(quote?.message)quote=null;
   state.key=null;resetOrder();status.textContent='';render();persist();
  });
  function persist(){
@@ -355,12 +382,13 @@ if(cart){
   const shipping=state.hold?state.hold.shipping:state.shipping;
   shipCost.hidden=!units;shipTotal.hidden=!units||!shipping;
   const rule=state.deliveryRule;
-  const freeHint=Boolean(stage==='cart'&&units&&shipping?.method==='seller_delivery'&&rule&&rule.base!=='0');
+  const freeHint=Boolean(stage==='cart'&&units&&shipping?.method==='seller_delivery'&&rule&&(state.weightedDelivery||rule.base!=='0'));
   freeNote.hidden=!freeHint;
   freeNote.textContent=!freeHint?'':sum>=BigInt(rule.threshold)?'این سفارش مشمول ارسال رایگان است.':
    price(BigInt(rule.threshold)-sum)+' تا ارسال رایگان';
 
   shipCost.textContent=shipping?'هزینهٔ تحویل: '+shipText(shipping)+(inCheckout?' • '+shipNames[shipping.method]:''):
+   stage==='cart'&&state.weightedDelivery?(quote?.message??'در حال محاسبهٔ هزینهٔ ارسال…'):
    delivery?'یک روش تحویل انتخاب کنید.':'هزینهٔ ارسال هنوز مشخص نیست.';
   shipTotal.textContent=shipping?'جمع کالاها و تحویل: '+price(sum+BigInt(shipping.cashIrr)):'';
   if(delivery)delivery.disabled=busy||!!state.hold;
@@ -396,7 +424,7 @@ if(cart){
   try{
    const r=await fetch('/api/local-checkout/'+encodeURIComponent(shop)+'/cart',{method:'POST',
     headers:{'Content-Type':'application/json','Idempotency-Key':state.key,'X-Guest-Token':buyer()},
-    body:JSON.stringify({items:state.items.map(({product,quantity,expectedCashIrr,skuId})=>({product,quantity,expectedCashIrr,skuId})),...(state.shipping?{shipping:state.shipping}:{})})});
+    body:JSON.stringify({items:requestItems(),...(state.shipping?{shipping:state.shipping}:{})})});
    const result=await r.json();
    state.pending=false;
    if(!r.ok){
@@ -404,7 +432,7 @@ if(cart){
     if(result.code==='checkout_price_changed')status.textContent='قیمت تغییر کرده. صفحهٔ کالا را دوباره باز کن و آن را به سبد اضافه کن. هیچ قلمی رزرو نشد.';
     else if(result.code==='checkout_unavailable'||result.code==='missing')status.textContent='یکی از کالاها موجود یا قابل فروش نیست. هیچ قلمی از این درخواست رزرو نشد.';
     else status.textContent=result.message??'رزرو سبد انجام نشد.';
-    retryCheckout=!['shipping_changed','shipping_required'].includes(result.code);
+    retryCheckout=!['shipping_changed','shipping_required','shipping_weight_unavailable'].includes(result.code);
     showRecovery(result.recovery);
     return;
    }
@@ -437,6 +465,11 @@ if(cart){
   state.items=subset;subset=null;state.key=null;resetOrder();
   reserveAvailable.hidden=true;
   recoveryNote.textContent='اقلام بالا از این رزرو کنار گذاشته شدند.';
+  if(state.weightedDelivery){
+   state.shipping=null;state.deliveryRule=null;state.pending=false;retryCheckout=false;persist();render();
+   status.textContent='کالاهای سبد تغییر کردند. برای دیدن و تأیید هزینهٔ جدید به سبد خرید برگردید.';
+   return;
+  }
   if(state.shipping?.method==='seller_delivery'&&state.deliveryRule?.base!=='0'&&state.deliveryRule?.threshold&&
      state.shipping.cashIrr==='0'&&subtotal(state.items)<BigInt(state.deliveryRule.threshold)){
    state.shipping=null;state.deliveryRule=null;state.pending=false;retryCheckout=false;persist();render();

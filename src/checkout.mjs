@@ -12,8 +12,8 @@ export async function makeDraft(pool,shop,product,token,key,v){
  if(!['created','replayed'].includes(result.code))stop(422,'invalid');
  return {id:result.draft_id,status:result.state,cashIrr:result.cash_irr,totalIrr:String(BigInt(result.cash_irr)*BigInt(result.quantity)),quantity:result.quantity,expiresAt:result.expires_at,replayed:result.code==='replayed',paymentEnabled:false};
 }
-export async function makeCart(pool,shop,guest,key,input){
- if(!tokenFormat(guest)||!uuid(key)||!Array.isArray(input.items)||input.items.length<1||input.items.length>8)stop(422,'invalid');
+function cartItems(input){
+ if(!Array.isArray(input.items)||input.items.length<1||input.items.length>8)stop(422,'invalid');
  const items=input.items.map(x=>{
   if(x===null||typeof x!=='object'||Array.isArray(x)||!slugOk(x.product)||
      !Number.isInteger(x.quantity)||x.quantity<1||x.quantity>10||!validPrice(x.expectedCashIrr)||
@@ -22,6 +22,19 @@ export async function makeCart(pool,shop,guest,key,input){
  });
  if(new Set(items.map(x=>x.product+':'+(x.skuId??''))).size!==items.length||
   items.some(x=>!x.skuId&&items.filter(y=>y.product===x.product).length>1))stop(422,'invalid');
+ return items;
+}
+export async function quoteWeightedShipping(pool,shop,input){
+ const items=cartItems(input),city=input.city??null;
+ if(city!==null&&!isShippingCity(city))stop(422,'invalid');
+ const {rows:[{result}]}=await pool.query('SELECT commerce.public_weighted_shipping($1,$2,$3) AS result',
+  [shop,city,JSON.stringify(items)]);
+ if(result.code)stop(result.code==='invalid'?422:409,result.code);
+ return result;
+}
+export async function makeCart(pool,shop,guest,key,input){
+ if(!tokenFormat(guest)||!uuid(key))stop(422,'invalid');
+ const items=cartItems(input);
  const shipping=input.shipping??null;
  if(shipping!==null&&(!['pickup','seller_delivery'].includes(shipping.method)||typeof shipping.cashIrr!=='string'||
    !/^(?:0|[1-9][0-9]{0,17})$/.test(shipping.cashIrr)||!Object.keys(shipping).every(k=>['method','cashIrr','city'].includes(k))||
@@ -30,7 +43,7 @@ export async function makeCart(pool,shop,guest,key,input){
   [shop,digest(guest),key,JSON.stringify(items),shipping===null?null:JSON.stringify(shipping)]);
  const {code,recovery,...receipt}=result;
  if(code==='missing')throw new CheckoutError(404,'missing',recovery);
- if(['shipping_required','shipping_changed'].includes(code))stop(409,code);
+ if(['shipping_required','shipping_changed','shipping_weight_unavailable'].includes(code))stop(409,code);
  if(['unavailable','conflict','price_changed'].includes(code))throw new CheckoutError(409,'checkout_'+code,recovery);
  if(!['created','replayed'].includes(code))stop(422,'invalid');
  return {...receipt,replayed:code==='replayed'};

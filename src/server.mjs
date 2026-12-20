@@ -12,7 +12,7 @@ import { css,themeCss,catalogCss,receiptCss,shoppingCss,catalogFilters,catalogCa
 
 import { adjust, stockHistory, InventoryError } from './inventory.mjs';
 
-import { makeDraft, makeCart, expirationWorker, CheckoutError } from './checkout.mjs';
+import { makeDraft, makeCart, quoteWeightedShipping, expirationWorker, CheckoutError } from './checkout.mjs';
 
 import { overview,operationsHtml,ReportError } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
@@ -36,7 +36,7 @@ const sellerAssets=new Map([
 ].map(([path,[type,file]])=>[path,[type,readFileSync(new URL('./assets/'+file,import.meta.url))]]));
 const cookieName='commerce_sid';
 const templateWorkbook=new URL('./assets/catalog-template.xlsx',import.meta.url);
-const messages={package_weight_changed:'وزن بسته‌بندی تغییر کرده است. فهرست را دوباره بارگیری و بررسی کنید.',shipping_settings_changed:'تنظیمات تحویل تغییر کرده است. قبل از ذخیره دوباره بارگیری کنید.',shipping_required:'یک روش تحویل انتخاب کنید.',shipping_changed:'روش یا هزینهٔ تحویل تغییر کرده است. به سبد خرید برگردید و دوباره بررسی کنید.',return_ineligible:'درخواست فقط پس از تحویل آزمایشی قابل ثبت است.',return_delivered:'سفارش تحویل‌شده را نمی‌توان لغو کرد. از سوابق سفارش درخواست مرجوعی ثبت کن.',return_decided:'برای این درخواست قبلاً تصمیم دیگری ثبت شده است.',xlsx_invalid:'فایل Excel خوانده نشد. از فایل XLSX معمولی، بدون پیوند بیرونی یا ماکرو استفاده کن.',variant_limit:'برای هر کالا حداکثر ۲۰ گونه می‌توان ثبت کرد.',offer_changed:'پیش‌نویس تغییر کرده یا دیگر قابل ویرایش نیست. نسخهٔ تازه را دوباره بررسی کن.',export_limit:'این فروشگاه بیش از ۲۰۰۰ گونه دارد؛ خروجی ناقص ساخته نشد.',category_invalid:"این دسته در دسترس نیست. از فهرست دسته‌ها انتخاب کن.",filters_invalid:"فیلتر معتبر نیست. قیمت را به تومان، بدون جداکننده و تا یک رقم اعشار وارد کن.",support_exists:'برای این سفارش قبلاً یک درخواست ثبت شده است.',simulation_conflict:'رزرو بسته شده یا مرحله تغییر کرده است. فهرست را دوباره بررسی کن.',checkout_expired:'مهلت رزرو تمام شده است. ابتدا سبد را دوباره رزرو کن.',theme_changed:'قالب را شخص دیگری تغییر داده است. نسخهٔ تازه را دوباره بررسی کن.',invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
+const messages={shipping_weight_unavailable:'هزینهٔ ارسال این سبد مشخص نیست. در صورت امکان، تحویل حضوری را انتخاب کنید.',package_weight_changed:'وزن بسته‌بندی تغییر کرده است. فهرست را دوباره بارگیری و بررسی کنید.',shipping_settings_changed:'تنظیمات تحویل تغییر کرده است. قبل از ذخیره دوباره بارگیری کنید.',shipping_required:'یک روش تحویل انتخاب کنید.',shipping_changed:'روش یا هزینهٔ تحویل تغییر کرده است. به سبد خرید برگردید و دوباره بررسی کنید.',return_ineligible:'درخواست فقط پس از تحویل آزمایشی قابل ثبت است.',return_delivered:'سفارش تحویل‌شده را نمی‌توان لغو کرد. از سوابق سفارش درخواست مرجوعی ثبت کن.',return_decided:'برای این درخواست قبلاً تصمیم دیگری ثبت شده است.',xlsx_invalid:'فایل Excel خوانده نشد. از فایل XLSX معمولی، بدون پیوند بیرونی یا ماکرو استفاده کن.',variant_limit:'برای هر کالا حداکثر ۲۰ گونه می‌توان ثبت کرد.',offer_changed:'پیش‌نویس تغییر کرده یا دیگر قابل ویرایش نیست. نسخهٔ تازه را دوباره بررسی کن.',export_limit:'این فروشگاه بیش از ۲۰۰۰ گونه دارد؛ خروجی ناقص ساخته نشد.',category_invalid:"این دسته در دسترس نیست. از فهرست دسته‌ها انتخاب کن.",filters_invalid:"فیلتر معتبر نیست. قیمت را به تومان، بدون جداکننده و تا یک رقم اعشار وارد کن.",support_exists:'برای این سفارش قبلاً یک درخواست ثبت شده است.',simulation_conflict:'رزرو بسته شده یا مرحله تغییر کرده است. فهرست را دوباره بررسی کن.',checkout_expired:'مهلت رزرو تمام شده است. ابتدا سبد را دوباره رزرو کن.',theme_changed:'قالب را شخص دیگری تغییر داده است. نسخهٔ تازه را دوباره بررسی کن.',invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
 class HttpError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(status,code)=>{throw new HttpError(status,code);};
 function reply(res,status,data){
@@ -70,6 +70,7 @@ function scopedPath(path){
 export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null}={}){
  const configured=origin?new URL(origin):null;
  const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
+ const quoteBudget=new LoginBudget({limit:90,window:10*60_000});
  const buyerBudget=new LoginBudget({limit:30,window:10*60_000});
  const supportBudget=new LoginBudget({limit:20,window:10*60_000});
  const historyBudget=new LoginBudget({limit:60,window:10*60_000});
@@ -169,6 +170,12 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     if(!buyerBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
     const order=await registerLocalOrder(pool,orderWrite[1],req.headers['x-guest-token'],(await body(req)).cartId);
     return reply(res,order.replayed?200:201,order);
+   }
+   const weightQuote=/^\/api\/local-checkout\/([^/]+)\/shipping-quote$/.exec(path);
+   if(req.method==='POST' && weightQuote && localCheckout){
+    if(!slugOk(weightQuote[1]))stop(404,'missing');
+    if(!quoteBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
+    return reply(res,200,await quoteWeightedShipping(pool,weightQuote[1],await body(req)));
    }
    const cart=/^\/api\/local-checkout\/([^/]+)\/cart$/.exec(path);
    if(req.method==='POST' && cart && localCheckout){

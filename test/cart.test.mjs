@@ -96,7 +96,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   const initial=await (await shipRead(settingsB,outsiderCookie)).json();
   const {cities,...savedDefaults}=initial.find(x=>x.method==='seller_delivery');
   assert.equal(cities.tehran,'تهران');
-  assert.deepEqual(savedDefaults,{method:'seller_delivery',cashIrr:null,enabled:false,revision:null,coverage:null,cityRates:{},freeAboveIrr:null});
+  assert.deepEqual(savedDefaults,{method:'seller_delivery',cashIrr:null,enabled:false,revision:null,coverage:null,cityRates:{},freeAboveIrr:null,weightPerKgIrr:null});
   const badCity=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,coverage:['unknown']});
   assert.equal(badCity.status,422);
   const badRate=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,coverage:['tehran'],cityRates:{karaj:'120000'}});
@@ -268,6 +268,42 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,2);
   assert.deepEqual(await balances(),[0,0,0]);
  });
+ await t.test('weighted delivery quotes are read-only and mismatches roll reservations back',async()=>{
+  const weights=(value)=>admin.query(`INSERT INTO commerce.local_sku_package_weights(tenant_id,store_id,sku_id,weight_g,revision)
+   VALUES($1,$2,$3,$4,gen_random_uuid()) ON CONFLICT(tenant_id,store_id,sku_id) DO UPDATE SET weight_g=excluded.weight_g`,[a,store,skuA,value]);
+  await admin.query("UPDATE commerce.local_shipping_methods SET weight_per_kg_irr=20000 WHERE store_id=$1 AND method='seller_delivery'",[store]);
+  const quote=(items,city='tehran',shop='test-cart-a')=>fetch(addr+'/api/local-checkout/'+shop+'/shipping-quote',{method:'POST',
+   headers:{Origin:addr,'Content-Type':'application/json'},body:JSON.stringify({items,city})});
+  const delivery=(cashIrr)=>({method:'seller_delivery',cashIrr,city:'tehran'});
+  const guest=token(),key=randomUUID();
+  const records=async()=>(await admin.query(`SELECT (SELECT count(*) FROM commerce.checkout_drafts WHERE store_id=$1),
+   (SELECT count(*) FROM commerce.local_cart_receipts WHERE store_id=$1) AS carts`,[store])).rows[0];
+  const initial=await records();
+  assert.equal((await (await quote([first])).json()).code,'shipping_weight_unavailable');
+  assert.equal((await (await quote([first],'karaj')).json()).code,'shipping_changed');
+  assert.equal((await (await quote([first],'tehran','test-cart-b')).json()).code,'shipping_changed');
+  assert.equal((await (await quote([{...first,skuId:skuC}])).json()).code,'shipping_changed');
+  await assert.rejects(makeCart(pool,'test-cart-a',guest,key,{items:[first],shipping:delivery('450000')}),{status:409,code:'shipping_weight_unavailable'});
+  await weights(1000);
+  assert.deepEqual(await (await quote([first])).json(),delivery('470000'));
+  await weights(1001);
+  assert.deepEqual(await (await quote([first])).json(),delivery('490000'));
+  await assert.rejects(makeCart(pool,'test-cart-a',guest,key,{items:[first],shipping:delivery('470000')}),{status:409,code:'shipping_changed'});
+  assert.deepEqual(await (await quote([{...first,quantity:2},second])).json(),delivery('0'));
+  assert.deepEqual(await balances(),[0,0,0]);assert.deepEqual(await records(),initial);
+  const responses=await Promise.all([0,1].map(()=>makeCart(pool,'test-cart-a',guest,key,{items:[first],shipping:delivery('490000')})));
+  const held=responses.find(x=>!x.replayed);
+  assert.equal(held.packageWeightGrams,1001);assert.equal(responses[0].id,responses[1].id);
+  assert.deepEqual(await balances(),[1,0,0]);
+  await weights(null);
+  const replay=await makeCart(pool,'test-cart-a',guest,key,{items:[first],shipping:delivery('490000')});
+  assert.equal(replay.packageWeightGrams,1001);assert.deepEqual(replay.shipping,delivery('490000'));
+  await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.lines[0].draftId]);
+  await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.id]);
+  assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,1);
+  assert.deepEqual(await balances(),[0,0,0]);
+  await admin.query("UPDATE commerce.local_shipping_methods SET weight_per_kg_irr=NULL WHERE store_id=$1 AND method='seller_delivery'",[store]);
+ });
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
@@ -422,6 +458,34 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.locator('#supportRows').getByText(/سؤال دربارهٔ سفارش • بررسی شد/).waitFor();
 
    assert.deepEqual(await balances(),[1,1,0]);
+   await seller.reload();
+   await seller.locator('#shippingBox summary').click();
+   await seller.getByLabel('هزینهٔ اضافه برای هر کیلوگرم یا بخشی از آن (تومان)',{exact:true}).fill('۲٬۰۰۰');
+   await seller.getByRole('group',{name:'ارسال توسط فروشگاه',exact:true}).getByRole('checkbox',{name:'نمایش در سبد خرید',exact:true}).check();
+   await seller.getByRole('button',{name:'ذخیرهٔ ارسال توسط فروشگاه',exact:true}).click();
+   await seller.getByText('ذخیره شد؛ در سبد خرید دیده می‌شود.',{exact:true}).waitFor();
+   const weightedBuyer=await browser.newPage({viewport:{width:390,height:844}});
+   await weightedBuyer.goto(addr+'/shop/test-cart-a/products/cart-product-a');
+   await weightedBuyer.locator('#cart-add').click();
+   await weightedBuyer.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
+   await weightedBuyer.getByLabel('شهر تحویل',{exact:true}).selectOption('karaj');
+   const choice=weightedBuyer.getByLabel('روش تحویل',{exact:true}), weightedPay=weightedBuyer.getByRole('button',{name:'پرداخت',exact:true});
+   await choice.selectOption('seller_delivery');
+   await weightedBuyer.getByText(/هزینهٔ ارسال این سبد مشخص نیست/).waitFor();
+   assert.equal(await weightedPay.isDisabled(),true);
+   await choice.selectOption('pickup');
+   assert.equal(await weightedPay.isDisabled(),false);
+   await admin.query('UPDATE commerce.local_sku_package_weights SET weight_g=1001 WHERE sku_id=$1',[skuA]);
+   await choice.selectOption('seller_delivery');
+   await weightedBuyer.getByText('هزینهٔ تحویل: ۶۹٬۰۰۰٫۵ تومان',{exact:true}).waitFor();
+   await weightedBuyer.getByRole('button',{name:'افزایش تعداد محصول اول'}).click();
+   await weightedBuyer.getByText('هزینهٔ تحویل: ۷۱٬۰۰۰٫۵ تومان',{exact:true}).waitFor();
+   assert.deepEqual(await balances(),[1,1,0]);
+   await weightedPay.click();
+   await weightedBuyer.getByText(/هیچ پرداختی انجام نشده است/).waitFor();
+   assert.match(await weightedBuyer.locator('#shipping-cost').textContent(),/۷۱٬۰۰۰٫۵ تومان/);
+   assert.deepEqual(await balances(),[3,1,0]);
+
   }finally{await browser.close();}
  }
 });

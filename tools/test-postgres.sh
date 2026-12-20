@@ -50,5 +50,7 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  [[ "$(psql -XAtqc 'SELECT count(*) FROM commerce.local_orders WHERE payment_state<>$$disabled$$' commerce_restore)" == 0 ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(id) FROM commerce.local_fulfillment_events' commerce_restore)" == 0 ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(id) FROM commerce.local_returns' commerce_restore)" == 0 ]]
+ [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.public_weighted_shipping(text,text,jsonb)'::regprocedure" commerce_restore)" == commerce_checkout_processor ]]
+ [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(sku_id) FROM commerce.local_sku_package_weights' commerce_restore)" == 0 ]]
  echo "PASS: local restore preserved tenant/offer/draft/review/movement/subscription/theme/cart/order/fulfillment/return counts ($after), active public theme and RLS denial"
 fi
