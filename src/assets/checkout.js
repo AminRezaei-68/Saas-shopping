@@ -55,6 +55,38 @@ if(cart){
  }
  const history=document.querySelector('#guest-order-history'), refresh=document.querySelector('#guest-history-refresh');
  const historyRows=document.querySelector('#guest-history-list'), historyStatus=document.querySelector('#guest-history-status');
+ const supportReasons={order_question:'سؤال دربارهٔ سفارش',return_question:'استعلام مرجوعی آزمایشی',other:'سایر'};
+ function orderSupport(orderId){
+  const area=document.createElement('section'), heading=document.createElement('strong'), caption=document.createElement('label');
+  heading.textContent='پشتیبانی آزمایشی';caption.textContent='موضوع درخواست';
+  const select=document.createElement('select'), send=document.createElement('button'), result=document.createElement('p');
+  result.setAttribute('role','status');send.type='button';send.textContent='ثبت درخواست آزمایشی';send.disabled=true;
+  const path='/api/local-checkout/'+encodeURIComponent(shop)+'/orders/'+encodeURIComponent(orderId)+'/support';
+  for(const [key,value] of Object.entries(supportReasons)){
+   const option=document.createElement('option');option.value=key;option.textContent=value;select.append(option);
+  }
+  caption.append(select);
+  async function check(write){
+   send.disabled=true;
+   try{
+    const headers={'X-Guest-Token':buyer()};if(write)headers['Content-Type']='application/json';
+    const response=await fetch(path,{method:write?'POST':'GET',headers,body:write?JSON.stringify({reason:select.value}):undefined});
+    const ticket=await response.json();
+    if(response.status===409){await check(false);return;}
+    if(!response.ok)throw new Error('request not available');
+    if(ticket){
+     result.textContent=(ticket.status==='reviewed'?'بررسی شد':'در انتظار بررسی')+' • '+supportReasons[ticket.reason]+' • بدون بازپرداخت';
+     caption.hidden=true;send.hidden=true;
+    }else{
+     result.textContent='ثبت درخواست، مرجوعی یا بازپرداخت را انجام نمی‌دهد.';
+     send.disabled=false;
+    }
+   }catch{result.textContent='وضعیت درخواست فعلاً در دسترس نیست.';send.disabled=!write;}
+  }
+  send.addEventListener('click',()=>void check(true));
+  area.append(heading,caption,send,result);
+  return {area,check};
+ }
  async function loadHistory(){
   if(refresh.disabled)return;
   refresh.disabled=true;historyStatus.textContent='در حال خواندن سوابق…';
@@ -70,7 +102,9 @@ if(cart){
     const id=document.createElement('bdi');id.dir='ltr';id.textContent=row.id;
     const items=document.createElement('ul');
     for(const x of row.items){const line=document.createElement('li');line.textContent=x.title+' • '+fmt.format(x.quantity)+' عدد';items.append(line);}
-    group.append(label,id,items);li.append(group);historyRows.append(li);
+    const support=orderSupport(row.id);
+    group.addEventListener('toggle',()=>{if(group.open)void support.check(false);});
+    group.append(label,id,items,support.area);li.append(group);historyRows.append(li);
    }
    historyStatus.textContent=data.length?'':'سفارش آزمایشی برای این نشست یافت نشد.';
   }catch{historyRows.replaceChildren();historyStatus.textContent='سوابق فعلاً در دسترس نیستند.';}

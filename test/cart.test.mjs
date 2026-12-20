@@ -138,6 +138,30 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal(owned.length,1);assert.equal(owned[0].id,placed.id);assert.equal(owned[0].reservation_status,'cancelled');
   assert.equal(Object.hasOwn(owned[0],'cart_id'),false);
   assert.deepEqual(Object.keys(owned[0]).sort(),['created_at','goods_subtotal_irr','id','items','reservation_status']);
+  const support=(secret,reason,shop='test-cart-a')=>fetch(addr+'/api/local-checkout/'+shop+'/orders/'+placed.id+'/support',{
+   method:reason?'POST':'GET',headers:{Origin:addr,'X-Guest-Token':secret,'Content-Type':'application/json'},
+   body:reason?JSON.stringify({reason}):undefined});
+  assert.equal((await support(token(),'return_question')).status,404);
+  assert.equal((await support(customer,'return_question','test-cart-b')).status,404);
+  assert.equal((await support(customer,'unknown')).status,422);
+  const notices=await Promise.all([support(customer,'return_question'),support(customer,'return_question')]);
+  assert.deepEqual(notices.map(x=>x.status).sort(),[200,201]);
+  const ticket=await notices[0].json();assert.equal(ticket.status,'submitted');
+  assert.equal((await support(customer,'other')).status,409);
+  const signIn=async email=>{
+   const response=await fetch(addr+'/api/session',{method:'POST',headers:{Origin:addr,'Content-Type':'application/json'},body:JSON.stringify({email,password:pw})});
+   assert.equal(response.status,201);return response.headers.get('set-cookie').split(';')[0];
+  };
+  const path='/api/tenants/'+a+'/stores/'+store+'/local-support';
+  const review=(cookie)=>fetch(addr+path+'/'+ticket.id+'/review',{method:'POST',headers:{Origin:addr,Cookie:cookie}});
+  const rivalCookie=await signIn('order-outsider@example.test'), ownerCookie=await signIn('order-owner@example.test');
+  assert.equal((await review(rivalCookie)).status,404);
+  const approvals=await Promise.all([review(ownerCookie),review(ownerCookie)]);
+  assert.deepEqual(approvals.map(x=>x.status),[200,200]);
+  assert.equal((await approvals[0].json()).reviewed_at,(await approvals[1].json()).reviewed_at);
+  assert.equal((await (await support(customer)).json()).status,'reviewed');
+  assert.deepEqual(await balances(),[0,0,0]);
+
   const old=await (await checkout(c.id,customer)).json();assert.equal(old.reservationStatus,'cancelled');
   const formerCart=await (await call([first,second],requestId,customer)).json();assert.equal(formerCart.status,'cancelled');
   assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
@@ -183,6 +207,10 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.reload();
    await page.locator('#guest-order-history summary').click();
    await page.locator('#guest-history-list').getByText('لغوشده',{exact:false}).waitFor();
+   await page.locator('#guest-history-list summary').first().click();
+   await page.getByRole('button',{name:'ثبت درخواست آزمایشی',exact:true}).click();
+   await page.locator('#guest-history-list').getByText('در انتظار بررسی',{exact:false}).waitFor();
+
    await page.goto(addr+'/shop/test-cart-b');
    assert.equal(await page.locator('#cart-lines li').count(),0);
    await page.locator('#guest-order-history summary').click();
@@ -194,6 +222,9 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.locator('#localOrders:visible').waitFor();
    assert.equal(await page.locator('#localOrdersRows > li').count(),3);
    assert.match(await page.locator('#localOrdersRows').textContent(),/لغوشده/);
+   await page.getByRole('button',{name:'ثبت بررسی درخواست',exact:true}).click();
+   await page.locator('#supportRows').getByText(/سؤال دربارهٔ سفارش • بررسی شد/).waitFor();
+
    assert.deepEqual(await balances(),[0,0,0]);
   }finally{await browser.close();}
  }

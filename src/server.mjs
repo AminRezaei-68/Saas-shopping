@@ -15,6 +15,7 @@ import { makeDraft, makeCart, expirationWorker, CheckoutError } from './checkout
 
 import { overview,operationsHtml,ReportError } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
+import { guestSupport,localSupportQueue } from './local-support.mjs';
 import { registerLocalOrder,listLocalOrders,cancelLocalOrder,simulateLocalFulfillment,guestLocalOrders } from './local-orders.mjs';
 import { applyTheme,readTheme,ThemeError } from './themes.mjs';
 
@@ -30,7 +31,7 @@ const sellerAssets=new Map([
  ['/assets/checkout.js',['text/javascript','checkout.js']]
 ].map(([path,[type,file]])=>[path,[type,readFileSync(new URL('./assets/'+file,import.meta.url))]]));
 const cookieName='commerce_sid';
-const messages={simulation_conflict:'رزرو بسته شده یا مرحله تغییر کرده است. فهرست را دوباره بررسی کن.',checkout_expired:'مهلت رزرو تمام شده است. ابتدا سبد را دوباره رزرو کن.',theme_changed:'قالب را شخص دیگری تغییر داده است. نسخهٔ تازه را دوباره بررسی کن.',invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
+const messages={support_exists:'برای این سفارش قبلاً یک درخواست ثبت شده است.',simulation_conflict:'رزرو بسته شده یا مرحله تغییر کرده است. فهرست را دوباره بررسی کن.',checkout_expired:'مهلت رزرو تمام شده است. ابتدا سبد را دوباره رزرو کن.',theme_changed:'قالب را شخص دیگری تغییر داده است. نسخهٔ تازه را دوباره بررسی کن.',invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
 class HttpError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(status,code)=>{throw new HttpError(status,code);};
 function reply(res,status,data){
@@ -62,6 +63,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
  const configured=origin?new URL(origin):null;
  const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
  const buyerBudget=new LoginBudget({limit:30,window:10*60_000});
+ const supportBudget=new LoginBudget({limit:20,window:10*60_000});
  const historyBudget=new LoginBudget({limit:60,window:10*60_000});
  let loginSlots=0;
  return createServer(async(req,res)=>{
@@ -123,6 +125,16 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     if(!slugOk(cancelOrder[1])||!uuid(cancelOrder[2]))stop(404,'missing');
     if(!buyerBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
     return reply(res,200,await cancelLocalOrder(pool,cancelOrder[1],req.headers['x-guest-token'],cancelOrder[2]));
+   }
+   const guestTicket=/^\/api\/local-checkout\/([^/]+)\/orders\/([^/]+)\/support$/.exec(path);
+   if(guestTicket && localCheckout && ['GET','POST'].includes(req.method)){
+    if(!slugOk(guestTicket[1])||!uuid(guestTicket[2]))stop(404,'missing');
+    const budget=req.method==='GET'?historyBudget:supportBudget;
+    if(!budget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
+    const reason=req.method==='GET'?null:(await body(req)).reason;
+    if(req.method==='POST'&&typeof reason!=='string')stop(422,'invalid');
+    const x=await guestSupport(pool,guestTicket[1],req.headers['x-guest-token'],guestTicket[2],reason);
+    return reply(res,x.created?201:200,x.request);
    }
    const orderWrite=/^\/api\/local-checkout\/([^/]+)\/orders$/.exec(path);
    if(req.method==='GET' && orderWrite && localCheckout){
@@ -211,6 +223,14 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     const scope={actor,tenant:theme[1],store:theme[2]};
     if(req.method==='GET')return reply(res,200,await readTheme(pool,scope));
     return reply(res,201,await applyTheme(pool,scope,await body(req)));
+   }
+   const support=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/local-support(?:\/([^/]+)\/review)?$/.exec(path);
+   if(support && localCheckout && ((req.method==='GET'&&!support[3])||(req.method==='POST'&&support[3]))){
+    if(!support.slice(1).filter(Boolean).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    return reply(res,200,await localSupportQueue(pool,{actor,tenant:support[1],store:support[2]},support[3]??null));
    }
    const simulate=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/local-orders\/([^/]+)\/simulation$/.exec(path);
    if(req.method==='POST' && simulate && localCheckout){

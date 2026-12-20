@@ -33,7 +33,7 @@ async function loadBilling(chosen){
  }
 }
 async function loadOffers(){
- const view=++viewCounter;by('localOrders').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
+ const view=++viewCounter;by('localOrders').hidden=true;by('supportQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
  if(!selected){by('dashboard').hidden=true;return;}
@@ -44,8 +44,9 @@ async function loadOffers(){
  else goTo.textContent='ویترین این فروشگاه هنوز منتشر نشده است.';
  const prefix='/api/tenants/'+chosen.tenant+'/stores/'+chosen.id;
  const localOrders=loadLocalOrders(prefix,view);
+ const support=loadSupport(prefix,view);
  const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
- const [offers,stats]=await Promise.all([request(prefix+'/offers'),report,billing,theme,localOrders]);
+ const [offers,stats]=await Promise.all([request(prefix+'/offers'),report,billing,theme,localOrders,support]);
  if(selected?.id!==chosen.id)return;
  renderOffers(offers,prefix);
  by('dashboard').hidden=!stats;
@@ -66,6 +67,31 @@ async function loadOffers(){
   title.textContent=localDay.format(new Date(x.day+'T12:00:00Z'))+': '+fa.format(BigInt(x.reservations));
   m.min=0;m.max=max;m.value=Number(x.reservations);m.setAttribute('aria-label',title.textContent);li.append(title,m);by('draftTrend').append(li);
  }
+}
+async function loadSupport(prefix,view){
+ try{
+  const path=prefix+'/local-support', rows=await request(path);
+  if(view!==viewCounter||by('workspace').hidden)return;
+  const labels={order_question:'سؤال دربارهٔ سفارش',return_question:'استعلام مرجوعی آزمایشی',other:'سایر'};
+  const list=by('supportRows');list.replaceChildren();
+  for(const x of rows){
+   const row=document.createElement('li'), id=document.createElement('bdi');
+   id.dir='ltr';id.textContent=x.order_id;
+   row.append(labels[x.reason]+' • '+(x.reviewed_at?'بررسی شد':'در انتظار بررسی')+' • ',id);
+   if(!x.reviewed_at){
+    const button=document.createElement('button');button.type='button';button.textContent='ثبت بررسی درخواست';
+    button.addEventListener('click',async()=>{
+     button.disabled=true;
+     try{await request(path+'/'+x.id+'/review','POST',{});if(view===viewCounter)await loadSupport(prefix,view);}
+     catch(e){if(view===viewCounter){by('supportStatus').textContent=e.message;button.disabled=false;}}
+    });
+    row.append(' ',button);
+   }
+   list.append(row);
+  }
+  by('supportStatus').textContent=rows.length?'':'درخواست آزمایشی ثبت نشده است.';
+  by('supportQueue').hidden=false;
+ }catch(e){if(e.status!==404&&view===viewCounter)show('صف پشتیبانی فعلاً در دسترس نیست.');}
 }
 async function loadLocalOrders(prefix,view){
  try{
