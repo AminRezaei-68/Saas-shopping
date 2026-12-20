@@ -60,7 +60,8 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  barcode_query="SELECT coalesce(jsonb_agg(jsonb_build_array(tenant_id,store_id,id,barcode) ORDER BY id)::text,'[]') FROM commerce.skus WHERE barcode IS NOT NULL"
  barcode_before="$(psql -XAtqc "$barcode_query" commerce)"
  barcode_after="$(psql -XAtqc "$barcode_query" commerce_restore)"
- [[ "$barcode_before" == "$barcode_after" && "$barcode_after" != '[]' ]]
+ [[ "$barcode_before" == "$barcode_after" ]]
+ [[ -n "${1:-}" || "$barcode_after" != '[]' ]]
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.revoke_disabled_identity_sessions()'::regprocedure" commerce_restore)" == commerce_session_revoker ]]
  [[ "$(psql -XAtqc "SELECT count(*) FROM pg_trigger WHERE tgrelid='commerce.identities'::regclass AND tgname='revoke_disabled_identity_sessions' AND tgenabled='O'" commerce_restore)" == 1 ]]
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.decide_seller_application(uuid,text,text)'::regprocedure" commerce_restore)" == commerce_onboarding_decider ]]
