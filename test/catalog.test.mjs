@@ -7,6 +7,8 @@ import { application } from '../src/server.mjs';
 import { validPrice,toman,searchText } from '../src/catalog.mjs';
 import { hashPassword,token } from '../src/security.mjs';
 import { transaction } from '../src/db.mjs';
+import { spawnSync } from 'node:child_process';
+import { xlsxType } from '../src/catalog-import.mjs';
 
 test('Persian search and exact Toman formatting',()=>{
  assert.equal(searchText('چاي‌ساز ١٢ كالا'),'چای ساز 12 کالا');
@@ -141,12 +143,20 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByRole('button',{name:'افزودن گونهٔ غیرفعال',exact:true}).click();
    await page.getByText('گونهٔ غیرفعال ذخیره شد.',{exact:true}).waitFor();
    await page.getByText(/رنگ دوم.*BR-002.*۳٬۰۰۰٫۵ تومان.*غیرفعال در ویترین/).waitFor();
-   await page.getByText('ثبت گروهی کالا با CSV',{exact:true}).click();
+   await page.getByText('ثبت گروهی کالا با Excel یا CSV',{exact:true}).click();
    await page.locator('#importFile').setInputFiles({name:'category.csv',mimeType:'text/csv',buffer:Buffer.from('slug,title,description,sku,variant,cash_irr,category_slug\nbrowser-csv,کتری گروهی,,B-CSV,عادی,1200,kitchen-appliances')});
    await page.getByRole('button',{name:'پیش‌نمایش فایل',exact:true}).click();
    await page.locator('#importRows').getByText(/کتری گروهی.*لوازم برقی آشپزخانه/).waitFor();
    await page.locator('#applyImport').click();
    await page.getByText('کتری گروهی • پیش‌نویس • لوازم برقی آشپزخانه').waitFor();
+   if(!await page.locator('#importBox').evaluate(x=>x.open))await page.getByText('ثبت گروهی کالا با Excel یا CSV',{exact:true}).click();
+   const workbookDownload=page.waitForEvent('download');
+   await page.getByRole('link',{name:'دانلود نمونهٔ Excel (XLSX)',exact:true}).click();
+   assert.equal((await workbookDownload).suggestedFilename(),'catalog-template.xlsx');
+   const webWorkbook=await r('/assets/catalog-template.xlsx');
+   await page.locator('#importFile').setInputFiles({name:'catalog.xlsx',mimeType:xlsxType,buffer:Buffer.from(await webWorkbook.arrayBuffer())});
+   await page.getByRole('button',{name:'پیش‌نمایش فایل',exact:true}).click();
+   await page.locator('#importRows').getByText(/کتری نمونه.*000017.*لوازم برقی آشپزخانه/).waitFor();
 
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.getByRole('link',{name:'مشاهدهٔ ویترین عمومی فروشگاه'}).click();
@@ -199,6 +209,35 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
   }finally{await browser.close();}
  }
  const imp='/api/tenants/'+a+'/stores/'+store+'/catalog-imports';
+ const template=await r('/assets/catalog-template.xlsx');assert.equal(template.headers.get('content-type'),xlsxType);
+ const workbook=Buffer.from(await template.arrayBuffer());
+ assert.equal(workbook.subarray(0,2).toString(),'PK');
+ const sendWorkbook=(binary=workbook,auth=cookie)=>fetch(origin+imp,{method:'POST',headers:{Origin:origin,Cookie:auth,'Content-Type':xlsxType},body:binary});
+ assert.equal((await sendWorkbook(workbook,foreignCookie)).status,404);
+ assert.equal((await sendWorkbook(workbook,staffCookie)).status,404);
+ assert.equal((await sendWorkbook(Buffer.from('not a workbook'))).status,422);
+ const editedXlsx=spawnSync('/usr/bin/python3',['-I','-c',[
+  'import io,sys,zipfile,re',
+  'buf=io.BytesIO()',
+  'with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as inp, zipfile.ZipFile(buf,"w",zipfile.ZIP_DEFLATED) as out:',
+  ' for path in inp.namelist():',
+  '  data=inp.read(path)',
+  '  if path=="xl/worksheets/sheet1.xml":',
+  '   data,count=re.subn(rb\'<x:c\\b[^>]*\\br="F2"[^>]*>.*?</x:c>\', b\'<x:c r="F2"><x:f>1+1</x:f><x:v>2</x:v></x:c>\',data,flags=re.S)',
+  '   assert count==1',
+  '  out.writestr(path,data)',
+  'sys.stdout.buffer.write(buf.getvalue())'
+ ].join('\n')],{input:workbook});
+ assert.equal(editedXlsx.status,0,editedXlsx.stderr.toString());
+ const invalid=await sendWorkbook(editedXlsx.stdout);assert.equal(invalid.status,200);
+ assert.deepEqual((await invalid.json()).errors,[{row:2,code:'formula_not_allowed'}]);
+ const candidate=await sendWorkbook();assert.equal(candidate.status,201);
+ const stagedXlsx=await candidate.json();assert.equal(stagedXlsx.total,1);assert.equal(stagedXlsx.items[0].sku,'000017');
+ assert.equal((await admin.query("SELECT id FROM commerce.offers WHERE tenant_id=$1 AND slug='sample-kettle'",[a])).rowCount,0);
+ assert.equal((await r(imp+'/'+stagedXlsx.batch+'/apply','POST',cookie,{})).status,201);
+ assert.equal((await r(imp+'/'+stagedXlsx.batch+'/apply','POST',cookie,{})).status,200);
+ const savedXlsx=await admin.query("SELECT o.state,k.code,k.cash_irr FROM commerce.offers o JOIN commerce.skus k ON k.tenant_id=o.tenant_id AND k.store_id=o.store_id AND k.offer_id=o.id WHERE o.tenant_id=$1 AND o.slug='sample-kettle'",[a]);
+ assert.deepEqual(savedXlsx.rows,[{state:'draft',code:'000017',cash_irr:'12500000'}]);
  const hdr='slug,title,description,sku,variant,cash_irr';
  assert.equal((await r('/assets/catalog-template.csv')).headers.get('Content-Type'),'text/csv; charset=utf-8');
  const bad=await r(imp,'POST',cookie,{csv:hdr+'\nimport-bad,نمونه,,BAD-01,عادی,1.4'});

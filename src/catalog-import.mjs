@@ -1,4 +1,6 @@
 import {randomUUID} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {insertDraft,validateOffer,slugOk} from './catalog.mjs';
 import {transaction} from './db.mjs';
 
@@ -36,9 +38,11 @@ function parseDetailed(value){
 export function parseCsv(value){return parseDetailed(value).rows.map(x=>x.cells);
 
 }
-export function previewRows(value){
- const {rows,arity}=parseDetailed(value), errors=[], valid=[], rowNumbers=[], slugs=new Set(), skus=new Set();
- for(const {cells,line} of rows){
+export function previewRows(value){return previewDetailed(parseDetailed(value));}
+function previewDetailed({rows,arity}){
+ const errors=[], valid=[], rowNumbers=[], slugs=new Set(), skus=new Set();
+ for(const {cells,line,error} of rows){
+  if(error){errors.push({row:line,code:error});continue;}
   if(cells.length!==arity){errors.push({row:line,code:'column_count'});continue;}
   const [slug,title,description,sku,variant,cashIrr,categorySlug]=cells.map(x=>x.trim());
   const item={slug,title,description,sku,variant,cashIrr,...(categorySlug?{categorySlug}:{})};
@@ -49,11 +53,43 @@ export function previewRows(value){
  }
  return {valid,errors,total:rows.length,rowNumbers};
 }
-export function stage(pool,scope,value){
- const p=previewRows(value);
+export const xlsxType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+export const xlsxMax=256*1024;
+let parsing=0;
+const parser=fileURLToPath(new URL('./catalog_xlsx.py',import.meta.url));
+async function previewWorkbook(value){
+ if(!Buffer.isBuffer(value)||value.length>xlsxMax)stop(413,'size');
+ if(parsing>=2)stop(429,'busy');
+ parsing++;
+ try{
+  const data=await new Promise((resolve,reject)=>{
+   const child=spawn('/usr/bin/python3',['-I','-B',parser],{stdio:['pipe','pipe','ignore'],env:{LANG:'C.UTF-8'}});
+   const chunks=[];let count=0, capped=false;
+   const timer=setTimeout(()=>{capped=true;child.kill('SIGKILL');},3500);
+   child.stdout.on('data',chunk=>{
+    count+=chunk.length;
+    if(count>1024*1024){capped=true;child.kill('SIGKILL');}
+    else if(!capped)chunks.push(chunk);
+   });
+   child.stdin.on('error',()=>{});
+   child.on('error',()=>{clearTimeout(timer);reject(new ImportError(503,'unavailable'));});
+   child.on('close',code=>{
+    clearTimeout(timer);
+    if(capped||code!==0){reject(new ImportError(422,'xlsx_invalid'));return;}
+    try{resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));}
+    catch{reject(new ImportError(422,'xlsx_invalid'));}
+   });
+   child.stdin.end(value);
+  });
+  if(data.error)stop(422,data.error);
+  return previewDetailed(data);
+ }finally{parsing--;}
+}
+export function stage(pool,scope,value,workbook=false){
  return transaction(pool,scope,async(c)=>{
   const allowed=(await c.query("SELECT commerce.can_access($1,$2,ARRAY['owner','manager','content']) AS value",[scope.tenant,scope.store])).rows[0].value;
   if(!allowed)stop(404,'missing');
+  const p=workbook?await previewWorkbook(value):previewRows(value);
   const slugs=[...new Set(p.valid.map(x=>x.categorySlug).filter(Boolean))];
   const known=slugs.length?new Map((await c.query('SELECT slug,label FROM commerce.categories WHERE slug=ANY($1::text[])',[slugs])).rows.map(x=>[x.slug,x.label])):new Map();
   const errors=[...p.errors];

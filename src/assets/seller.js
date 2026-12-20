@@ -378,11 +378,17 @@ function clearImport(){
 onForm('importForm',async()=>{
  clearImport();const source=by('importFile').files[0],shop=selected;
  if(!source||!shop)return;
- if(source.size>128*1024)throw new Error('فایل CSV حداکثر ۱۲۸ کیلوبایت است.');
+ const xlsx=/\.xlsx$/i.test(source.name);
+ if(!xlsx&&!/\.csv$/i.test(source.name))throw new Error('فایل باید XLSX یا CSV باشد.');
+ if(source.size>(xlsx?256:128)*1024)throw new Error(xlsx?'فایل Excel حداکثر ۲۵۶ کیلوبایت است.':'فایل CSV حداکثر ۱۲۸ کیلوبایت است.');
  const base='/api/tenants/'+shop.tenant+'/stores/'+shop.id+'/catalog-imports';
- const result=await request(base,'POST',{csv:await source.text()});
+ let result;
+ if(xlsx){
+  const r=await fetch(base,{method:'POST',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},body:source});
+  result=await r.json();if(!r.ok)throw new Error(result.message??'پیش‌نمایش انجام نشد.');
+ }else result=await request(base,'POST',{csv:await source.text()});
  if(selected?.id!==shop.id)return;
- const errors={category_invalid:'کد دستهٔ مرکزی معتبر نیست.',invalid_fields:'فیلدهای کالا معتبر نیستند.',duplicate_in_file:'کد کالا یا نشانی در فایل تکراری است.',column_count:'تعداد ستون‌های ردیف درست نیست.'};
+ const errors={category_invalid:'کد دستهٔ مرکزی معتبر نیست.',invalid_fields:'فیلدهای کالا معتبر نیستند.',duplicate_in_file:'کد کالا یا نشانی در فایل تکراری است.',column_count:'تعداد ستون‌های ردیف درست نیست.',formula_not_allowed:'فرمول مجاز نیست؛ مقدار ثابت وارد کن.',text_cell_required:'این سلول باید متن باشد؛ مبلغ ریالیِ عددی فقط تا ۱۵ رقم پذیرفته می‌شود.'};
  by('importResult').textContent=result.errors.length?'فایل ثبت نشد. ردیف‌های خطا را اصلاح کن.':('پیش‌نمایش '+result.total+' کالا؛ هیچ کالایی هنوز ثبت نشده است.');
  list(by('importRows'),result.errors.length?result.errors:result.items,result.errors.length?(x=>'ردیف '+x.row+': '+(errors[x.code]??x.code)):(x=>x.title+' • '+x.sku+(x.categoryLabel?' • '+x.categoryLabel:'')));
  if(result.batch){candidate={base,batch:result.batch,shopId:shop.id};by('applyImport').hidden=false;}
