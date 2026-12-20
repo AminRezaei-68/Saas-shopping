@@ -31,6 +31,12 @@ elif [[ "${1:-}" == checkout-load ]]; then
  node benchmarks/checkout.mjs
 elif [[ "${1:-}" == postgres-recovery ]]; then
  COMMERCE_BENCHMARK_CLUSTER="$base" PGBIN="$pgbin" node benchmarks/postgres-recovery.mjs
+elif [[ "${1:-}" == app-rollback ]]; then
+ baseline=071b713e5ce1e94ee89ddc563766ef62e67e29d5
+ mkdir "$base/app-before"
+ git archive "$baseline" src | tar -xf - -C "$base/app-before"
+ ln -s "$PWD/node_modules" "$base/app-before/node_modules"
+ COMMERCE_BENCHMARK_CLUSTER="$base" node benchmarks/app-rollback.mjs
 else
  node --test --test-concurrency=1
 fi
