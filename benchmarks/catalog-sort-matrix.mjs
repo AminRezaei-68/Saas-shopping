@@ -29,6 +29,8 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
  const compareVisibility=process.env.COMMERCE_LOAD_SORT_POLICY_HTTP==='1';
+ const compareGrouped=process.env.COMMERCE_LOAD_SORT_POLICY_GROUPED==='1';
+ assert.ok(!compareGrouped||compareVisibility);
  const probeVisibility=process.env.COMMERCE_LOAD_SORT_POLICY_HTTP_PROBE==='1';
  assert.ok(!probeVisibility||compareVisibility);
  const compareBand=process.env.COMMERCE_LOAD_SORT_HIGH_BAND==='1';
@@ -49,6 +51,13 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   await admin.query('ALTER POLICY sku_public_active ON commerce.skus USING('+predicate+'); ALTER FUNCTION '+signature+(enabled?' SET jit TO off':' RESET jit'));
  }
  const candidateSql=compareBand?highBand:compareProof?highProof:highFloor;
+ const groupedSignature='commerce.benchmark_range_single_scan(text,text,text,bigint,bigint,integer,text)';
+ const groupedQuery='SELECT * FROM commerce.benchmark_range_single_scan($1,$2,$3,$4,$5,$6,$7)';
+ if(compareGrouped){
+  const {installSingleScan}=await import('./catalog-range-route.mjs');
+  await installSingleScan(admin);
+  await admin.query('ALTER FUNCTION '+groupedSignature+' SET jit TO off');
+ }
  const candidateName=compareBand?(bandDivider===4?'band':'band-fifth'):compareProof?'page-proof':'floor';
  if(compareHigh){
   const source=await readFile(new URL(compareBand?'./catalog-high-band.sql':compareProof?'./catalog-high-page-proof.sql':'./catalog-high-floor.sql',import.meta.url),'utf8');
@@ -117,7 +126,8 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   await selectVisibilityPlan(false);
   return;
  }
- const queryPool=compareHigh?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded&&args[2]==='high'?candidateSql:sql,args)}:runtime;
+ const queryPool=compareGrouped?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded?groupedQuery:sql,args)}:
+  compareHigh?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded&&args[2]==='high'?candidateSql:sql,args)}:runtime;
  const server=application(queryPool,{broadPricePreview:true,narrowPricePreview:true,
   listingAdmission:catalogAdmission({activeLimit:5,waitingLimit:28,waitMs:1000})});
  try{
@@ -138,7 +148,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    if(compareHigh)assert.deepEqual((await runtime.query(candidateSql,args)).rows,expected);
    if(!bounds)assert.deepEqual((await runtime.query("SELECT * FROM commerce.public_catalog_recent_page('benchmark-shop',$1)",[p])).rows,expected);
    const options=new URLSearchParams({sort,q,p:String(p),...(bounds?{min:'80000',max:'300000'}:{})});
-   cases.set(name,{url:origin+'/shop/benchmark-shop?'+options,expected:expected.slice(0,24).map(x=>x.slug)});
+   cases.set(name,{url:origin+'/shop/benchmark-shop?'+options,expected:expected.slice(0,24).map(x=>x.slug),args,expectedRows:expected});
   }
   async function get(name){
    const {url,expected}=cases.get(name), start=performance.now();
@@ -195,13 +205,17 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    [...names,...names.toReversed()].map(name=>[name,false]);
   for(const [name,flag] of waves){
    if(compareVisibility)await selectVisibilityPlan(flag);
+   if(flag&&compareGrouped){
+    const {args,expectedRows}=cases.get(name);
+    assert.deepEqual((await runtime.query(groupedQuery,args)).rows,expectedRows);
+   }
    useFloor=flag;
    const all=[], loadStart=loadavg()[0];
    for(let wave=0;wave<2;wave++)all.push(...await Promise.all(Array.from({length:25},()=>get(name))));
    const successful=all.filter(x=>x.pass);
    assert.ok(successful.length);
    assert.equal((await get(name)).pass,true);
-   console.log(JSON.stringify({name,...(compareVisibility?{variant:flag?'set-membership-jit-off':'existing'}:compareHigh?{useFloor,variant:candidateName}:{}),concurrency:25,requested:all.length,successful:successful.length,
+   console.log(JSON.stringify({name,...(compareVisibility?{variant:flag?(compareGrouped?'group-once-policy-jit-off':'set-membership-jit-off'):'existing'}:compareHigh?{useFloor,variant:candidateName}:{}),concurrency:25,requested:all.length,successful:successful.length,
     temporary:all.length-successful.length,p95Ms:p95(successful.map(x=>x.ms)),loadStart,loadEnd:loadavg()[0]}));
   }
  if(compareVisibility)await selectVisibilityPlan(false);

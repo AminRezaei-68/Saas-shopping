@@ -23,7 +23,7 @@ const sparseSql='SELECT * FROM commerce.benchmark_sparse_text_price($1,$2,$3,$4,
 const combinedSql='SELECT * FROM commerce.benchmark_sparse_tie_combined($1,$2,$3,$4,$5,$6,$7)';
 const proofSql='SELECT * FROM commerce.benchmark_price_page_proof($1,$2,$3,$4,$5,$6,$7)';
 
-async function installSingleScan(admin){
+export async function installSingleScan(admin){
  const raw=await readFile(new URL('../db/053_public_catalog_bounded_price.sql',import.meta.url),'utf8');
  const filter='WHERE k.active AND k.cash_irr BETWEEN minimum AND maximum';
  const group='GROUP BY k.tenant_id,k.store_id,k.offer_id';
