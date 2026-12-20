@@ -15,6 +15,7 @@
     "test:postgres-recovery": "bash tools/test-postgres.sh postgres-recovery",
     "test:app-rollback": "bash tools/test-postgres.sh app-rollback",
     "test:media-restore": "bash tools/test-postgres.sh media-restore",
+    "check:local-preview": "node tools/check-local-preview.mjs",
     "check:docs": "python3 tools/check_docs.py"
   },
   "dependencies": {
