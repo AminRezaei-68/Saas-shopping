@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
@@ -12,6 +13,7 @@ const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:5});
 const queryStats=new Map();
 const profiling=process.env.COMMERCE_LOAD_PROFILE==='1';
 const mixed=process.env.COMMERCE_LOAD_MIXED==='1';
+const searchCategory=mixed&&process.env.COMMERCE_LOAD_GENERAL!=='1'?'home':null;
 let measuring=false;
 const facade={query:async (...args)=>{
  if(!profiling||!measuring)return runtime.query(...args);
@@ -52,6 +54,15 @@ try{
    FROM commerce.offers o CROSS JOIN (VALUES('-blue','آبی',2400000,true),('-hidden','پنهان',500000,false))
    v(suffix,label,price,active)`);
  }
+ if(process.env.COMMERCE_LOAD_CATEGORY_COMPARE==='1'){
+  assert.ok(mixed,'This experiment requires the categorized fixture');
+  const standard=await readFile(new URL('../db/018_catalog_categories.sql',import.meta.url),'utf8');
+  const start=standard.indexOf('CREATE FUNCTION commerce.public_catalog_page');
+  const end=standard.indexOf('ALTER FUNCTION commerce.public_shop_categories',start);
+  assert.ok(start>=0&&end>start,'Baseline SQL must be the fixed original function');
+  const baseline=standard.slice(start,end).replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION');
+  await admin.query('DROP INDEX IF EXISTS commerce.offers_public_category_scope;'+baseline);
+ }
  await admin.query('ANALYZE commerce.offers');await admin.query('ANALYZE commerce.skus');
  if(process.env.COMMERCE_LOAD_PLAN==='1'){
   const connection=await admin.connect();
@@ -67,7 +78,7 @@ try{
    await connection.query("SET LOCAL statement_timeout='5s'");
    await connection.query('SET LOCAL search_path=pg_catalog');
    const {rows:[row]}=await connection.query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '+inner,
-    ['benchmark-shop','کتری','low',1000000,3000000,1,mixed?'home':null]);
+    ['benchmark-shop','کتری','low',1000000,3000000,1,searchCategory]);
    console.log(JSON.stringify({plan:row['QUERY PLAN'][0]}));
    await connection.query('ROLLBACK');
   }finally{connection.release(true);}
@@ -75,7 +86,7 @@ try{
 
  const before=await counts();
  server.listen(0,'127.0.0.1');await once(server,'listening');
- const url='http://127.0.0.1:'+server.address().port+'/shop/benchmark-shop?'+new URLSearchParams({q:'کتری',sort:'low',min:'100000',max:'300000',...(mixed?{cat:'home'}:{})});
+ const url='http://127.0.0.1:'+server.address().port+'/shop/benchmark-shop?'+new URLSearchParams({q:'کتری',sort:'low',min:'100000',max:'300000',...(searchCategory?{cat:searchCategory}:{})});
  async function search(target=url){
   const started=performance.now();
   const res=await fetch(target,{redirect:'error',signal:AbortSignal.timeout(5000)});
@@ -95,7 +106,7 @@ try{
  const percentile=p=>Number(timings[Math.ceil(timings.length*p)-1].toFixed(1));
  const after=await counts();
  assert.deepEqual(after,before);
- console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:mixed?'home':null,
+ console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:searchCategory,
   errors:0,p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300}));
  if(process.env.COMMERCE_LOAD_COMPARE==='1'){
   measuring=false;
@@ -160,6 +171,29 @@ try{
    p50Ms:Number(samples[Math.ceil(samples.length*.5)-1].toFixed(1)),p95Ms:Number(samples[Math.ceil(samples.length*.95)-1].toFixed(1)),
    maxMs:Number(samples.at(-1).toFixed(1))}));
  }
+ if(process.env.COMMERCE_LOAD_CATEGORY_COMPARE==='1'){
+  assert.ok(mixed,'This experiment requires the categorized fixture');
+  measuring=false;
+  const cases=[['کتری','low',1000000,3000000,1,'home'],['کتری','recent',null,null,1,'kitchen-appliances'],
+   ['کتری','high',null,null,2,null],['','recent',null,null,4,null],['کتری','low',null,900000,1,'home'],
+   ['چراغ','low',null,null,3,'electronics'],['کتری','low',null,null,1,'unlisted-category']];
+  const readCases=()=>Promise.all(cases.map(args=>runtime.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)',
+   ['benchmark-shop',...args]).then(x=>x.rows)));
+  const prior=await readCases();
+  await admin.query(await readFile(new URL('../db/048_public_catalog_category_index.sql',import.meta.url),'utf8'));
+  await admin.query('ANALYZE commerce.offers');
+  const {rows:[owner]}=await admin.query(`SELECT pg_get_userbyid(proowner) AS role,prosecdef AS definer
+   FROM pg_catalog.pg_proc WHERE oid='commerce.public_catalog_page(text,text,text,bigint,bigint,integer,text)'::regprocedure`);
+  assert.deepEqual(owner,{role:'commerce_public_reader',definer:true});
+  assert.deepEqual(await readCases(),prior);
+  await search();
+  const samples=[];
+  for(let wave=0;wave<rounds;wave++)samples.push(...await Promise.all(Array.from({length:concurrency},()=>search())));
+  samples.sort((a,b)=>a-b);assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify({candidate:'indexed_published_category',matchingCases:cases.length,measuredRequests:samples.length,errors:0,
+   p50Ms:Number(samples[Math.ceil(samples.length*.5)-1].toFixed(1)),p95Ms:Number(samples[Math.ceil(samples.length*.95)-1].toFixed(1)),
+   maxMs:Number(samples.at(-1).toFixed(1))}));
+ }
  if(process.env.COMMERCE_LOAD_POOL_COMPARE==='1'){
   const shape=[];
   for(const max of [5,8,10,5]){
@@ -190,7 +224,7 @@ try{
    ['public_store',['benchmark-shop']],
    ['public_store_theme',['benchmark-shop']],
    ['public_shop_categories',['benchmark-shop']],
-   ['public_catalog_page',['benchmark-shop','کتری','low',1000000,3000000,1,mixed?'home':null]]
+   ['public_catalog_page',['benchmark-shop','کتری','low',1000000,3000000,1,searchCategory]]
   ]){
    const sql='SELECT * FROM commerce.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+')';
    const samples=[];
