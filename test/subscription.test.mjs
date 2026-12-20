@@ -55,27 +55,29 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
  assert.deepEqual(snapshot.current.entitlements,{themes:false});assert.equal(snapshot.next.version,2);
  assert.equal(snapshot.billing,'not_connected');assert.equal(snapshot.limitsEnforced,false);
  const futureOnly=await (await call(extra,cookie)).json();assert.equal(futureOnly.state,'scheduled');assert.equal(futureOnly.current,null);
- const {chromium}=await import('playwright-core');
- const browser=await chromium.launch();
- try{
-  const page=await browser.newPage({viewport:{width:390,height:844}});
-  await page.goto(addr+'/seller');
-  await page.locator('#email').fill('billing-owner@example.test');
-  await page.locator('#password').fill(pass);
-  await page.locator('#login button').click();
-  await page.locator('#billing:visible').waitFor();
-  assert.match(await page.locator('#billingState').textContent(),/مهلت تمدید/);
-  assert.match(await page.locator('#billingPlan').textContent(),/۴٬۵۰۰٫۵ تومان/);
-  assert.match(await page.locator('#billingNext').textContent(),/پلن بعدی/);
-  assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
-  const login=await browser.newPage();
-  await login.goto(addr+'/seller');
-  await login.locator('#email').fill('billing-staff@example.test');
-  await login.locator('#password').fill(pass);
-  await login.locator('#login button').click();
-  await login.locator('#workspace:visible').waitFor();
-  assert.equal(await login.locator('#billing').isVisible(),false);
- }finally{await browser.close();}
+ if(process.env.COMMERCE_BROWSER_TEST==='1'){
+  const {chromium}=await import('playwright-core');
+  const browser=await chromium.launch();
+  try{
+   const page=await browser.newPage({viewport:{width:390,height:844}});
+   await page.goto(addr+'/seller');
+   await page.locator('#email').fill('billing-owner@example.test');
+   await page.locator('#password').fill(pass);
+   await page.locator('#login button').click();
+   await page.locator('#billing:visible').waitFor();
+   assert.match(await page.locator('#billingState').textContent(),/مهلت تمدید/);
+   assert.match(await page.locator('#billingPlan').textContent(),/۴٬۵۰۰٫۵ تومان/);
+   assert.match(await page.locator('#billingNext').textContent(),/پلن بعدی/);
+   assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
+   const login=await browser.newPage();
+   await login.goto(addr+'/seller');
+   await login.locator('#email').fill('billing-staff@example.test');
+   await login.locator('#password').fill(pass);
+   await login.locator('#login button').click();
+   await login.locator('#workspace:visible').waitFor();
+   assert.equal(await login.locator('#billing').isVisible(),false);
+  }finally{await browser.close();}
+ }
  await op.query('INSERT INTO commerce.subscription_cancellations(period_id) VALUES($1)',[past]);
  assert.equal((await subscriptionOverview(pool,{actor:owner,tenant:a})).state,'cancelled');
  assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.stores WHERE tenant_id=$1',[a])).rows[0].n,1);

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { transaction } from './db.mjs';
+import { isTheme } from './themes.mjs';
 
 export const slugOk=(s)=>typeof s==='string' && /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(s);
 export function searchText(s){
@@ -43,11 +44,13 @@ export function toman(irr){
  return fmt.format(amount/10n)+(remainder?'٫'+fmt.format(remainder):'')+' تومان';
 }
 function shell(store,body,checkout=false){
- return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(store.label)+'</title><link href="/assets/store.css" rel="stylesheet">'+(checkout?'<script defer src="/assets/checkout.js"></script>':'')+'<body><header><a href="/shop/'+esc(store.slug)+'">'+esc(store.label)+'</a></header><main>'+body+'</main><footer>نسخهٔ محلی فروشگاه‌ساز • خرید و پرداخت فعال نیست</footer></body></html>';
+ const preset=isTheme(store.preset)?store.preset:'general';
+ return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(store.label)+'</title><link href="/assets/store.css" rel="stylesheet">'+(checkout?'<script defer src="/assets/checkout.js"></script>':'')+'<body class="theme-'+preset+'"><header><a href="/shop/'+esc(store.slug)+'">'+esc(store.label)+'</a></header><main>'+body+'</main><footer>نسخهٔ محلی فروشگاه‌ساز • خرید و پرداخت فعال نیست</footer></body></html>';
 }
 export async function storefront(pool,key,product,q='',localCheckout=false,media=false){
  const store=(await pool.query('SELECT * FROM commerce.public_store($1)',[key])).rows[0];
  if(!store)return null;
+ Object.assign(store,(await pool.query('SELECT * FROM commerce.public_store_theme($1)',[key])).rows[0]??{});
  if(product){
   const item=(await pool.query('SELECT * FROM commerce.public_offer($1,$2)',[key,product])).rows[0];
   const images=item&&media?(await pool.query('SELECT * FROM commerce.public_images($1,$2)',[key,product])).rows:[];
@@ -56,7 +59,9 @@ export async function storefront(pool,key,product,q='',localCheckout=false,media
   return item?shell(store,'<nav><a href="/shop/'+esc(key)+'">همه کالاها</a></nav><article><h1>'+esc(item.title)+'</h1><p class="price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p>'+gallery+local+'</article>',localCheckout):null;
  }
  const list=(await pool.query('SELECT * FROM commerce.public_list($1,$2)',[key,searchText(q)])).rows;
- return shell(store,'<section class="intro"><h1>'+esc(store.label)+'</h1><p>کالاهای منتشرشدهٔ این فروشگاه</p><form method="get"><label for="q">جست‌وجوی کالا</label><div><input id="q" name="q" maxlength="80" value="'+esc(q)+'"><button>جست‌وجو</button></div></form></section>'+
+ return shell(store,'<section class="intro"><h1>'+esc(store.label)+'</h1><p>'+esc(store.headline||'کالاهای منتشرشدهٔ این فروشگاه')+'</p><form method="get"><label for="q">جست‌وجوی کالا</label><div><input id="q" name="q" maxlength="80" value="'+esc(q)+'"><button>جست‌وجو</button></div></form></section>'+
  (list.length?'<section class="grid" aria-label="کالاها">'+list.map(x=>'<article><h2><a href="/shop/'+esc(key)+'/products/'+esc(x.slug)+'">'+esc(x.title)+'</a></h2><p class="price">'+toman(x.cash_irr)+'</p><p>'+esc(x.description).slice(0,200).replace(/&[^;]*$/,'')+'</p></article>').join('')+'</section>':'<p role="status">کالایی برای نمایش پیدا نشد.</p>'));
 }
 export const css='*{box-sizing:border-box}body{margin:0;background:#f8f2e9;color:#292b26;font:16px/1.8 Tahoma,sans-serif}header,footer{padding:1rem clamp(1rem,6vw,5rem);background:#253b34;color:#fff}header a{color:inherit;font-weight:bold;text-decoration:none}main{max-width:70rem;margin:auto;padding:clamp(1rem,5vw,3rem);min-height:70vh}.intro{background:#e8e4d7;border-radius:1rem;padding:clamp(1rem,4vw,2rem);margin-bottom:1.5rem}h1{font-size:clamp(1.7rem,5vw,3rem);line-height:1.3;margin:0 0 .4rem}form div{display:flex;gap:.5rem}input,button{font:inherit;border:1px solid #6b7165;border-radius:.5rem;padding:.45rem .7rem}input{width:min(25rem,100%);min-width:0}button{background:#8c402c;color:white;text-wrap:nowrap}a{color:#67331c}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #295143;outline-offset:3px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem}article{padding:1.2rem;border-radius:.8rem;background:#fffefa;border:1px solid #d6cec0;overflow-wrap:anywhere}article h2{margin:0;font-size:1.2rem}.price{color:#315747;font-weight:bold}nav{margin-bottom:1rem}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.75rem}.gallery img{display:block;width:100%;height:auto;border-radius:.6rem}';
+
+export const themeCss='.theme-electronics{background:#edf4fa;color:#17283d}.theme-electronics .intro{background:#dbeafe;border-inline-start:5px solid #1d4ed8}.theme-electronics header,.theme-electronics footer{background:#142d4d;color:#fff}.theme-electronics button{background:#174399}.theme-electronics a:not(header a),.theme-electronics .price{color:#143f77}.theme-electronics article{border-color:#a8bed5;border-radius:.35rem}.theme-minimal{background:#faf9f6;color:#262324}.theme-minimal .intro{background:#f2eee9;border-radius:0;border-bottom:1px solid #65575a}.theme-minimal .grid{gap:1.75rem}.theme-minimal header,.theme-minimal footer{background:#392e31;color:#fff}.theme-minimal button{background:#5b3444}.theme-minimal a:not(header a),.theme-minimal .price{color:#652f48}.theme-minimal article{border-color:#cfc2bc;border-radius:.1rem}';

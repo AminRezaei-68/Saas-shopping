@@ -7,7 +7,7 @@ import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, ve
 
 import { activeAgreement, applications, apply, OnboardingError } from './onboarding.mjs';
 
-import { css,createOffer,listOffers,slugOk,storefront,CatalogError } from './catalog.mjs';
+import { css,themeCss,createOffer,listOffers,slugOk,storefront,CatalogError } from './catalog.mjs';
 
 import { adjust, InventoryError } from './inventory.mjs';
 
@@ -15,6 +15,7 @@ import { makeDraft, expirationWorker, CheckoutError } from './checkout.mjs';
 
 import { overview,ReportError } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
+import { applyTheme,readTheme,ThemeError } from './themes.mjs';
 
 import { attachImage,listImages,removeImage,publicImage,binaryImageBody,MediaError } from './media.mjs';
 
@@ -28,7 +29,7 @@ const sellerAssets=new Map([
  ['/assets/checkout.js',['text/javascript','checkout.js']]
 ].map(([path,[type,file]])=>[path,[type,readFileSync(new URL('./assets/'+file,import.meta.url))]]));
 const cookieName='commerce_sid';
-const messages={invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
+const messages={theme_changed:'قالب را شخص دیگری تغییر داده است. نسخهٔ تازه را دوباره بررسی کن.',invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
 class HttpError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(status,code)=>{throw new HttpError(status,code);};
 function reply(res,status,data){
@@ -78,7 +79,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     return res.end(raw);
    }
    if(req.method==='GET' && path==='/assets/store.css'){
-    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(css);
+    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(css+themeCss);
    }
    const picture=/^\/shop\/([^/]+)\/products\/([^/]+)\/media\/([^/]+)$/.exec(path);
    if(req.method==='GET' && picture && mediaRoot){
@@ -174,6 +175,16 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     if(!result)stop(404,'missing');
     return reply(res,200,result);
    }
+   const theme=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/theme$/.exec(path);
+   if(theme && ['GET','POST'].includes(req.method)){
+    if(!theme.slice(1).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const scope={actor,tenant:theme[1],store:theme[2]};
+    if(req.method==='GET')return reply(res,200,await readTheme(pool,scope));
+    return reply(res,201,await applyTheme(pool,scope,await body(req)));
+   }
    const report=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/overview$/.exec(path);
    if(req.method==='GET' && report){
     if(!report.slice(1).every(uuid))stop(404,'missing');
@@ -249,7 +260,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
    });
    return reply(res,200,data);
   }catch(e){
-   if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError || e instanceof CheckoutError || e instanceof ReportError || e instanceof MediaError || e instanceof ImportError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
+   if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError || e instanceof CheckoutError || e instanceof ReportError || e instanceof MediaError || e instanceof ImportError || e instanceof ThemeError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
    warn(JSON.stringify({event:'request_failed',requestId}));
    if(!res.headersSent)reply(res,503,{code:'unavailable',message:messages.unavailable,requestId});
    else res.end();

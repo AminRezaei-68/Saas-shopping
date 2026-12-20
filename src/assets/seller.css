@@ -3,3 +3,5 @@ section:not(.intro){margin:1rem 0}#workspace>section,#sign-in{border:1px solid #
 [hidden]{display:none!important}@media(max-width:440px){header small{display:none}#workspace>section,#sign-in{padding:.8rem}}
 
 .metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.5rem}.metric-grid>span{display:block;border:1px solid #dedacc;background:#f8f2e9;border-radius:.55rem;padding:.5rem .7rem}#draftTrend{list-style:none;padding-inline-start:0}#draftTrend li{display:flex;align-items:center;gap:.45rem}#draftTrend meter{inline-size:min(40vw,10rem)}
+
+#themeSample{padding:1rem;border-radius:.5rem}.theme-general .intro{background:#e8e4d7}

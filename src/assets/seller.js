@@ -1,7 +1,7 @@
 'use strict';
 const by=(id)=>document.getElementById(id);
 const show=(message)=>{by('status').textContent=message??'';};
-let selected=undefined, agreement=undefined, shops=[], candidate=null;
+let selected=undefined, agreement=undefined, shops=[], candidate=null, themeState=null, viewCounter=0;
 const label={draft:'پیش‌نویس',published:'منتشرشده',archived:'بایگانی',submitted:'در صف بازبینی',needs_changes:'نیاز به اصلاح',approved:'تأییدشده',rejected:'ردشده'};
 async function request(path,method='GET',value){
  const r=await fetch(path,{method,headers:value?{'Content-Type':'application/json'}:{},body:value?JSON.stringify(value):undefined});
@@ -33,16 +33,18 @@ async function loadBilling(chosen){
  }
 }
 async function loadOffers(){
+ const view=++viewCounter;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
  if(!selected){by('dashboard').hidden=true;return;}
  const chosen=selected;
  const billing=loadBilling(chosen);
+ const theme=loadTheme(chosen,view);
  if(chosen.published){const a=document.createElement('a');a.textContent='مشاهدهٔ ویترین عمومی فروشگاه';a.href='/shop/'+encodeURIComponent(chosen.slug);goTo.append(a);}
  else goTo.textContent='ویترین این فروشگاه هنوز منتشر نشده است.';
  const prefix='/api/tenants/'+chosen.tenant+'/stores/'+chosen.id;
  const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
- const [offers,stats]=await Promise.all([request(prefix+'/offers'),report,billing]);
+ const [offers,stats]=await Promise.all([request(prefix+'/offers'),report,billing,theme]);
  if(selected?.id!==chosen.id)return;
  renderOffers(offers,prefix);
  by('dashboard').hidden=!stats;
@@ -63,6 +65,56 @@ async function loadOffers(){
   m.min=0;m.max=max;m.value=Number(x.reservations);m.setAttribute('aria-label',title.textContent);li.append(title,m);by('draftTrend').append(li);
  }
 }
+function renderThemeSample(){
+ const box=by('themeSample'),preset=by('themePreset').value;
+ box.className=themeState&&Object.hasOwn(themeState.data.presets,preset)?'theme-'+preset:'theme-general';
+ by('themeSampleLabel').textContent=themeState?.shop.label??'نمونهٔ ظاهر قالب';
+ by('themeSampleHeadline').textContent=by('themeHeadline').value||'کالاهای منتشرشدهٔ این فروشگاه';
+}
+async function loadTheme(shop,view){
+ const path='/api/tenants/'+shop.tenant+'/stores/'+shop.id+'/theme';
+ try{
+  const data=await request(path);
+  if(view!==viewCounter||selected?.id!==shop.id||by('workspace').hidden)return;
+  themeState={shop,path,data,view};
+  const choices=by('themePreset');choices.replaceChildren();
+  for(const [key,name] of Object.entries(data.presets)){
+   const option=document.createElement('option');option.value=key;option.textContent=name;choices.append(option);
+  }
+  choices.value=data.active.preset;by('themeHeadline').value=data.active.headline;
+  const history=by('themeHistory');history.replaceChildren();
+  const date=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'short',timeStyle:'short'});
+  for(const revision of data.history.filter(x=>x.id!==data.active.id)){
+   const option=document.createElement('option');option.value=revision.id;
+   option.textContent=data.presets[revision.preset]+' • '+date.format(new Date(revision.created_at))+(revision.headline?' • '+revision.headline:'');
+   history.append(option);
+  }
+  history.disabled=!history.options.length;by('themeRestore').disabled=history.disabled;
+  by('themeMessage').textContent='';by('themeBox').hidden=false;renderThemeSample();
+ }catch(e){if(e.status!==404&&view===viewCounter)show('تنظیمات قالب فعلاً در دسترس نیست.');}
+}
+async function changeTheme(change){
+ const state=themeState;if(!state)return;
+ try{
+  await request(state.path,'POST',{...change,expected:state.data.active.id});
+  if(state.view!==viewCounter)return;
+  await loadTheme(state.shop,state.view);
+  if(state.view===viewCounter)by('themeMessage').textContent='نسخهٔ قالب ذخیره شد.';
+ }catch(e){
+  if(state.view!==viewCounter)return;
+  if(e.status===409)await loadTheme(state.shop,state.view);
+  if(state.view===viewCounter)by('themeMessage').textContent=e.message;
+ }
+}
+by('themePreset').addEventListener('change',renderThemeSample);
+by('themeHeadline').addEventListener('input',renderThemeSample);
+onForm('themeForm',(_,x)=>changeTheme(x));
+by('themeRestore').addEventListener('click',async e=>{
+ const button=e.currentTarget,restoreFrom=by('themeHistory').value;
+ if(!restoreFrom)return;
+ button.disabled=true;
+ try{await changeTheme({restoreFrom})}finally{button.disabled=by('themeHistory').disabled;}
+});
 function renderOffers(items,prefix){
  const el=by('offers');el.replaceChildren();
  for(const x of items){
@@ -163,6 +215,6 @@ by('applyImport').addEventListener('click',async e=>{
 });
 by('stores').addEventListener('change',()=>{selected=shops.find(x=>x.id===by('stores').value);loadOffers().catch(e=>show(e.message));});
 by('logout').addEventListener('click',async()=>{
- try{await request('/api/session','DELETE');by('offers').replaceChildren();by('applications').replaceChildren();by('stores').replaceChildren();shops=[];selected=undefined;agreement=undefined;openWorkspace(false);show('از حساب خارج شدی.');}catch(e){show(e.message);}
+ try{await request('/api/session','DELETE');by('offers').replaceChildren();by('applications').replaceChildren();by('stores').replaceChildren();shops=[];selected=undefined;agreement=undefined;themeState=null;++viewCounter;openWorkspace(false);show('از حساب خارج شدی.');}catch(e){show(e.message);}
 });
 load().catch(e=>{if(e.status===401)openWorkspace(false);else show(e.message);});

@@ -32,6 +32,19 @@
 <h3 id="dashboard-title">وضعیت فروشگاه</h3><div id="metrics" class="metric-grid"></div>
 <h4>رزروهای آزمایشی ۷ روز اخیر</h4><ol id="draftTrend"></ol>
 <p id="salesStatus">فروش و وجه وصولی: به درگاه واقعی متصل نیست.</p></section>
+<details id="themeBox" hidden><summary>قالب ویترین</summary>
+<p>پیش‌نمایش، ویترین فعلی را تغییر نمی‌دهد. برای اعمال، دکمهٔ «اعمال روی ویترین» را بزن.</p>
+<form id="themeForm">
+<label for="themePreset">قالب</label><select name="preset" id="themePreset" required></select>
+<label for="themeHeadline">متن معرفی ویترین</label><input name="headline" id="themeHeadline" maxlength="100">
+<div id="themeSample" class="theme-general" aria-label="نمونهٔ ظاهر قالب">
+<div class="intro"><strong id="themeSampleLabel"></strong><p id="themeSampleHeadline"></p></div>
+<article><strong>کالای نمونه</strong><p class="price">۱٬۲۵۰٬۰۰۰ تومان</p></article></div>
+<button>اعمال روی ویترین</button>
+</form>
+<label for="themeHistory">نسخه‌های پیشین</label><select id="themeHistory"></select>
+<button type="button" class="secondary" id="themeRestore" disabled>بازگشت به نسخهٔ انتخاب‌شده</button>
+<p id="themeMessage" role="status"></p></details>
 <form id="newOffer" hidden>
 <label for="title">نام کالا</label><input id="title" name="title" maxlength="160" required>
 <label for="offerSlug">نشانی کالا</label><input id="offerSlug" name="slug" dir="ltr" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" maxlength="63" required>
