@@ -109,7 +109,24 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  if(process.env.COMMERCE_LOAD_SORT_FROZEN_PLAN==='1'){
   assert.ok(compareSnapshot);
   const {inspectOrderedPriceFunction}=await import('./catalog-price-function-plan.mjs');
+  const scopeTrial=process.env.COMMERCE_LOAD_SORT_FROZEN_SCOPE_PLAN==='1';
+  if(scopeTrial)console.log(JSON.stringify({fixturePolicy:'correlated-store'}));
   await inspectOrderedPriceFunction({admin,snapshotQueries});
+  if(scopeTrial){
+   const publicArgs=['benchmark-other','','high','800000','3000000',1,null];
+   const baseline=(await runtime.query(snapshotQueries.high,publicArgs)).rows;
+   assert.equal(baseline.length,25);
+   // Same non-null compound key and existing public store rules; bench projection only.
+   await admin.query(`ALTER POLICY bench_frozen_public_store ON commerce.benchmark_ordered_prices
+    USING((tenant_id,store_id) IN (SELECT s.tenant_id,s.id FROM commerce.stores s))`);
+   assert.deepEqual((await runtime.query(snapshotQueries.high,publicArgs)).rows,baseline);
+   await admin.query("UPDATE commerce.stores SET published=false WHERE slug='benchmark-other'");
+   assert.deepEqual((await runtime.query(snapshotQueries.high,publicArgs)).rows,[]);
+   await admin.query("UPDATE commerce.stores SET published=true WHERE slug='benchmark-other'");
+   assert.deepEqual((await runtime.query(snapshotQueries.high,publicArgs)).rows,baseline);
+   console.log(JSON.stringify({fixturePolicy:'set-membership-store',hiddenStoreDenied:true,restoredVisibility:true}));
+   await inspectOrderedPriceFunction({admin,snapshotQueries});
+  }
   return;
  }
  if(process.env.COMMERCE_LOAD_SORT_POLICY_PLAN==='1'){
