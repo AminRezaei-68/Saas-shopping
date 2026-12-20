@@ -13,6 +13,7 @@ const cases={
  narrow:{min:'199000',max:'201000',q:'کتری'},
 };
 const singleScan='SELECT * FROM commerce.benchmark_range_single_scan($1,$2,$3,$4,$5,$6,$7)';
+const pricePrefix='SELECT * FROM commerce.benchmark_range_price_prefix($1,$2,$3,$4,$5,$6,$7)';
 
 async function installSingleScan(admin){
  const raw=await readFile(new URL('../db/053_public_catalog_bounded_price.sql',import.meta.url),'utf8');
@@ -33,7 +34,7 @@ async function installSingleScan(admin){
   .replace(disqualify,''));
 }
 
-async function checkBoundaries({admin,runtime,skuScope}){
+async function checkBoundaries({admin,runtime,skuScope,alternateSql}){
  await admin.query(`UPDATE commerce.offers SET search_title='کتری آزمون مرز ویژه'
   WHERE tenant_id=$1 AND slug IN ('own-4','own-8','own-12','own-16','own-24')`,[skuScope]);
  await admin.query(`UPDATE commerce.skus
@@ -46,7 +47,7 @@ async function checkBoundaries({admin,runtime,skuScope}){
  const params=['benchmark-shop','کتری آزمون مرز ویژه','low',1000000,3000000,1,null];
  const projected=async query=>(await runtime.query(query,params)).rows.map(x=>[x.slug,String(x.cash_irr)]);
  assert.deepEqual(await projected(bounded),[['own-8','1000000'],['own-12','3000000']]);
- assert.deepEqual(await projected(singleScan),await projected(bounded));
+ assert.deepEqual(await projected(alternateSql),await projected(bounded));
 }
 
 function percentile(values){
@@ -58,9 +59,19 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
  const prototype=process.env.COMMERCE_LOAD_RANGE_SINGLE_SCAN==='1';
- const alternative=prototype?'singleScan':'generic';
- const alternateSql=prototype?singleScan:generic;
+ const prefix=process.env.COMMERCE_LOAD_RANGE_PREFIX==='1';
+ assert.ok(!prefix||!prototype);
+ const alternative=prefix?'pricePrefix':prototype?'singleScan':'generic';
+ const alternateSql=prefix?pricePrefix:prototype?singleScan:generic;
  if(prototype)await installSingleScan(admin);
+ if(prefix){
+  await admin.query(await readFile(new URL('./catalog-price-prefix.sql',import.meta.url),'utf8'));
+  const {rows:[privileges]}=await admin.query(`SELECT pg_get_userbyid(proowner) AS owner,prosecdef AS definer,
+   has_function_privilege('commerce_runtime',oid,'EXECUTE') AS app,
+   has_function_privilege('commerce_catalog_moderator',oid,'EXECUTE') AS moderator
+   FROM pg_catalog.pg_proc WHERE oid='commerce.benchmark_range_price_prefix(text,text,text,bigint,bigint,integer,text)'::regprocedure`);
+  assert.deepEqual(privileges,{owner:'commerce_public_reader',definer:true,app:true,moderator:false});
+ }
  const waveOrder=['bounded',alternative,alternative,'bounded'];
  const servers={};
  const calls={bounded:0,[alternative]:0};
@@ -104,13 +115,13 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
      FROM commerce.offers o
      WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
       AND k.tenant_id=$1 AND k.active`,[tenant]);
-    if(prototype)await checkBoundaries({admin,runtime,skuScope:tenant});
+    if(prototype||prefix)await checkBoundaries({admin,runtime,skuScope:tenant,alternateSql});
     await admin.query('ANALYZE commerce.skus');
    }
    const expected={};
    for(const [name,filters] of Object.entries(cases)){
     expected[name]=[];
-    for(const context of [{sort:'low',page:'1'},{sort:'high',page:'1'},{sort:'low',page:'2',cat:'home'}]){
+    for(const context of [{sort:'low',page:'1'},{sort:prefix?'low':'high',page:'1',...(prefix?{cat:'home'}:{})},{sort:'low',page:'2',cat:'home'}]){
      const params={...filters,...context};
      const first=(await get('bounded',params)).html;
      const second=(await get(alternative,params)).html;
@@ -119,6 +130,15 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
      if(context.page==='1')assert.match(first,/\/products\/own-\d+/);
      expected[name].push({params,html:first});
     }
+   }
+   if(prefix){
+    for(const args of [
+     ['benchmark-shop','کتری','high',1000000,3000000,1,null],
+     ['benchmark-shop','کتری','low',1000000,3000000,3,null],
+     ['benchmark-shop','کتری','low',1000000,3000000,250,null],
+     ['benchmark-shop','عبارت بدون نتیجه','low',1000000,3000000,1,null],
+     ['missing','کتری','low',1000000,3000000,1,null],
+    ])assert.deepEqual((await runtime.query(pricePrefix,args)).rows,(await runtime.query(bounded,args)).rows);
    }
    for(const name of (distribution==='uniform'?['broad','narrow']:['narrow','broad'])){
     for(const path of waveOrder){
