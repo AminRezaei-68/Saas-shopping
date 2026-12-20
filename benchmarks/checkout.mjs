@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
@@ -7,11 +8,15 @@ import pg from 'pg';
 import { application } from '../src/server.mjs';
 import { token } from '../src/security.mjs';
 import { catalogAdmission } from '../src/catalog-admission.mjs';
+import { installOrderedPriceSnapshot,snapshotQueries } from './catalog-ordered-price-snapshot.mjs';
 
 assert.equal(process.env.COMMERCE_PG_TEST,'1','Run only through the disposable database script');
 assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
 assert.equal(process.env.PGDATABASE,'commerce');
 const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
+const snapshotTrial=process.env.COMMERCE_CHECKOUT_PRICE_SNAPSHOT??'';
+assert.ok(['','existing','synchronized'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
+let snapshotReads=0;
 const distributed=process.env.COMMERCE_CHECKOUT_DISTRIBUTED==='1';
 const instrument=process.env.COMMERCE_CHECKOUT_PROFILE==='1';
 const sampleLocks=process.env.COMMERCE_CHECKOUT_SAMPLE_LOCKS==='1';
@@ -35,6 +40,10 @@ function noteBroadRead(sql){
 const routed={query:async(sql,args)=>{
  const name=typeof sql==='string'?sql.match(/commerce[.]([a-z_]+)\(/)?.[1]:null;
  noteBroadRead(sql);
+ if(snapshotTrial==='synchronized'&&name==='public_catalog_bounded_price'&&args?.[0]==='read-pressure'&&args[2]==='high'&&args[6]===null){
+  snapshotReads++;
+  return runtime.query(snapshotQueries.high,args);
+ }
  if(reader&&args?.[0]==='read-pressure'&&allowedRead.has(name))return reader.query(sql,args);
  if(!instrument||!measuringWrites||name!=='reserve_cart_with_local_shipping')return runtime.query(sql,args);
  const at=performance.now(),client=await runtime.connect(),connected=performance.now();
@@ -71,7 +80,7 @@ const broadPricePreview=process.env.COMMERCE_CHECKOUT_BROAD_RANGE==='1';
 const narrowPricePreview=process.env.COMMERCE_CHECKOUT_NARROW_RANGE==='1';
 assert.ok(!(broadPricePreview||narrowPricePreview)||searchPressure&&listingAdmission&&!split);
 assert.ok(!broadPricePreview||!narrowPricePreview);
-const server=application(split||instrument||broadPricePreview||narrowPricePreview?routed:runtime,
+const server=application(split||instrument||broadPricePreview||narrowPricePreview||snapshotTrial?routed:runtime,
  {localCheckout:true,listingAdmission,cancelListingQuery,reuseListingClient,broadPricePreview,narrowPricePreview});
 const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const concurrency=25,stock=12;
@@ -122,6 +131,19 @@ try{
    FROM commerce.offers o CROSS JOIN (VALUES('-blue','آبی',2000000,true),('-navy','سرمه‌ای',2400000,true),('-inactive','ناموجود',500000,false))
     v(suffix,label,price,active) WHERE o.tenant_id=$1`,[readerTenant]);
   await admin.query('ANALYZE commerce.offers');await admin.query('ANALYZE commerce.skus');
+  if(snapshotTrial==='synchronized'){
+   await installOrderedPriceSnapshot(admin);
+   await admin.query(await readFile(new URL('./catalog-ordered-price-sync.sql',import.meta.url),'utf8'));
+  }
+  if(snapshotTrial){
+   const args=['read-pressure','کتری','high','1000000','3000000',1,null];
+   const source='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
+   await admin.query("UPDATE commerce.skus SET cash_irr=2700000 WHERE store_id=$1 AND code='pressure-kettle-41-blue'",[readerStore]);
+   const expected=(await runtime.query(source,args)).rows;
+   assert.equal(expected[0].slug,'pressure-kettle-41');
+   assert.equal(expected[0].cash_irr,'2400000');
+   if(snapshotTrial==='synchronized')assert.deepEqual((await runtime.query(snapshotQueries.high,args)).rows,expected);
+  }
  }
  server.listen(0,'127.0.0.1');await once(server,'listening');
  const origin='http://127.0.0.1:'+server.address().port,shop=origin+'/shop/checkout-benchmark';
@@ -139,7 +161,7 @@ try{
   const data=await res.json();
   return {target,guest,key,status:res.status,data,ms:performance.now()-started};
  }
- const searchPath='/shop/read-pressure?'+new URLSearchParams({q:'کتری',cat:'home',sort:'low',min:narrowPricePreview?'199000':'100000',max:narrowPricePreview?'201000':'300000'});
+ const searchPath='/shop/read-pressure?'+new URLSearchParams({q:'کتری',...(snapshotTrial?{sort:'high'}:{cat:'home',sort:'low'}),min:narrowPricePreview?'199000':'100000',max:narrowPricePreview?'201000':'300000'});
  let activeSearch=0;
  async function search(signal=AbortSignal.timeout(7000)){
   activeSearch++;
@@ -279,6 +301,7 @@ try{
  if(!listingAdmission)assert.equal(temporaryRejections,0);
  assert.ok(!broadPricePreview||broadReads>=readsMs.length);
  assert.ok(!narrowPricePreview||narrowReads>=readsMs.length);
+ assert.ok(snapshotTrial!=='synchronized'||snapshotReads>=readsMs.length);
  assert.equal(reserveStats.length,instrument?writeCount:0);
  const timings=attempts.map(x=>x.ms);
  const reservationWaves=Array.from({length:searchOnly?0:stagger?5:1},(_,wave)=>{
@@ -287,7 +310,7 @@ try{
   return {wave,requests:selected.length,reserved:selected.filter(x=>x.status===201).length,
    activeSearchAtSubmit:Math.min(...selected.map(x=>x.cooperativeReads)),maxMs:percentile(selected.map(x=>x.ms),1)};
  });
- console.log(JSON.stringify({concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
+ console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotReads,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
   orders:0,paymentEnabled:false,searchPressure,broadPricePreview,broadReads,narrowPricePreview,narrowReads,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
