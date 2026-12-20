@@ -28,6 +28,9 @@ function p95(samples){
 export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
+ const compareVisibility=process.env.COMMERCE_LOAD_SORT_POLICY_HTTP==='1';
+ const probeVisibility=process.env.COMMERCE_LOAD_SORT_POLICY_HTTP_PROBE==='1';
+ assert.ok(!probeVisibility||compareVisibility);
  const compareBand=process.env.COMMERCE_LOAD_SORT_HIGH_BAND==='1';
  const bandDivider=Number(process.env.COMMERCE_LOAD_SORT_BAND_DIVIDER??4);
  const bandNoText=process.env.COMMERCE_LOAD_SORT_BAND_NO_TEXT==='1';
@@ -36,6 +39,15 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  const compareProof=process.env.COMMERCE_LOAD_SORT_HIGH_PAGE_PROOF==='1';
  assert.ok((!compareProof||compareFloor)&&!(compareBand&&compareFloor));
  const compareHigh=compareBand||compareFloor;
+ assert.ok(!compareVisibility||!compareHigh);
+ const signature='commerce.public_catalog_bounded_price(text,text,text,bigint,bigint,integer,text)';
+ async function selectVisibilityPlan(enabled){
+  // Changes are confined to the disposable benchmark database, between completed waves.
+  const predicate=enabled?
+   'active AND (tenant_id,store_id,offer_id) IN (SELECT o.tenant_id,o.store_id,o.id FROM commerce.offers o)':
+   'active AND EXISTS(SELECT 1 FROM commerce.offers o WHERE o.id=offer_id AND o.tenant_id=skus.tenant_id AND o.store_id=skus.store_id)';
+  await admin.query('ALTER POLICY sku_public_active ON commerce.skus USING('+predicate+'); ALTER FUNCTION '+signature+(enabled?' SET jit TO off':' RESET jit'));
+ }
  const candidateSql=compareBand?highBand:compareProof?highProof:highFloor;
  const candidateName=compareBand?(bandDivider===4?'band':'band-fifth'):compareProof?'page-proof':'floor';
  if(compareHigh){
@@ -72,6 +84,33 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   return;
  }
  let useFloor=false;
+ if(probeVisibility){
+  const targets=[shapes[0],shapes[4]], reference=new Map();
+  for(const enabled of [false,true]){
+   await selectVisibilityPlan(enabled);
+   for(const t of targets){
+    const connection=await runtime.connect();
+    try{
+     await connection.query('BEGIN READ ONLY');
+     await connection.query("SET LOCAL statement_timeout='2500ms'");
+     const started=performance.now();
+     try{
+      const result=await connection.query(bounded,['benchmark-shop',t.q,t.sort,'800000','3000000',t.p,null]);
+      if(enabled)assert.deepEqual(result.rows,reference.get(t.name));
+      else{assert.equal(result.rowCount,25);reference.set(t.name,result.rows);}
+      console.log(JSON.stringify({variant:enabled?'scoped-jit-off':'existing',name:t.name,status:'ok',ms:Math.round(performance.now()-started),rows:result.rowCount}));
+     }catch(error){
+      if(error.code!=='57014'||!enabled)throw error;
+      console.log(JSON.stringify({variant:'scoped-jit-off',name:t.name,status:'statement-timeout',ms:Math.round(performance.now()-started)}));
+     }
+    }finally{
+     try{await connection.query('ROLLBACK');}finally{connection.release();}
+    }
+   }
+  }
+  await selectVisibilityPlan(false);
+  return;
+ }
  const queryPool=compareHigh?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded&&args[2]==='high'?candidateSql:sql,args)}:runtime;
  const server=application(queryPool,{broadPricePreview:true,narrowPricePreview:true,
   listingAdmission:catalogAdmission({activeLimit:5,waitingLimit:28,waitMs:1000})});
@@ -79,7 +118,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
   const cases=new Map();
-  const selected=bandNoText?[
+  const selected=compareVisibility?[shapes[0],shapes[4]]:bandNoText?[
    shapes[1],{name:'high-second-without-text',sort:'high',q:'',p:2,bounds:true},
   ]:compareHigh?[
    ...shapes.slice(0,2),
@@ -146,18 +185,20 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   }
   const names=[...cases.keys()];
   for(const name of names)assert.equal((await get(name)).pass,true);
-  const waves=compareHigh?names.flatMap(name=>[false,true,true,false].map(flag=>[name,flag])):
+  const waves=compareHigh||compareVisibility?names.flatMap(name=>[false,true,true,false].map(flag=>[name,flag])):
    [...names,...names.toReversed()].map(name=>[name,false]);
   for(const [name,flag] of waves){
+   if(compareVisibility)await selectVisibilityPlan(flag);
    useFloor=flag;
    const all=[], loadStart=loadavg()[0];
    for(let wave=0;wave<2;wave++)all.push(...await Promise.all(Array.from({length:25},()=>get(name))));
    const successful=all.filter(x=>x.pass);
    assert.ok(successful.length);
    assert.equal((await get(name)).pass,true);
-   console.log(JSON.stringify({name,...(compareHigh?{useFloor,variant:candidateName}:{}),concurrency:25,requested:all.length,successful:successful.length,
+   console.log(JSON.stringify({name,...(compareVisibility?{variant:flag?'set-membership-jit-off':'existing'}:compareHigh?{useFloor,variant:candidateName}:{}),concurrency:25,requested:all.length,successful:successful.length,
     temporary:all.length-successful.length,p95Ms:p95(successful.map(x=>x.ms)),loadStart,loadEnd:loadavg()[0]}));
   }
+ if(compareVisibility)await selectVisibilityPlan(false);
  }finally{
   if(server.listening)await new Promise(resolve=>server.close(resolve));
  }
