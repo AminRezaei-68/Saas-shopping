@@ -39,6 +39,19 @@ const publicUnavailable='<!doctype html><html lang="fa" dir="rtl"><meta charset=
  '<meta name="viewport" content="width=device-width,initial-scale=1"><title>فروشگاه موقتاً در دسترس نیست</title>'+
  '<link rel="stylesheet" href="/assets/store.css"><main><h1>فروشگاه موقتاً در دسترس نیست</h1>'+
  '<p>چند لحظه دیگر دوباره تلاش کنید.</p><p><a href="">تلاش دوباره</a></p></main></html>';
+function publicNotFound(res,shop,child,product){
+ const heading=product?'کالا پیدا نشد':'این صفحه پیدا نشد';
+ const href=child?'/shop/'+encodeURIComponent(shop):'/';
+ const link=child?'بازگشت به فروشگاه':'بازگشت به صفحهٔ اصلی';
+ res.writeHead(404,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
+  'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'X-Content-Type-Options':'nosniff'});
+ return res.end('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'+
+  '<meta name="viewport" content="width=device-width,initial-scale=1"><title>'+heading+'</title>'+
+  '<link rel="stylesheet" href="/assets/store.css"><main><h1>'+heading+'</h1>'+
+  '<p>ممکن است نشانی تغییر کرده باشد یا صفحه دیگر در دسترس نباشد.</p>'+
+  '<p><a href="'+href+'">'+link+'</a></p></main></html>');
+}
 const sellerAssets=new Map([
  ['/seller',['text/html','seller.html']],
  ['/assets/seller.css',['text/css','seller.css']],
@@ -124,7 +137,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     const filters=shop[2]||shop[3]?undefined:catalogFilters(url.searchParams);
     publicDocument=true;
     const page=await storefront(pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot),shop[3]??null);
-    if(!page)stop(404,'missing');
+    if(!page)return publicNotFound(res,shop[1],Boolean(shop[2]||shop[3]),Boolean(shop[2]));
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(page);
    }

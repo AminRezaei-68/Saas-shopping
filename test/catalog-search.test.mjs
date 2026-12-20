@@ -42,6 +42,15 @@ test('public price filters and pagination show only published shop offers', {ski
  assert.doesNotMatch(home,/لوازم جانبی دیجیتال/);
  const combined=await(await fetch(path+'?cat=kitchen-appliances&min=200')).text();assert.deepEqual(list(combined),[2]);
  assert.deepEqual(list(await(await fetch(path+'?cat=electronics')).text()),[]);
+ const hiddenOffer=await fetch(path+'/products/filter-item-27');
+ const unknownOffer=await fetch(path+'/products/filter-item-does-not-exist');
+ assert.equal(hiddenOffer.status,404);assert.equal(unknownOffer.status,404);
+ assert.match(hiddenOffer.headers.get('content-type'),/text\/html/);
+ assert.equal(await hiddenOffer.text(),await unknownOffer.text());
+ const unknownStore=await fetch(addr+'/shop/missing-store');
+ assert.equal(unknownStore.status,404);
+ assert.match(await unknownStore.text(),/بازگشت به صفحهٔ اصلی/);
+
 
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
@@ -59,6 +68,13 @@ test('public price filters and pagination show only published shop offers', {ski
    await page.getByRole('button',{name:'جست‌وجو',exact:true}).click();
    await page.waitForURL(/cat=home/);
    assert.equal(await page.locator('section[aria-label="کالاها"] article').count(),2);
+   const missing=await page.goto(path+'/products/filter-item-27');
+   assert.equal(missing.status(),404);
+   await page.getByRole('heading',{name:'کالا پیدا نشد',exact:true}).waitFor();
+   await page.getByRole('link',{name:'بازگشت به فروشگاه',exact:true}).click();
+   await page.getByRole('button',{name:'جست‌وجو',exact:true}).waitFor();
+   assert.equal(page.url(),path);
+
 
   }finally{await browser.close();}
  }
