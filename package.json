@@ -10,6 +10,7 @@
     "start": "node src/server.mjs",
     "test": "node --test",
     "test:postgres": "bash tools/test-postgres.sh",
+    "test:catalog-load": "bash tools/test-postgres.sh catalog-load",
     "check:docs": "python3 tools/check_docs.py"
   },
   "dependencies": {

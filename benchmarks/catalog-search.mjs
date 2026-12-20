@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { performance } from 'node:perf_hooks';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { application } from '../src/server.mjs';
+
+assert.equal(process.env.COMMERCE_PG_TEST,'1','Run only through the disposable database script');
+assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
+assert.equal(process.env.PGDATABASE,'commerce');
+const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:5});
+const server=application(runtime,{warn:x=>console.error(x)});
+const [tenant,store,otherTenant,otherStore]=Array.from({length:4},()=>randomUUID());
+const concurrency=25, rounds=4, offersPerStore=1500;
+const counts=async()=> (await admin.query(`SELECT
+ (SELECT count(*)::text FROM commerce.checkout_drafts) AS holds,
+ (SELECT count(*)::text FROM commerce.local_orders) AS orders,
+ (SELECT count(*)::text FROM commerce.stock_movements) AS changes`)).rows[0];
+try{
+ await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Catalog benchmark','active'),($2,'Other catalog benchmark','active')",[tenant,otherTenant]);
+ await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label,published) VALUES($1,$2,'benchmark-shop','فروشگاه آزمون',true),($3,$4,'benchmark-other','فروشگاه دیگر',true)",[store,tenant,otherStore,otherTenant]);
+ for(const [t,s,prefix] of [[tenant,store,'own'],[otherTenant,otherStore,'other-only']]){
+  await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state)
+   SELECT gen_random_uuid(),$1,$2,$3||'-'||n,
+    CASE WHEN n%20=0 THEN 'کتری مخفی ' WHEN n%4=0 THEN 'کتری آزمون ' ELSE 'چراغ آزمون ' END||n,
+    CASE WHEN n%20=0 THEN 'کتری مخفی ' WHEN n%4=0 THEN 'کتری آزمون ' ELSE 'چراغ آزمون ' END||n,
+    CASE WHEN n%20=0 THEN 'draft' ELSE 'published' END
+   FROM generate_series(1,$4::int) AS n`,[t,s,prefix,offersPerStore]);
+  await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr)
+   SELECT gen_random_uuid(),tenant_id,store_id,id,slug,'نمونه',2000000
+   FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2`,[t,s]);
+ }
+ await admin.query('ANALYZE commerce.offers');await admin.query('ANALYZE commerce.skus');
+ const before=await counts();
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ const url='http://127.0.0.1:'+server.address().port+'/shop/benchmark-shop?'+new URLSearchParams({q:'کتری',sort:'low',min:'100000',max:'300000'});
+ async function search(){
+  const started=performance.now();
+  const res=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(5000)});
+  const html=await res.text(), elapsed=performance.now()-started;
+  assert.equal(res.status,200);
+  assert.equal([...html.matchAll(/href="\/shop\/benchmark-shop\/products\/own-\d+"/g)].length,24);
+  assert.doesNotMatch(html,/کتری مخفی|\/products\/other-only-/);
+  return elapsed;
+ }
+ // Exclude one warm-up from the four measured bursts.
+ await search();
+ const timings=[];
+ for(let wave=0;wave<rounds;wave++)timings.push(...await Promise.all(Array.from({length:concurrency},search)));
+ timings.sort((a,b)=>a-b);
+ const percentile=p=>Number(timings[Math.ceil(timings.length*p)-1].toFixed(1));
+ const after=await counts();
+ assert.deepEqual(after,before);
+ console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,
+  errors:0,p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300}));
+}finally{
+ if(server.listening)await new Promise(resolve=>server.close(resolve));
+ await runtime.end();await admin.end();
+}

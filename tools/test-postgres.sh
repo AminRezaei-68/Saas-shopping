@@ -25,7 +25,11 @@ CREATE DATABASE commerce;
 SQL
 export PGDATABASE=commerce COMMERCE_PG_TEST=1
 for file in db/[0-9]*.sql; do psql -X -v ON_ERROR_STOP=1 -q -f "$file"; done
-node --test --test-concurrency=1
+if [[ "${1:-}" == catalog-load ]]; then
+ node benchmarks/catalog-search.mjs
+else
+ node --test --test-concurrency=1
+fi
 if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  psql -X -v ON_ERROR_STOP=1 -q -c 'CREATE DATABASE commerce_restore'
  "$pgbin/pg_dump" -Fc -f "$base/commerce.dump" commerce
