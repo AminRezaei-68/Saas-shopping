@@ -21,6 +21,11 @@ export async function cancelLocalOrder(pool,shop,guest,id){
  if(!['cancelled','replayed'].includes(code))throw new CheckoutError(422,'invalid');
  return {...receipt,status:'cancelled',replayed:code==='replayed'};
 }
+export async function guestLocalOrders(pool,shop,guest){
+ if(!tokenFormat(guest))throw new CheckoutError(422,'invalid');
+ const {rows}=await pool.query('SELECT * FROM commerce.guest_local_orders($1,$2)',[shop,digest(guest)]);
+ return rows;
+}
 export async function listLocalOrders(pool,scope){
  return transaction(pool,scope,async(c)=>{
   const {rows:[{allowed}]}=await c.query("SELECT commerce.can_access($1,$2,ARRAY['owner','manager','sales','finance']) AS allowed",[scope.tenant,scope.store]);

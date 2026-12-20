@@ -15,7 +15,7 @@ import { makeDraft, makeCart, expirationWorker, CheckoutError } from './checkout
 
 import { overview,operationsHtml,ReportError } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
-import { registerLocalOrder,listLocalOrders,cancelLocalOrder,simulateLocalFulfillment } from './local-orders.mjs';
+import { registerLocalOrder,listLocalOrders,cancelLocalOrder,simulateLocalFulfillment,guestLocalOrders } from './local-orders.mjs';
 import { applyTheme,readTheme,ThemeError } from './themes.mjs';
 
 import { attachImage,listImages,removeImage,publicImage,binaryImageBody,MediaError } from './media.mjs';
@@ -62,6 +62,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
  const configured=origin?new URL(origin):null;
  const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
  const buyerBudget=new LoginBudget({limit:30,window:10*60_000});
+ const historyBudget=new LoginBudget({limit:60,window:10*60_000});
  let loginSlots=0;
  return createServer(async(req,res)=>{
   const requestId=randomUUID();res.setHeader('X-Request-Id',requestId);
@@ -124,6 +125,11 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     return reply(res,200,await cancelLocalOrder(pool,cancelOrder[1],req.headers['x-guest-token'],cancelOrder[2]));
    }
    const orderWrite=/^\/api\/local-checkout\/([^/]+)\/orders$/.exec(path);
+   if(req.method==='GET' && orderWrite && localCheckout){
+    if(!slugOk(orderWrite[1]))stop(404,'missing');
+    if(!historyBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
+    return reply(res,200,await guestLocalOrders(pool,orderWrite[1],req.headers['x-guest-token']));
+   }
    if(req.method==='POST' && orderWrite && localCheckout){
     if(!slugOk(orderWrite[1]))stop(404,'missing');
     if(!buyerBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');

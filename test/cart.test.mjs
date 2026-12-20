@@ -130,6 +130,14 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.deepEqual(twice.map(x=>x.status),[200,200]);
   assert.deepEqual((await Promise.all(twice.map(x=>x.json()))).map(x=>x.replayed).sort(),[false,true]);
   assert.deepEqual(await balances(),[0,0,0]);
+  const history=async(secret,shop='test-cart-a')=>fetch(addr+'/api/local-checkout/'+shop+'/orders',{headers:secret?{'X-Guest-Token':secret}:{}});
+  assert.equal((await history()).status,422);
+  assert.deepEqual(await (await history(token())).json(),[]);
+  assert.deepEqual(await (await history(customer,'test-cart-b')).json(),[]);
+  const owned=await (await history(customer)).json();
+  assert.equal(owned.length,1);assert.equal(owned[0].id,placed.id);assert.equal(owned[0].reservation_status,'cancelled');
+  assert.equal(Object.hasOwn(owned[0],'cart_id'),false);
+  assert.deepEqual(Object.keys(owned[0]).sort(),['created_at','goods_subtotal_irr','id','items','reservation_status']);
   const old=await (await checkout(c.id,customer)).json();assert.equal(old.reservationStatus,'cancelled');
   const formerCart=await (await call([first,second],requestId,customer)).json();assert.equal(formerCart.status,'cancelled');
   assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
@@ -172,8 +180,13 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    page.once('dialog',dialog=>dialog.accept());
    await page.locator('#cart-cancel-order').click();
    await page.getByText('سفارش آزمایشی لغو شد؛',{exact:false}).waitFor();
+   await page.reload();
+   await page.locator('#guest-order-history summary').click();
+   await page.locator('#guest-history-list').getByText('لغوشده',{exact:false}).waitFor();
    await page.goto(addr+'/shop/test-cart-b');
    assert.equal(await page.locator('#cart-lines li').count(),0);
+   await page.locator('#guest-order-history summary').click();
+   await page.getByText('سفارش آزمایشی برای این نشست یافت نشد.',{exact:true}).waitFor();
    await page.goto(addr+'/seller');
    await page.locator('#email').fill('order-owner@example.test');
    await page.locator('#password').fill(pw);
