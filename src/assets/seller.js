@@ -35,9 +35,9 @@ async function loadBilling(chosen,view){
   if(current){
    const n=value=>amount.format(BigInt(value));
    const usage=result.usage;
-   const ratio=(seen,limit)=>seen==null?n(limit):n(seen)+' از '+n(limit)+(BigInt(seen)>BigInt(limit)?' (بیشتر از سقف پلن)':'');
-   list(rows,['تعداد کالا: '+ratio(usage?.products,current.product_limit),'فضای ذخیره‌سازی (بایت): '+n(current.storage_limit_bytes),
-    'تعداد کارکنان: '+n(current.staff_limit),'تعداد فروشگاه‌ها: '+ratio(usage?.stores,current.store_limit)],x=>x);
+   const ratio=(seen,limit)=>seen==null?'نامشخص (سقف: '+n(limit)+')':n(seen)+' از '+n(limit)+(BigInt(seen)>BigInt(limit)?' (بیشتر از سقف پلن)':'');
+   list(rows,['تعداد کالا: '+ratio(usage?.products,current.product_limit),'فضای عکس کالا (بایت): '+ratio(usage?.storage_bytes,current.storage_limit_bytes),
+    'حساب‌های فعال تیم: '+ratio(usage?.staff,current.staff_limit),'تعداد فروشگاه‌ها: '+ratio(usage?.stores,current.store_limit)],x=>x);
   }
 
   by('billing').hidden=false;

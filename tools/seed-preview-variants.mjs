@@ -9,6 +9,16 @@ try{
  await transaction(pool,null,async c=>{
   const shop=(await c.query("SELECT id,tenant_id FROM commerce.stores WHERE slug='demo-sarv'")).rows[0];
   if(!shop)return;
+  // Do not touch a tenant that already has any scheduled or historical subscription.
+  await c.query(`WITH demo_plan AS (
+    INSERT INTO commerce.subscription_plan_versions(id,code,version,title,cadence,price_irr,product_limit,storage_limit_bytes,staff_limit,store_limit)
+    SELECT gen_random_uuid(),'local_preview',1,'پلن رایگان نمونه','month',0,50,52428800,5,2
+    WHERE NOT EXISTS(SELECT 1 FROM commerce.subscription_periods WHERE tenant_id=$1)
+    ON CONFLICT(code,version) DO NOTHING RETURNING id
+   )
+   INSERT INTO commerce.subscription_periods(id,tenant_id,plan_id,kind,starts_at,ends_at,grace_ends_at)
+   SELECT gen_random_uuid(),$1,p.id,'trial',now(),now()+interval '30 days',now()+interval '30 days'
+   FROM demo_plan p`,[shop.tenant_id]);
   await c.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr,coverage)
    VALUES($1,$2,'pickup',0,NULL),($1,$2,'seller_delivery',450000,ARRAY['tehran','karaj']) ON CONFLICT DO NOTHING`,[shop.tenant_id,shop.id]);
 

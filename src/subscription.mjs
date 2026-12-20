@@ -24,7 +24,8 @@ export async function subscriptionOverview(pool,{actor,tenant}){
    ORDER BY p.starts_at LIMIT 1`,[tenant]);
   const usage=current?(await c.query(`SELECT
    (SELECT count(*)::text FROM commerce.offers WHERE tenant_id=$1 AND state IN ('draft','published')) AS products,
-   (SELECT count(*)::text FROM commerce.stores WHERE tenant_id=$1) AS stores`,[tenant])).rows[0]:null;
+   (SELECT count(*)::text FROM commerce.stores WHERE tenant_id=$1) AS stores, staff, storage_bytes
+   FROM commerce.subscription_capacity($1)`,[tenant])).rows[0]:null;
   return {state:current?.status??(next?'scheduled':'not_configured'), current:current??null,next:next??null,usage,
    billing:'not_connected',limitsEnforced:false};
  });

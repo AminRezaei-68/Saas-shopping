@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
 import { subscriptionOverview } from '../src/subscription.mjs';
+import { transaction } from '../src/db.mjs';
 import { hashPassword } from '../src/security.mjs';
 
 test('versioned subscription, expiry, cancellation and scoped seller HTTP', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
@@ -12,6 +13,7 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
  let op;
  t.after(async()=>{op?.release(true);await pool.end();await admin.end()});
  const a=randomUUID(), b=randomUUID(), extra=randomUUID(), shop=randomUUID(), owner=randomUUID(), staff=randomUUID();
+ const manager=randomUUID(), storeManager=randomUUID(), disabled=randomUUID(), former=randomUUID(), outsider=randomUUID();
  const old=randomUUID(), upgrade=randomUUID(), trial=randomUUID(), past=randomUUID(), next=randomUUID(), future=randomUUID();
  const pass='Local subscription fixture 1277', hash=await hashPassword(pass);
  await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Subscription A','active'),($2,'Subscription B','active'),($3,'Subscription C','active')",[a,b,extra]);
@@ -25,6 +27,24 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
   (gen_random_uuid(),$4,$5,'billing-item-other','other','other','published')`,[a,shop,secondShop,b,otherShop]);
  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'billing-owner@example.test',$3),($2,'billing-staff@example.test',$3)",[owner,staff,hash]);
  await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,NULL,'owner'),($4,$5,$3,$6,'sales'),($7,$2,$8,NULL,'owner')",[randomUUID(),owner,a,randomUUID(),staff,shop,randomUUID(),extra]);
+ await admin.query(`INSERT INTO commerce.identities(id,email,password_hash,active) VALUES
+  ($1,'billing-manager@example.test',$6,true),($2,'billing-shop-manager@example.test',$6,true),
+  ($3,'billing-disabled@example.test',$6,false),($4,'billing-former@example.test',$6,true),
+  ($5,'billing-outsider@example.test',$6,true)`,[manager,storeManager,disabled,former,outsider,hash]);
+ await admin.query(`INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role,active) VALUES
+  (gen_random_uuid(),$1,$6,NULL,'manager',true),
+  (gen_random_uuid(),$2,$6,$7,'manager',true),
+  (gen_random_uuid(),$3,$6,$7,'sales',true),
+  (gen_random_uuid(),$4,$6,$7,'sales',false),
+  (gen_random_uuid(),$5,$9,NULL,'owner',true),
+  (gen_random_uuid(),$8,$6,$10,'inventory',true)`,[manager,storeManager,disabled,former,outsider,a,shop,staff,b,secondShop]);
+ const assets=await admin.query(`INSERT INTO commerce.product_blobs(digest,bytes) VALUES
+  (repeat('1',64),701),(repeat('2',64),302),(repeat('3',64),990),(repeat('4',64),5000) RETURNING digest`);
+ const [shared,archived,foreign]=assets.rows.map(r=>r.digest);
+ await admin.query(`INSERT INTO commerce.product_media(id,tenant_id,store_id,offer_id,blob_digest)
+  SELECT gen_random_uuid(),tenant_id,store_id,id,
+   CASE slug WHEN 'billing-item-old' THEN $2::text WHEN 'billing-item-other' THEN $3::text ELSE $1::text END
+  FROM commerce.offers WHERE slug IN ('billing-item-draft','billing-item-live','billing-item-old','billing-item-other')`,[shared,archived,foreign]);
  op=await admin.connect();
  await op.query('SET ROLE commerce_billing_operator');
  const add=(id, tenant, plan, kind, from, to, grace)=>op.query(`
@@ -56,11 +76,31 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
  assert.equal((await call(a)).status,401);
  assert.equal((await call(a,restricted)).status,404);
  assert.equal((await call(b,cookie)).status,404);
+ assert.equal((await call(a,await login('billing-shop-manager@example.test'))).status,404);
+ assert.equal((await call(b,await login('billing-outsider@example.test'))).status,200);
+ const meter=(actor,tenant,target=tenant,store)=>transaction(pool,{actor,tenant,store},async(c)=>
+  (await c.query('SELECT * FROM commerce.subscription_capacity($1)',[target])).rows);
+ const expected={staff:'4',storage_bytes:'1003'};
+ assert.deepEqual(await meter(owner,a),[expected]);
+ assert.deepEqual(await meter(manager,a),[expected]);
+ assert.deepEqual(await meter(outsider,b),[{staff:'1',storage_bytes:'990'}]);
+ assert.deepEqual(await meter(owner,extra),[{staff:'1',storage_bytes:'0'}]);
+ assert.deepEqual(await meter(owner,a,b),[]);
+ assert.deepEqual(await meter(outsider,a),[]);
+ assert.deepEqual(await meter(owner,a,a,shop),[]);
+ assert.deepEqual(await meter(storeManager,a),[]);
+ assert.deepEqual(await meter(staff,a),[]);
+ assert.equal((await pool.query('SELECT * FROM commerce.subscription_capacity($1)',[a])).rowCount,0);
+ await assert.rejects(pool.query('SELECT digest,bytes FROM commerce.product_blobs'),{code:'42501'});
+ await assert.rejects(pool.query('SELECT blob_digest FROM commerce.product_media'),{code:'42501'});
+ await assert.rejects(pool.query('SET ROLE commerce_subscription_meter'),{code:'42501'});
+ assert.deepEqual(await transaction(pool,{actor:owner,tenant:a},async(c)=>
+  (await c.query('SELECT DISTINCT actor_id FROM commerce.memberships')).rows),[{actor_id:owner}]);
  const current=await call(a,cookie);assert.equal(current.status,200);
  const snapshot=await current.json();
  assert.equal(snapshot.state,'grace');assert.equal(snapshot.current.version,1);assert.equal(snapshot.current.price_irr,'45005');
  assert.deepEqual(snapshot.current.entitlements,{themes:false});assert.equal(snapshot.next.version,2);
- assert.deepEqual(snapshot.usage,{products:'2',stores:'2'});
+ assert.deepEqual(snapshot.usage,{products:'2',stores:'2',...expected});
  assert.equal(snapshot.billing,'not_connected');assert.equal(snapshot.limitsEnforced,false);
  const futureOnly=await (await call(extra,cookie)).json();assert.equal(futureOnly.state,'scheduled');assert.equal(futureOnly.current,null);assert.equal(futureOnly.usage,null);
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
@@ -77,7 +117,7 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
    assert.match(await page.locator('#billingPlan').textContent(),/۴٬۵۰۰٫۵ تومان/);
    assert.match(await page.locator('#billingNext').textContent(),/پلن بعدی/);
    assert.deepEqual(await page.locator('#billingLimitsRows li').allTextContents(),
-    ['تعداد کالا: ۲ از ۵۰','فضای ذخیره‌سازی (بایت): ۱٬۰۰۰','تعداد کارکنان: ۳','تعداد فروشگاه‌ها: ۲ از ۱ (بیشتر از سقف پلن)']);
+    ['تعداد کالا: ۲ از ۵۰','فضای عکس کالا (بایت): ۱٬۰۰۳ از ۱٬۰۰۰ (بیشتر از سقف پلن)','حساب‌های فعال تیم: ۴ از ۳ (بیشتر از سقف پلن)','تعداد فروشگاه‌ها: ۲ از ۱ (بیشتر از سقف پلن)']);
    assert.equal(await page.getByText('دریافت وجه و اعمال سقف‌های پلن هنوز فعال نیست.',{exact:true}).isVisible(),true);
 
    assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
@@ -90,6 +130,10 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
    assert.equal(await login.locator('#billing').isVisible(),false);
   }finally{await browser.close();}
  }
+ await admin.query('DELETE FROM commerce.product_media WHERE tenant_id=$1 AND blob_digest=$2 AND store_id=$3',[a,shared,shop]);
+ assert.deepEqual(await meter(owner,a),[expected]); // The reference in the second shop still owns the same asset.
+ await admin.query('DELETE FROM commerce.product_media WHERE tenant_id=$1 AND blob_digest=$2',[a,archived]);
+ assert.deepEqual(await meter(owner,a),[{staff:'4',storage_bytes:'701'}]); // An orphaned blob is not tenant usage.
  await op.query('INSERT INTO commerce.subscription_cancellations(period_id) VALUES($1)',[past]);
  assert.equal((await subscriptionOverview(pool,{actor:owner,tenant:a})).state,'cancelled');
  assert.deepEqual((await admin.query('SELECT id FROM commerce.stores WHERE tenant_id=$1 ORDER BY id',[a])).rows.map(x=>x.id),[shop,secondShop].sort());

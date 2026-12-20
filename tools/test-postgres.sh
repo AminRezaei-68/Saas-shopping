@@ -62,6 +62,8 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
   echo 'Restore widened checkout token visibility' >&2; exit 1
  fi
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(*) FROM commerce.subscription_periods' commerce_restore)" == 0 ]]
+ [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.subscription_capacity(uuid)'::regprocedure" commerce_restore)" == commerce_subscription_meter ]]
+ [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(*) FROM commerce.subscription_capacity(gen_random_uuid())' commerce_restore)" == 0 ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(*) FROM commerce.store_theme_revisions' commerce_restore)" == 0 ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc "SELECT preset FROM commerce.public_store_theme('test-theme-a')" commerce_restore)" == electronics ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc "SELECT count(*) FROM commerce.public_store_theme('test-theme-draft')" commerce_restore)" == 0 ]]
