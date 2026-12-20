@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { application } from '../src/server.mjs';
+import { hashPassword } from '../src/security.mjs';
+
+test('P5 local journey keeps the buyer order unpaid across a seller exercise and releases the hold on cancellation',
+ {skip:process.env.COMMERCE_PG_TEST!=='1'||process.env.COMMERCE_BROWSER_TEST!=='1'},async(t)=>{
+ const admin=new pg.Pool(),pool=new pg.Pool({user:'commerce_runtime'});
+ t.after(async()=>{await pool.end();await admin.end();});
+ const [tenant,store,offer,black,blue,actor]=Array.from({length:6},()=>randomUUID());
+ const slug='phase-five-preview',product='phase-five-kettle',email='fixture-phase-five@example.test',password='Phase five isolated fixture 2684';
+ await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Phase 5','active')",[tenant]);
+ await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label,published) VALUES($1,$2,$3,'فروشگاه آزمون فاز پنج',true)",[store,tenant,slug]);
+ await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state)
+  VALUES($1,$2,$3,$4,'کتری نمونه','کتری نمونه','published')`,[offer,tenant,store,product]);
+ await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr)
+  VALUES($1,$2,$3,$4,'P5-BLACK','مشکی',12000000),($5,$2,$3,$4,'P5-BLUE','آبی',12500000)`,[black,tenant,store,offer,blue]);
+ await admin.query(`INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand)
+  VALUES($1,$2,$3,0),($1,$2,$4,2)`,[tenant,store,black,blue]);
+ await admin.query(`INSERT INTO commerce.local_sku_package_weights(tenant_id,store_id,sku_id,weight_g,revision)
+  VALUES($1,$2,$3,1250,gen_random_uuid())`,[tenant,store,blue]);
+ await admin.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr,coverage,weight_per_kg_irr,eta_min_days,eta_max_days)
+  VALUES($1,$2,'seller_delivery',450000,ARRAY['tehran'],20000,2,4)`,[tenant,store]);
+ await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,$2,$3)",[actor,email,await hashPassword(password)]);
+ await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,role) VALUES($1,$2,$3,'owner')",[randomUUID(),actor,tenant]);
+ const stock=async()=>((await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE sku_id=$1',[blue])).rows[0]);
+ const server=application(pool,{localCheckout:true,paymentExerciseEnabled:true,warn:e=>t.diagnostic(e)});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const addr='http://127.0.0.1:'+server.address().port,shop=addr+'/shop/'+slug;
+ const {chromium}=await import('playwright-core');
+ const browser=await chromium.launch();
+ try{
+  const buyer=await browser.newPage({viewport:{width:390,height:844}});
+  const seller=await browser.newPage({viewport:{width:390,height:844}});
+  const stranger=await browser.newPage({viewport:{width:390,height:844}});
+  const remote=[];
+  for(const page of [buyer,seller,stranger]){
+   page.setDefaultTimeout(10000);
+   page.on('request',req=>{if(!req.url().startsWith(addr+'/'))remote.push(req.url());});
+  }
+  await buyer.goto(shop+'/products/'+product);
+  const variants=buyer.locator('#choice-sku');
+  await variants.selectOption(black);
+  assert.equal(await buyer.locator('#cart-add').isDisabled(),true);
+  await variants.selectOption(blue);
+  await buyer.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).click();
+  assert.deepEqual(await stock(),{on_hand:2,reserved:0});
+  await buyer.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
+  await buyer.getByLabel('شهر تحویل',{exact:true}).selectOption('tehran');
+  await buyer.getByLabel('روش تحویل',{exact:true}).selectOption('seller_delivery');
+  await buyer.getByText('هزینهٔ تحویل: ۴۹٬۰۰۰ تومان',{exact:true}).waitFor();
+  await buyer.getByText('تحویل تخمینی: ۲ تا ۴ روز پس از تکمیل خرید',{exact:true}).waitFor();
+  assert.match(await buyer.locator('#shipping-total').textContent(),/۱٬۲۹۹٬۰۰۰ تومان/);
+  assert.equal(await buyer.locator('#cart-lines li').count(),1);
+  assert.match(await buyer.locator('#cart-lines li').textContent(),/آبی/);
+  assert.deepEqual(await stock(),{on_hand:2,reserved:0});
+  const pay=buyer.getByRole('button',{name:'پرداخت',exact:true});
+  assert.equal(await pay.count(),1);
+  await pay.click();
+  await buyer.getByText(/هیچ پرداختی انجام نشده است/).waitFor();
+  await buyer.locator('#checkout-timer').waitFor();
+  assert.deepEqual(await stock(),{on_hand:2,reserved:1});
+  await buyer.reload();
+  await buyer.locator('#checkout-timer').waitFor();
+  assert.deepEqual(await stock(),{on_hand:2,reserved:1});
+  const [placed]=await Promise.all([buyer.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/orders'),{timeout:10000}),
+   buyer.getByRole('button',{name:'ثبت سفارش',exact:true}).click()]);
+  assert.equal(placed.status(),201);
+  const {id:orderId,paymentEnabled,fulfillmentEnabled}=await placed.json();
+  assert.equal(paymentEnabled,false);assert.equal(fulfillmentEnabled,false);
+
+  await seller.goto(addr+'/seller');
+  await seller.locator('#email').fill(email);
+  await seller.locator('#password').fill(password);
+  await seller.locator('#login button').click();
+  const panel=seller.locator('#paymentReadiness');
+  await panel.locator('summary').click();
+  await panel.getByLabel('سفارش آزمایشی',{exact:true}).selectOption(orderId);
+  await panel.getByLabel('نتیجهٔ شبیه‌سازی',{exact:true}).selectOption('unknown');
+  await panel.getByRole('button',{name:'اجرای تمرین پرداخت',exact:true}).click();
+  await panel.getByText('نتیجه قطعی نبود و برای بررسی ثبت شد. هیچ وجهی دریافت نشد.',{exact:true}).waitFor();
+  await panel.locator('#paymentExerciseRows li').filter({hasText:orderId}).filter({hasText:'نیازمند بررسی'}).waitFor();
+  assert.deepEqual(await stock(),{on_hand:2,reserved:1});
+
+  await buyer.getByRole('link',{name:'مشاهدهٔ سفارش',exact:true}).click();
+  await buyer.locator('#guest-history-list summary').first().click();
+  await buyer.getByRole('button',{name:'مشاهدهٔ پیش‌فاکتور',exact:true}).click();
+  const receipt=buyer.getByRole('dialog',{name:'پیش‌فاکتور سفارش'});
+  await receipt.waitFor();
+  assert.match(await receipt.textContent(),/هیچ مبلغی پرداخت نشده است/);
+  assert.match(await receipt.textContent(),/۱٬۲۹۹٬۰۰۰ تومان/);
+  assert.match(await receipt.textContent(),/آبی/);
+  assert.doesNotMatch(await receipt.textContent(),/نیازمند بررسی|رد آزمایشی/);
+
+  await stranger.goto(shop+'/orders');
+  await stranger.getByText('هنوز سفارشی ثبت نکرده‌اید.',{exact:true}).waitFor();
+  await buyer.goto(shop+'/checkout');
+  buyer.once('dialog',dialog=>dialog.accept());
+  const [cancelled]=await Promise.all([buyer.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/cancel'),{timeout:10000}),
+   buyer.getByRole('button',{name:'لغو سفارش',exact:true}).click()]);
+  assert.equal(cancelled.status(),200);
+  assert.deepEqual(await stock(),{on_hand:2,reserved:0});
+  const final=(await admin.query(`SELECT o.payment_state,o.cancelled_at,
+    (SELECT count(*)::int FROM commerce.local_fulfillment_events WHERE order_id=o.id) AS shipment_steps,
+    (SELECT state FROM commerce.local_payment_exercise_attempts WHERE order_id=o.id) AS exercise_state
+   FROM commerce.local_orders o WHERE o.id=$1`,[orderId])).rows[0];
+  assert.equal(final.payment_state,'disabled');assert.ok(final.cancelled_at);
+  assert.equal(final.shipment_steps,0);assert.equal(final.exercise_state,'needs_reconciliation');
+  assert.deepEqual(remote,[]);
+ }finally{await browser.close();}
+});
