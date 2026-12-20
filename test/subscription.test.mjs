@@ -68,6 +68,10 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
    assert.match(await page.locator('#billingState').textContent(),/مهلت تمدید/);
    assert.match(await page.locator('#billingPlan').textContent(),/۴٬۵۰۰٫۵ تومان/);
    assert.match(await page.locator('#billingNext').textContent(),/پلن بعدی/);
+   assert.deepEqual(await page.locator('#billingLimitsRows li').allTextContents(),
+    ['تعداد کالا: ۵۰','فضای ذخیره‌سازی (بایت): ۱٬۰۰۰','تعداد کارکنان: ۳','تعداد فروشگاه‌ها: ۱']);
+   assert.equal(await page.getByText('دریافت وجه و اعمال سقف‌های پلن هنوز فعال نیست.',{exact:true}).isVisible(),true);
+
    assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
    const login=await browser.newPage();
    await login.goto(addr+'/seller');
