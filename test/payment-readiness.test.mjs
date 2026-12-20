@@ -161,12 +161,15 @@ test('seller payment readiness is store scoped, read-only and never reports live
   const {drafts:[submitted,old]}=await (await read(Cookie,base)).json();
   assert.equal(submitted.canDecideReview,true);
   assert.equal((await (await read(managerCookie,base)).json()).drafts[0].canDecideReview,false);
-  const decide=(cookie,id,decision)=>fetch(addr+base+'/'+id+'/review-decision',{method:'POST',
-   headers:{Origin:addr,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({decision})});
+  const decide=(cookie,id,decision,reason)=>fetch(addr+base+'/'+id+'/review-decision',{method:'POST',
+   headers:{Origin:addr,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({decision,reason})});
   assert.equal((await decide(Cookie,old.id,'checked')).status,404);
   assert.equal((await decide(managerCookie,submitted.id,'checked')).status,404);
   assert.equal((await decide(otherCookie,submitted.id,'checked')).status,404);
   assert.equal((await decide(Cookie,submitted.id,'publish')).status,422);
+  assert.equal((await decide(Cookie,submitted.id,'changes_requested')).status,422);
+  assert.equal((await decide(Cookie,submitted.id,'changes_requested','not_a_reason')).status,422);
+  assert.equal((await decide(Cookie,submitted.id,'checked','schedule')).status,422);
   const results=await Promise.all([decide(Cookie,submitted.id,'checked'),decide(Cookie,submitted.id,'checked')]);
   assert.deepEqual(results.map(r=>r.status).sort(),[200,201]);
   const decisions=await Promise.all(results.map(r=>r.json()));
@@ -282,12 +285,24 @@ test('seller payment readiness is store scoped, read-only and never reports live
    await drafts.getByText('۱ طرح در انتظار بازبینی داخلی',{exact:true}).waitFor();
    await newVersion.locator('summary').click();
    await newVersion.getByRole('button',{name:'نیازمند اصلاح',exact:true}).click();
+   assert.equal(await newVersion.getByRole('button',{name:'ثبت نیاز به اصلاح',exact:true}).isDisabled(),true);
+   await newVersion.getByLabel('علت اصلاح',{exact:true}).selectOption('schedule');
+   await newVersion.getByRole('button',{name:'ثبت نیاز به اصلاح',exact:true}).click();
    await newVersion.getByRole('button',{name:'نیازمند اصلاح',exact:true}).waitFor({state:'hidden'});
    await drafts.getByText('طرح معتبری در انتظار بازبینی نیست.',{exact:true}).waitFor();
    assert.equal(await drafts.locator('#installmentDraftRows > li').count(),0);
    await drafts.getByLabel('نمای نسخه‌ها',{exact:true}).selectOption('all');
    await newVersion.locator('summary').click();
    await newVersion.getByText('نتیجهٔ داخلی این نسخه: نیازمند اصلاح؛ مجوز انتشار نیست.',{exact:true}).waitFor();
+   await newVersion.getByText('علت اصلاح: تعداد یا سررسید قسط‌ها',{exact:true}).waitFor();
+   const base=path(tenant,store).replace('/payment-readiness','/installment-drafts');
+   const {drafts:[updated]}=await (await read(Cookie,base)).json();
+   const repeat=reason=>fetch(addr+base+'/'+updated.id+'/review-decision',{method:'POST',
+    headers:{Origin:addr,Cookie,'Content-Type':'application/json'},body:JSON.stringify({decision:'changes_requested',reason})});
+   assert.equal(updated.reviewReason,'schedule');
+   const same=await repeat('schedule');assert.equal(same.status,200);assert.equal((await same.json()).replayed,true);
+   assert.equal((await repeat('amounts')).status,409);
+
 
    const priorReview=drafts.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۲'});
    await priorReview.locator('summary').click();

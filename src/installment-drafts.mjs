@@ -42,7 +42,7 @@ export function sellerInstallmentDrafts(pool,scope,onlyWaiting=false){
     SELECT ${fields('d.')},o.title,k.label,d.created_at AS placed_at,
      CASE WHEN $3::boolean THEN r.submitted_at END AS queue_at,
      CASE WHEN k.active AND k.cash_irr>0 AND o.state<>'archived' THEN k.cash_irr::text END AS "currentCashIrr",
-     ${latest} AS latest,r.submitted_at AS "reviewSubmittedAt",v.decision AS "reviewDecision",v.decided_at AS "reviewDecidedAt"
+     ${latest} AS latest,r.submitted_at AS "reviewSubmittedAt",v.decision AS "reviewDecision",v.reason AS "reviewReason",v.decided_at AS "reviewDecidedAt"
     ${source} AND (NOT $3::boolean OR (${queue}))
     ORDER BY queue_at ASC,d.created_at DESC,d.id LIMIT 25
    )
@@ -130,23 +130,27 @@ export async function decideInstallmentReview(pool,scope,draftId,input){
  try{
   return await withStore(pool,scope,async(c,args,store)=>{
    if(!store.is_owner)stop(404,'missing');
-   if(Object.keys(input).length!==1||!['checked','changes_requested'].includes(input.decision))stop(422,'invalid');
+   const suppliedReason=Object.hasOwn(input,'reason')?input.reason:null;
+   if(!Object.keys(input).every(k=>k==='decision'||k==='reason')||!['checked','changes_requested'].includes(input.decision)||
+    (suppliedReason!==null&&!['amounts','schedule','presentation'].includes(suppliedReason))||
+    (input.decision==='checked'&&suppliedReason!==null))stop(422,'invalid');
    await c.query("SELECT pg_advisory_xact_lock(hashtext('local-installment-draft'),hashtext($1::text))",[scope.store]);
    const id=draftId.toLowerCase(),all=[...args,id];
    const {rows:[exists]}=await c.query(`SELECT draft_id FROM commerce.local_installment_review_submissions
     WHERE tenant_id=$1 AND store_id=$2 AND draft_id=$3`,all);
    if(!exists)stop(404,'missing');
-   const {rows:[previous]}=await c.query(`SELECT decision,decided_at FROM commerce.local_installment_review_decisions
+   const {rows:[previous]}=await c.query(`SELECT decision,reason,decided_at FROM commerce.local_installment_review_decisions
     WHERE tenant_id=$1 AND store_id=$2 AND draft_id=$3`,all);
    if(previous){
-    if(previous.decision!==input.decision)stop(409,'installment_review_decided');
-    return {id,decision:previous.decision,reviewDecidedAt:previous.decided_at,published:false,contractCreated:false,replayed:true};
+    if(previous.decision!==input.decision||previous.reason!==suppliedReason)stop(409,'installment_review_decided');
+    return {id,decision:previous.decision,reason:previous.reason,reviewDecidedAt:previous.decided_at,published:false,contractCreated:false,replayed:true};
    }
-   const {rows:[saved]}=await c.query(`INSERT INTO commerce.local_installment_review_decisions(tenant_id,store_id,draft_id,decision,decided_by)
-    VALUES($1,$2,$3,$4,$5) RETURNING decision,decided_at`,[...all,input.decision,scope.actor]);
+   if(input.decision==='changes_requested'&&suppliedReason===null)stop(422,'installment_review_reason_required');
+   const {rows:[saved]}=await c.query(`INSERT INTO commerce.local_installment_review_decisions(tenant_id,store_id,draft_id,decision,decided_by,reason)
+    VALUES($1,$2,$3,$4,$5,$6) RETURNING decision,reason,decided_at`,[...all,input.decision,scope.actor,suppliedReason]);
    await c.query(`INSERT INTO commerce.audit_events(id,tenant_id,store_id,actor_id,kind,target_id)
     VALUES($1,$2,$3,$4,$5,$6)`,[randomUUID(),...args,scope.actor,'installment.review.'+saved.decision,id]);
-   return {id,decision:saved.decision,reviewDecidedAt:saved.decided_at,published:false,contractCreated:false,replayed:false};
+   return {id,decision:saved.decision,reason:saved.reason,reviewDecidedAt:saved.decided_at,published:false,contractCreated:false,replayed:false};
   });
  }catch(e){if(e.code==='PC040')stop(409,'installment_review_stale');throw e;}
 }

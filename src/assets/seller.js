@@ -165,35 +165,51 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
     details.append(send);
    }
    const decisionLabels={checked:'بررسی شد',changes_requested:'نیازمند اصلاح'};
+   const reasonLabels={amounts:'مبلغ‌ها یا پیش‌پرداخت',schedule:'تعداد یا سررسید قسط‌ها',presentation:'شفافیت توضیحات طرح'};
    if(Object.hasOwn(decisionLabels,x.reviewDecision)){
     const result=document.createElement('p');
     result.textContent='نتیجهٔ داخلی این نسخه: '+decisionLabels[x.reviewDecision]+'؛ مجوز انتشار نیست.';
     details.append(result);
+    if(x.reviewDecision==='changes_requested'){
+     const reason=document.createElement('p');
+     reason.textContent='علت اصلاح: '+(reasonLabels[x.reviewReason]??'برای این سابقهٔ قدیمی ثبت نشده است.');
+     details.append(reason);
+    }
    }
    if(x.canDecideReview){
-    const actions=document.createElement('div');
-    for(const choice of ['checked','changes_requested']){
-     const action=document.createElement('button');action.type='button';action.className='secondary';action.textContent=decisionLabels[choice];
-     action.addEventListener('click',async()=>{
-      if(action.disabled||!current())return;
-      for(const button of actions.children)button.disabled=true;
-      try{
-       const result=await request(path+'/'+encodeURIComponent(x.id)+'/review-decision','POST',{decision:choice});
-       if(!current())return;
-       if(result.published!==false||result.contractCreated!==false||!Object.hasOwn(decisionLabels,result.decision))
-        throw new Error('نتیجهٔ معتبر نرسید.');
-       message.textContent='نتیجهٔ داخلی ثبت شد: '+decisionLabels[result.decision]+'؛ طرح منتشر نشده است.';
-       await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.skuId});
-      }catch(error){
-       if(!current())return;
-       message.textContent=error.message;
-       if(error.status===409)await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.skuId});
-       else for(const button of actions.children)button.disabled=false;
-      }
-     });
-     actions.append(action);
-    }
-    details.append(actions);
+    const actions=document.createElement('div'),checked=document.createElement('button'),revise=document.createElement('button');
+    const edit=document.createElement('div'),reasonLabel=document.createElement('label'),reason=document.createElement('select');
+    const confirm=document.createElement('button'),back=document.createElement('button');
+    for(const button of [checked,revise,confirm,back]){button.type='button';button.className='secondary';}
+    checked.textContent='بررسی شد';revise.textContent='نیازمند اصلاح';
+    confirm.textContent='ثبت نیاز به اصلاح';back.textContent='بازگشت';
+    reason.id='review-reason-'+x.id;reasonLabel.htmlFor=reason.id;reasonLabel.textContent='علت اصلاح';
+    reason.replaceChildren(new Option('انتخاب علت',''),...Object.entries(reasonLabels).map(([k,v])=>new Option(v,k)));
+    edit.hidden=true;confirm.disabled=true;
+    edit.append(reasonLabel,reason,confirm,back);actions.append(checked,revise,edit);details.append(actions);
+    reason.addEventListener('change',()=>{confirm.disabled=!Object.hasOwn(reasonLabels,reason.value);});
+    revise.addEventListener('click',()=>{edit.hidden=false;checked.disabled=true;revise.disabled=true;reason.focus();});
+    back.addEventListener('click',()=>{edit.hidden=true;checked.disabled=false;revise.disabled=false;revise.focus();});
+    const save=async choice=>{
+     if(!current()||(choice==='changes_requested'&&!Object.hasOwn(reasonLabels,reason.value)))return;
+     for(const control of actions.querySelectorAll('button,select'))control.disabled=true;
+     try{
+      const payload={decision:choice,...(choice==='changes_requested'?{reason:reason.value}:{})};
+      const result=await request(path+'/'+encodeURIComponent(x.id)+'/review-decision','POST',payload);
+      if(!current())return;
+      if(result.published!==false||result.contractCreated!==false||!Object.hasOwn(decisionLabels,result.decision))
+       throw new Error('نتیجهٔ معتبر نرسید.');
+      message.textContent='نتیجهٔ داخلی ثبت شد: '+decisionLabels[result.decision]+'؛ طرح منتشر نشده است.';
+      await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.skuId});
+     }catch(error){
+      if(!current())return;
+      message.textContent=error.message;
+      if(error.status===409)await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.skuId});
+      else{checked.disabled=!edit.hidden;revise.disabled=!edit.hidden;reason.disabled=false;back.disabled=false;confirm.disabled=!reason.value;}
+     }
+    };
+    checked.addEventListener('click',()=>void save('checked'));
+    confirm.addEventListener('click',()=>void save('changes_requested'));
    }
    const preview=document.createElement('button');preview.type='button';preview.className='secondary';
    preview.textContent='پیش‌نمایش کارت اقساط';
