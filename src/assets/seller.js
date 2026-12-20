@@ -77,6 +77,23 @@ function printDraftConditions(x){
  return [['eligibility','شیوهٔ بررسی'],['documents','مدارک'],['guarantee','تضمین']].map(([key,title])=>
   title+': '+(draftConditionLabels[key][x.conditions?.[key]]??'تعیین نشده'));
 }
+function installmentConditionsChecklist(x){
+ const labels={eligibility:'شیوهٔ بررسی درخواست',documents:'وضعیت مدارک',guarantee:'وضعیت تضمین'};
+ const missing=Array.isArray(x.missingConditions)?x.missingConditions.filter(k=>Object.hasOwn(labels,k)):null;
+ const box=document.createElement('div'),text=document.createElement('p');
+ box.className='installment-condition-checklist';
+ if(missing?.length){
+  text.textContent='شروط تعیین‌نشده در این نسخه:';
+  const ul=document.createElement('ul');list(ul,missing,key=>labels[key]);
+  box.append(text,ul);
+ }else{
+  text.textContent=missing&&x.exampleConditionsComplete===true?
+   'هر سه شرط نمونه مشخص است؛ به معنی مجوز انتشار یا تأیید اعتبار نیست.':
+   'وضعیت تکمیل شروط نمونه مشخص نیست.';
+  box.append(text);
+ }
+ return box;
+}
 function showInstallmentCard(x,title,toman,money){
  const dialog=by('installmentCard'),body=by('installmentCardBody');
  if(dialog.open)return;
@@ -97,7 +114,7 @@ function showInstallmentCard(x,title,toman,money){
  list(schedule,x.schedule,r=>'قسط '+money.format(r.sequence)+' • '+toman(r.unitsIrr)+' • '+r.jalali.replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[n]).replaceAll('-','/'));
  const conditions=document.createElement('ul');conditions.setAttribute('aria-label','شروط نمونهٔ نسخه');
  list(conditions,printDraftConditions(x),value=>value);
- terms.append(termLabel,schedule);body.replaceChildren(name,warning,summary,conditions,terms);dialog.showModal();
+ terms.append(termLabel,schedule);body.replaceChildren(name,warning,summary,conditions,installmentConditionsChecklist(x),terms);dialog.showModal();
 }
 by('closeInstallmentCard').addEventListener('click',()=>by('installmentCard').close());
 by('installmentCard').addEventListener('close',()=>by('installmentCardBody').replaceChildren());
@@ -148,7 +165,7 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
    list(dates,x.schedule,line=>'قسط '+money.format(line.sequence)+' • '+toman(line.unitsIrr)+' • '+line.jalali.replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[n]).replaceAll('-','/'));
    const conditions=document.createElement('ul');conditions.setAttribute('aria-label','شروط نمونهٔ نسخه');
    list(conditions,printDraftConditions(x),value=>value);
-   details.append(amounts,note,conditions,label,dates);
+   details.append(amounts,note,conditions,installmentConditionsChecklist(x),label,dates);
    const review=document.createElement('p');
    const reviewLabels={
     submitted:'برای بازبینی داخلی ثبت شد؛ منتشر نشده است.',

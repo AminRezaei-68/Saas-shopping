@@ -9,7 +9,11 @@ const stop=(status,code)=>{throw new CheckoutError(status,code);};
 const fields=(p='')=>`${p}id,${p}sku_id AS "skuId",${p}version,${p}cash_irr::text AS "cashIrr",${p}total_irr::text AS "totalIrr",
  ${p}down_irr::text AS "downIrr",${p}installment_count AS count,${p}step_months AS "stepMonths",${p}conditions,${p}schedule,${p}reference_at AS "referenceAt"`;
 const exposed=fields();
-const draft=row=>({...row,status:'draft',published:false,contractCreated:false,moneyReceived:false});
+const draft=row=>{
+ const missingConditions=conditionKeys.filter(key=>!row.conditions?.[key]||row.conditions[key]==='unset');
+ return {...row,missingConditions,exampleConditionsComplete:missingConditions.length===0,status:'draft',
+  published:false,contractCreated:false,moneyReceived:false};
+};
 const conditionKeys=['eligibility','documents','guarantee'];
 const conditionModes={eligibility:['unset','manual_review'],documents:['unset','separate_review','none_in_demo'],
  guarantee:['unset','separate_review','none_in_demo']};

@@ -131,6 +131,13 @@ test('seller payment readiness is store scoped, read-only and never reports live
   assert.doesNotMatch(publicPage,/طرح اقساط|پیش‌نویس|۱۷٬۰۰۰/);
   assert.equal((await admin.query(`SELECT count(*)::int AS n FROM commerce.audit_events WHERE store_id=$1 AND kind='installment.draft.created'`,[store])).rows[0].n,2);
  });
+ await t.test('draft condition checklist distinguishes unspecified from sample-ready without publishing',async()=>{
+  const base='/api/tenants/'+tenant+'/stores/'+store+'/installment-drafts';
+  const {drafts:[configured,legacy]}=await (await read(Cookie,base)).json();
+  assert.equal(configured.exampleConditionsComplete,true);assert.deepEqual(configured.missingConditions,[]);
+  assert.equal(legacy.exampleConditionsComplete,false);assert.deepEqual(legacy.missingConditions,['eligibility','documents','guarantee']);
+  assert.ok([configured,legacy].every(x=>x.status==='draft'&&x.published===false&&x.contractCreated===false));
+ });
  await t.test('internal review accepts only the latest valid draft and cannot publish it',async()=>{
   const base='/api/tenants/'+tenant+'/stores/'+store+'/installment-drafts';
   const {drafts:[current,old]}=await (await read(Cookie,base)).json();
@@ -258,6 +265,9 @@ test('seller payment readiness is store scoped, read-only and never reports live
    await card.getByText('فقط برای فروشنده؛ این طرح در ویترین خریدار منتشر نشده است.',{exact:true}).waitFor();
    await card.getByText('این پیش‌نمایش مربوط به قیمت ثبت‌شدهٔ نسخه است، نه قیمت امروز کالا.',{exact:true}).waitFor();
    assert.equal(await card.getByText('۱۲٬۰۰۰ تومان',{exact:true}).count(),1);
+   await card.getByText('شروط تعیین‌نشده در این نسخه:',{exact:true}).waitFor();
+   assert.deepEqual(await card.locator('.installment-condition-checklist li').allTextContents(),
+    ['شیوهٔ بررسی درخواست','وضعیت مدارک','وضعیت تضمین']);
    await card.getByText('مبلغ هر قسط و سررسید نمونه',{exact:true}).click();
    assert.equal(await card.locator('ol li').count(),3);
    assert.equal(await card.locator('form,a').count(),0);
@@ -288,6 +298,7 @@ test('seller payment readiness is store scoped, read-only and never reports live
    await newVersion.getByText('فاصلهٔ اقساط: هر ۶ ماه',{exact:true}).waitFor();
    await newVersion.getByText('مدارک: مدارک در فرایند جدا بررسی شوند',{exact:true}).waitFor();
    await newVersion.getByText('تضمین: در نمونه تضمینی درخواست نمی‌شود',{exact:true}).waitFor();
+   await newVersion.getByText('هر سه شرط نمونه مشخص است؛ به معنی مجوز انتشار یا تأیید اعتبار نیست.',{exact:true}).waitFor();
 
    await newVersion.getByRole('button',{name:'ارسال برای بازبینی داخلی',exact:true}).click();
    await newVersion.getByRole('button',{name:'ارسال برای بازبینی داخلی',exact:true}).waitFor({state:'hidden'});
