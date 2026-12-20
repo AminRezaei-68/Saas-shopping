@@ -7,6 +7,7 @@ import { catalogAdmission } from '../src/catalog-admission.mjs';
 
 const offset='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
 const cursor='SELECT * FROM commerce.benchmark_catalog_priced_after($1,$2,$3,$4,$5,$6,$7,$8,$9)';
+const compact='SELECT * FROM commerce.benchmark_catalog_priced_compact($1,$2,$3,$4,$5,$6,$7,$8,$9)';
 const shapes=[
  ['low-deep','low','',150,null],
  ['high-deep','high','',50,null],
@@ -15,7 +16,9 @@ const shapes=[
 export async function comparePricedAnchors({admin,runtime,tenant}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
- await admin.query(await readFile(new URL('./catalog-priced-anchor.sql',import.meta.url),'utf8'));
+ const useCompact=process.env.COMMERCE_LOAD_PRICED_ANCHOR_COMPACT==='1';
+ const seek=useCompact?compact:cursor;
+ await admin.query(await readFile(new URL(useCompact?'./catalog-priced-anchor-compact.sql':'./catalog-priced-anchor.sql',import.meta.url),'utf8'));
  const read=(sql,args)=>runtime.query(sql,args).then(x=>x.rows);
  const cases=new Map();
  for(const [name,sort,q,page,category] of shapes){
@@ -25,9 +28,9 @@ export async function comparePricedAnchors({admin,runtime,tenant}){
   assert.ok(anchor);
   const target=await read(offset,args);
   const stamped=[anchor.slug,String(anchor.cash_irr)];
-  assert.deepEqual(await read(cursor,[...args,...stamped]),target);
+  assert.deepEqual(await read(seek,[...args,...stamped]),target);
   for(const stamp of [[anchor.slug,String(BigInt(anchor.cash_irr)+1n)],['missing',stamped[1]],['other-only-7',stamped[1]],['own-20',stamped[1]]]){
-   assert.deepEqual(await read(cursor,[...args,...stamp]),target);
+   assert.deepEqual(await read(seek,[...args,...stamp]),target);
   }
   cases.set(name,{args,stamped,target,url:'/shop/benchmark-shop?'+new URLSearchParams({
    q,sort,p:String(page),min:'80000',max:'300000',...(category?{cat:category}:{}),
@@ -39,12 +42,12 @@ export async function comparePricedAnchors({admin,runtime,tenant}){
   WHERE o.tenant_id=$1 AND o.slug=$2 AND k.active`,[tenant,test.stamped[0]])).rows;
  assert.ok(old.length);
  await admin.query("UPDATE commerce.skus SET cash_irr=3500000 WHERE tenant_id=$1 AND code=ANY($2::text[])",[tenant,old.map(x=>x.code)]);
- assert.deepEqual(await read(cursor,[...test.args,...test.stamped]),await read(offset,test.args));
+ assert.deepEqual(await read(seek,[...test.args,...test.stamped]),await read(offset,test.args));
  for(const row of old)await admin.query("UPDATE commerce.skus SET cash_irr=$2 WHERE tenant_id=$1 AND code=$3",[tenant,row.cash_irr,row.code]);
 
  let active=null;
  const facade={query:(sql,args)=>active&&sql===offset
-  ?runtime.query(cursor,[...args,...active.stamped]):runtime.query(sql,args)};
+  ?runtime.query(seek,[...args,...active.stamped]):runtime.query(sql,args)};
  const server=application(facade,{listingAdmission:catalogAdmission({activeLimit:5,waitingLimit:28,waitMs:1000})});
  try{
   server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -72,7 +75,7 @@ export async function comparePricedAnchors({admin,runtime,tenant}){
     const pass=full.filter(Number.isFinite).sort((a,b)=>a-b);
     assert.ok(pass.length);
     assert.ok(Number.isFinite(await get(data)));
-    console.log(JSON.stringify({name,cursor:flag,concurrency:25,requested:full.length,successful:pass.length,
+    console.log(JSON.stringify({name,cursor:flag,variant:useCompact?'compact':'full-slices',concurrency:25,requested:full.length,successful:pass.length,
      temporary:full.length-pass.length,p95Ms:Number(pass[Math.ceil(pass.length*.95)-1].toFixed(1))}));
    }
   }
