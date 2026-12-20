@@ -54,6 +54,20 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  assert.equal((await stat(file)).mode&0o777,0o600);
  assert.match(await readFile(file,'utf8'),/کارتابل بررسی فروشنده/);
  assert.equal(cli().status,1);
+ await assert.rejects(review(pool,id,'approved','wrong role'),{status:404});
+ await assert.rejects(review(admin,id,'approved','wrong login'),{status:404});
+ const delegated=await admin.connect();
+ try{
+  await delegated.query('SET ROLE commerce_onboarding_operator');
+  assert.equal((await delegated.query('SELECT result FROM commerce.decide_seller_application($1,$2,$3)',[id,'approved','wrong login'])).rows[0].result,'missing');
+ }finally{delegated.release(true);}
+ await assert.rejects(pool.query('SELECT * FROM commerce.decide_seller_application($1,$2,$3)',[id,'approved','wrong role']),{code:'42501'});
+ await assert.rejects(operator.query("UPDATE commerce.seller_applications SET state='needs_changes' WHERE id=$1",[id]),{code:'42501'});
+ await assert.rejects(operator.query("INSERT INTO commerce.seller_review_log(application_id,decision,reason,operator_user) VALUES($1,'approved','unlinked','unknown')",[id]),{code:'42501'});
+ await assert.rejects(operator.query("INSERT INTO commerce.tenants(id,label,state) VALUES(gen_random_uuid(),'Unlinked','active')"),{code:'42501'});
+ await assert.rejects(operator.query('SET ROLE commerce_onboarding_decider'),{code:'42501'});
+ assert.equal((await operator.query('SELECT result FROM commerce.decide_seller_application($1,$2,$3)',[id,'approved','  '])).rows[0].result,'invalid');
+ assert.equal((await operatorQueue(operator)).items[0].id,id);
  await assert.rejects(pool.query("UPDATE commerce.seller_applications SET state='approved'"),{code:'42501'});
  await assert.rejects(operator.query('SELECT password_hash FROM commerce.identities'),{code:'42501'});
  const results=await Promise.allSettled([review(operator,id,'approved','fixture review'),review(operator,id,'approved','duplicate')]);
@@ -63,7 +77,8 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  const check=await request('GET','/api/tenants/'+tenant+'/stores/'+store,{cookie});
  assert.equal(check.status,200);assert.equal((await check.json()).published,false);
  assert.equal((await request('GET','/api/tenants/'+tenant+'/stores/'+store,{cookie:other})).status,404);
- assert.equal((await admin.query('SELECT id FROM commerce.seller_review_log WHERE application_id=$1',[id])).rowCount,1);
+ assert.deepEqual((await admin.query('SELECT operator_user,decision FROM commerce.seller_review_log WHERE application_id=$1',[id])).rows,
+  [{operator_user:'commerce_onboarding_operator',decision:'approved'}]);
  assert.equal((await operatorQueue(operator)).items.length,0);
  const retryInput={...input,storeSlug:'second-review-shop',businessName:'نام پیشنهادی دوم <نمونه>'};
  const retry=await request('POST',route,{cookie:other,payload:retryInput});
@@ -98,4 +113,14 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  const corrected=(await operatorQueue(operator)).items;
  assert.equal(corrected.length,1);assert.notEqual(corrected[0].id,prior);
  assert.equal((await operatorQueue(operator,'needs_changes')).items[0].id,prior);
+ await admin.query("UPDATE commerce.agreement_versions SET active=false WHERE version='v1'");
+ await admin.query("INSERT INTO commerce.agreement_versions(version,title,content,active) VALUES('v2','توافق تازه','متن آزمون تازه',true)");
+ await assert.rejects(review(operator,corrected[0].id,'approved','agreement replaced'),{status:409,code:'agreement_changed'});
+ const untouched=await operatorQueue(operator);
+ assert.equal(untouched.items[0].current_agreement,false);
+ assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.seller_review_log WHERE application_id=$1',[corrected[0].id])).rows[0].n,0);
+ const reject=spawnSync(process.execPath,['tools/review-seller.mjs',corrected[0].id,'rejected','fixture rejection'],{env:{...process.env,PGUSER:'commerce_onboarding_operator'}});
+ assert.equal(reject.status,0,reject.stderr.toString());
+ assert.deepEqual(JSON.parse(reject.stdout),{id:corrected[0].id,state:'rejected',tenant:null,store:null});
+ await admin.query("UPDATE commerce.agreement_versions SET active=false WHERE version='v2'");
 });

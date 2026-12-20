@@ -25,27 +25,18 @@ export async function apply(pool,actor,input){
   return {id,state:'submitted'};
  });
 }
-// Invoke only from a separately authenticated operator connection, not the web runtime.
+// Listing and decisions both require the dedicated login role, not SET ROLE or the web runtime.
+export async function requireOnboardingOperator(c){
+ const {rows:[role]}=await c.query("SELECT session_user='commerce_onboarding_operator' AND current_user=session_user AS authorized");
+ if(role.authorized!==true)stop(404,'missing');
+}
 export async function review(pool,id,decision,reason){
  if(!uuid(id)||!['approved','rejected','needs_changes'].includes(decision)||
    typeof reason!=='string'||!reason.trim()||[...reason.trim()].length>500)stop(422,'invalid');
  return transaction(pool,null,async(c)=>{
-  // Serialize competing operator decisions for this application.
-  await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[id]);
-  const a=(await c.query('SELECT id,actor_id,store_slug,business_name,state FROM commerce.seller_applications WHERE id=$1',[id])).rows[0];
-  if(!a)stop(404,'missing');if(a.state!=='submitted')stop(409,'application_conflict');
-  let tenant=null,store=null;
-  if(decision==='approved'){
-   const v=(await c.query('SELECT s.agreement_version FROM commerce.seller_agreement_acceptances s JOIN commerce.agreement_versions v ON v.version=s.agreement_version WHERE s.application_id=$1 AND s.actor_id=$2 AND v.active',[id,a.actor_id])).rows[0];
-   if(!v)stop(409,'agreement_changed');
-   tenant=randomUUID();store=randomUUID();
-   await c.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,$2,'active')",[tenant,a.business_name]);
-   await c.query('INSERT INTO commerce.stores(id,tenant_id,slug,label) VALUES($1,$2,$3,$4)',[store,tenant,a.store_slug,a.business_name]);
-   await c.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,role) VALUES($1,$2,$3,'owner')",[randomUUID(),a.actor_id,tenant]);
-  }
-  const changed=await c.query('UPDATE commerce.seller_applications SET state=$2,review_note=$3,reviewed_at=now(),tenant_id=$4 WHERE id=$1 AND state=\'submitted\'',[id,decision,reason.trim(),tenant]);
-  if(changed.rowCount!==1)stop(409,'application_conflict');
-  await c.query('INSERT INTO commerce.seller_review_log(application_id,decision,reason) VALUES($1,$2,$3)',[id,decision,reason.trim()]);
-  return {id,state:decision,tenant,store};
+  await requireOnboardingOperator(c);
+  const {rows:[entry]}=await c.query('SELECT * FROM commerce.decide_seller_application($1,$2,$3)',[id,decision,reason.trim()]);
+  if(entry.result!=='ok')stop(entry.result==='invalid'?422:entry.result==='missing'?404:409,entry.result);
+  return {id,state:decision,tenant:entry.tenant,store:entry.store};
  });
 }

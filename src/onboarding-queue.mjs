@@ -1,4 +1,4 @@
-import { OnboardingError } from './onboarding.mjs';
+import { OnboardingError, requireOnboardingOperator } from './onboarding.mjs';
 import { transaction } from './db.mjs';
 
 export const reviewStates=['submitted','needs_changes','approved','rejected'];
@@ -10,8 +10,7 @@ const date=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Te
 export function operatorQueue(pool,state='submitted',page=1){
  if(!reviewStates.includes(state)||!Number.isInteger(page)||page<1||page>100)throw new OnboardingError(422,'invalid');
  return transaction(pool,null,async(c)=>{
-  const role=await c.query("SELECT session_user='commerce_onboarding_operator' AND current_user=session_user AS authorized");
-  if(role.rows[0].authorized!==true)throw new OnboardingError(404,'missing');
+  await requireOnboardingOperator(c);
   const result=await c.query(
    'SELECT a.id,a.store_slug,a.business_name,a.state,a.submitted_at,a.reviewed_at,a.review_note,'+
    'k.agreement_version,COALESCE(v.active,false) AS current_agreement FROM commerce.seller_applications a '+
