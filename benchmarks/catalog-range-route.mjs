@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { application } from '../src/server.mjs';
@@ -11,7 +12,43 @@ const cases={
  broad:{min:'100000',max:'300000',q:'کتری'},
  narrow:{min:'199000',max:'201000',q:'کتری'},
 };
-const waveOrder=['bounded','generic','generic','bounded'];
+const singleScan='SELECT * FROM commerce.benchmark_range_single_scan($1,$2,$3,$4,$5,$6,$7)';
+
+async function installSingleScan(admin){
+ const raw=await readFile(new URL('../db/053_public_catalog_bounded_price.sql',import.meta.url),'utf8');
+ const filter='WHERE k.active AND k.cash_irr BETWEEN minimum AND maximum';
+ const group='GROUP BY k.tenant_id,k.store_id,k.offer_id';
+ const disqualify=`  WHERE NOT EXISTS (
+   SELECT 1 FROM commerce.skus cheaper
+   WHERE cheaper.tenant_id=o.tenant_id AND cheaper.store_id=o.store_id AND cheaper.offer_id=o.id
+    AND cheaper.active AND cheaper.cash_irr<minimum
+  )
+`;
+ for(const needle of [filter,group,disqualify])assert.equal(raw.split(needle).length,2);
+ // If no active price is at or below the upper bound, there is no match.
+ // Otherwise the minimum of those active prices is the real lowest price.
+ await admin.query(raw.replaceAll('public_catalog_bounded_price','benchmark_range_single_scan')
+  .replace(filter,'WHERE k.active AND k.cash_irr<=maximum')
+  .replace(group,group+' HAVING min(k.cash_irr)>=minimum')
+  .replace(disqualify,''));
+}
+
+async function checkBoundaries({admin,runtime,skuScope}){
+ await admin.query(`UPDATE commerce.offers SET search_title='کتری آزمون مرز ویژه'
+  WHERE tenant_id=$1 AND slug IN ('own-4','own-8','own-12','own-16','own-24')`,[skuScope]);
+ await admin.query(`UPDATE commerce.skus
+  SET active=active AND code NOT IN ('own-24','own-24-blue'),
+   cash_irr=CASE code WHEN 'own-4' THEN 900000 WHEN 'own-8' THEN 1000000 WHEN 'own-12' THEN 3000000
+    WHEN 'own-16' THEN 3100000 WHEN 'own-12-blue' THEN 3100000 WHEN 'own-16-blue' THEN 3200000 ELSE cash_irr END
+  WHERE tenant_id=$1 AND code=ANY($2::text[])`,[skuScope,[
+  'own-4','own-8','own-12','own-16','own-24','own-12-blue','own-16-blue','own-24-blue',
+ ]]);
+ const params=['benchmark-shop','کتری آزمون مرز ویژه','low',1000000,3000000,1,null];
+ const projected=async query=>(await runtime.query(query,params)).rows.map(x=>[x.slug,String(x.cash_irr)]);
+ assert.deepEqual(await projected(bounded),[['own-8','1000000'],['own-12','3000000']]);
+ assert.deepEqual(await projected(singleScan),await projected(bounded));
+}
+
 function percentile(values){
  const sorted=[...values].sort((a,b)=>a-b);
  return values.length?Number(sorted[Math.ceil(values.length*.95)-1].toFixed(1)):null;
@@ -20,14 +57,19 @@ function percentile(values){
 export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
+ const prototype=process.env.COMMERCE_LOAD_RANGE_SINGLE_SCAN==='1';
+ const alternative=prototype?'singleScan':'generic';
+ const alternateSql=prototype?singleScan:generic;
+ if(prototype)await installSingleScan(admin);
+ const waveOrder=['bounded',alternative,alternative,'bounded'];
  const servers={};
- const calls={bounded:0,generic:0};
+ const calls={bounded:0,[alternative]:0};
  try{
   for(const path of Object.keys(calls)){
    const pool={query:(sql,args)=>{
     if(sql!==bounded)return runtime.query(sql,args);
     calls[path]++;
-    return runtime.query(path==='generic'?generic:bounded,args);
+    return runtime.query(path===alternative?alternateSql:bounded,args);
    }};
    const instance=application(pool,{warn:error=>console.error(error),listingAdmission:catalogAdmission({
     activeLimit:5,waitingLimit:28,waitMs:1000,
@@ -62,6 +104,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
      FROM commerce.offers o
      WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
       AND k.tenant_id=$1 AND k.active`,[tenant]);
+    if(prototype)await checkBoundaries({admin,runtime,skuScope:tenant});
     await admin.query('ANALYZE commerce.skus');
    }
    const expected={};
@@ -70,7 +113,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
     for(const context of [{sort:'low',page:'1'},{sort:'high',page:'1'},{sort:'low',page:'2',cat:'home'}]){
      const params={...filters,...context};
      const first=(await get('bounded',params)).html;
-     const second=(await get('generic',params)).html;
+     const second=(await get(alternative,params)).html;
      assert.ok(first&&second);
      assert.equal(first,second,`${distribution}/${name}: byte-identical result, price, sorting and pagination`);
      if(context.page==='1')assert.match(first,/\/products\/own-\d+/);
