@@ -10,7 +10,10 @@ export async function activeAgreement(pool){
 export async function applications(pool,actor){
  return transaction(pool,{actor},async(c)=>(await c.query('SELECT id,store_slug,business_name,state,review_note,submitted_at,reviewed_at,tenant_id FROM commerce.seller_applications ORDER BY submitted_at DESC,id LIMIT 50')).rows);
 }
+const applicationFields=new Set(['storeSlug','businessName','agreementVersion','accepted']);
 export async function apply(pool,actor,input){
+ if(!input||typeof input!=='object'||Array.isArray(input))stop(422,'invalid');
+ if(Object.keys(input).some(key=>!applicationFields.has(key)))stop(422,'application_fields');
  const {storeSlug,businessName,agreementVersion,accepted}=input;
  if(!slugValid(storeSlug)||typeof businessName!=='string'||!businessName.trim()||[...businessName.trim()].length>120||
     typeof agreementVersion!=='string'||agreementVersion.length>40||accepted!==true)stop(422,'invalid');

@@ -33,6 +33,15 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  assert.equal((await (await request('GET','/api/seller/agreement')).json()).version,'v1');
  assert.equal((await request('POST',route,{cookie,payload:{...input,agreementVersion:'older'}})).status,409);
  assert.equal((await request('POST',route,{cookie,payload:{...input,accepted:false}})).status,422);
+ const privateFixture='synthetic-document-not-to-store';
+ const outside=await request('POST',route,{cookie,payload:{...input,identityDocument:privateFixture}});
+ assert.equal(outside.status,422);
+ const rejected=await outside.json();assert.equal(rejected.code,'application_fields');
+ assert.doesNotMatch(JSON.stringify(rejected),/synthetic-document-not-to-store|identityDocument/);
+ assert.deepEqual(await (await request('GET',route,{cookie})).json(),[]);
+ const scalar=await fetch(origin+route,{method:'POST',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:'null'});
+ assert.ok([400,422].includes(scalar.status));
+ assert.deepEqual(await (await operatorQueue(operator)).items,[]);
  const submission=await request('POST',route,{cookie,payload:input});
  assert.equal(submission.status,201);
  const {id}=await submission.json();
@@ -99,6 +108,7 @@ test('seller accepts versioned agreement and a separate operator approves exactl
    await page.getByRole('button',{name:'ورود',exact:true}).click();
    await page.getByText(/نیاز به اصلاح.*نام را روشن‌تر کن/).waitFor();
    await page.getByRole('button',{name:'اصلاح و ارسال دوباره',exact:true}).click();
+   assert.equal(await page.getByText('برای این درخواست مدرک هویتی لازم نیست. فقط اطلاعات کسب‌وکار را وارد کنید.',{exact:true}).isVisible(),true);
    assert.equal(await page.getByLabel('نام کسب‌وکار',{exact:true}).inputValue(),retryInput.businessName);
    assert.equal(await page.getByLabel('این نسخه را می‌پذیرم.',{exact:true}).isChecked(),false);
    await page.getByLabel('نام کسب‌وکار',{exact:true}).fill('نام اصلاح‌شده');
