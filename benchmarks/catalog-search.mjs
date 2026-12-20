@@ -154,6 +154,13 @@ try{
  console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:searchCategory,
   errors:0,successes:completed.length,temporaryRejections:timings.length-completed.length,
   p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300,scale,host}));
+ if(process.env.COMMERCE_LOAD_BOUNDED_PRICE==='1'){
+  assert.ok(scale&&offersPerStore===5000);
+  const {compareBoundedPrice}=await import('./catalog-bounded-price.mjs');
+  const result=await compareBoundedPrice({admin,runtime,url,search,concurrency,rounds});
+  assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify(result));
+ }
  if(process.env.COMMERCE_LOAD_PRICE_PROJECTION==='1'){
   assert.ok(scale&&offersPerStore===5000);
   const {comparePriceProjection}=await import('./catalog-price-projection.mjs');
