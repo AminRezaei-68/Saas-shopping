@@ -109,6 +109,8 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  const ties=process.env.COMMERCE_LOAD_RANGE_TIES==='1';
  const narrow=process.env.COMMERCE_LOAD_RANGE_NARROW_TIES==='1';
  const clustered=process.env.COMMERCE_LOAD_RANGE_NARROW_CLUSTERED==='1';
+ const smallHead=process.env.COMMERCE_LOAD_RANGE_NARROW_SMALL_HEAD==='1';
+ assert.ok(!smallHead||clustered&&narrow);
  assert.ok(!clustered||narrow);
  assert.ok(!narrow||!prefix&&!prototype);
  assert.ok(!prefix||!prototype);
@@ -126,7 +128,19 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  const alternative=narrow?'narrowTies':ties?'priceTies':prefix?'pricePrefix':prototype?'singleScan':'generic';
  const alternateSql=narrow?narrowSql:ties?tieSql:prefix?pricePrefix:prototype?singleScan:generic;
  if(prototype)await installSingleScan(admin);
- if(narrow)await admin.query(await readFile(new URL('./catalog-narrow-ties.sql',import.meta.url),'utf8'));
+ if(narrow){
+  let candidate=await readFile(new URL('./catalog-narrow-ties.sql',import.meta.url),'utf8');
+  if(smallHead){
+   const unbounded=await readFile(new URL('./catalog-price-tie-head.sql',import.meta.url),'utf8');
+   assert.equal(unbounded.split('LIMIT (128*').length,2);
+   const compact=unbounded.replaceAll('benchmark_top_tied_offers','benchmark_compact_tied_offers')
+    .replace('LIMIT (128*','LIMIT (32*');
+   const grant='GRANT CREATE ON SCHEMA commerce TO commerce_public_reader;';
+   candidate=candidate.replaceAll('catalog_top_tied_offers','benchmark_compact_tied_offers')
+    .replace(grant,()=>grant+'\n'+compact);
+  }
+  await admin.query(candidate);
+ }
  if(prefix){
   const base=await readFile(new URL('./catalog-price-prefix.sql',import.meta.url),'utf8');
   await admin.query(base);
@@ -175,7 +189,8 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
    assert.doesNotMatch(html,/کتری مخفی|\/products\/other-only-/);
    return {html,ms};
   }
-  for(const distribution of (clustered?['clustered']:['uniform','varied'])){
+  for(const distribution of (smallHead?['uniform','varied','clustered']:clustered?['clustered']:['uniform','varied'])){
+   const cluster=distribution==='clustered';
    if(distribution==='varied'){
     await admin.query(`UPDATE commerce.skus k
      SET cash_irr=CASE WHEN k.code LIKE '%-blue' THEN 2400000
@@ -186,7 +201,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
     if(prototype||prefix||narrow)await checkBoundaries({admin,runtime,skuScope:tenant,alternateSql});
     await admin.query('ANALYZE commerce.skus');
    }
-   if(clustered){
+   if(cluster){
     await admin.query(`UPDATE commerce.skus k
       SET cash_irr=CASE WHEN k.code LIKE '%-blue' THEN 2400000
        ELSE (ARRAY[1990000,2000000,2000000,2010000,900000])[1+(substring(o.slug FROM '[0-9]+$')::int%5)] END
@@ -209,7 +224,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
     assert.deepEqual(rare.map(x=>x.slug).sort(),['own-12','own-8']);
    }
    const expected={};
-   for(const [name,filters] of Object.entries(clustered?{narrow:cases.narrow,rare:rareCase}:cases).filter(([key])=>!narrow||key==='narrow'||key==='rare')){
+   for(const [name,filters] of Object.entries(cluster?{narrow:cases.narrow,rare:rareCase}:cases).filter(([key])=>!narrow||key==='narrow'||key==='rare')){
     expected[name]=[];
     for(const context of [{sort:'low',page:'1'},{sort:prefix||narrow?'low':'high',page:'1',...(prefix||narrow?{cat:'home'}:{})},{sort:'low',page:'2',cat:'home'}]){
      const params={...filters,...context};
@@ -249,7 +264,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
      ['benchmark-other','کتری','low',1990000,2010000,2,null],
     ])assert.deepEqual((await runtime.query(alternateSql,args)).rows,(await runtime.query(bounded,args)).rows);
    }
-   for(const name of (clustered?['narrow','rare']:narrow?['narrow']:distribution==='uniform'?['broad','narrow']:['narrow','broad'])){
+   for(const name of (cluster?['narrow','rare']:narrow?['narrow']:distribution==='uniform'?['broad','narrow']:['narrow','broad'])){
     for(const path of waveOrder){
      const previous=calls[path], previousPrefix=prefixCalls, results=[];
      const cpuStart=hostMeter(), loadStart=loadavg()[0];
