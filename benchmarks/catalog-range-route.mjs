@@ -17,6 +17,7 @@ const cases={
 const singleScan='SELECT * FROM commerce.benchmark_range_single_scan($1,$2,$3,$4,$5,$6,$7)';
 const pricePrefix='SELECT * FROM commerce.benchmark_range_price_prefix($1,$2,$3,$4,$5,$6,$7)';
 const tieSql='SELECT * FROM commerce.benchmark_range_price_ties($1,$2,$3,$4,$5,$6,$7)';
+const narrowSql='SELECT * FROM commerce.benchmark_narrow_price_ties($1,$2,$3,$4,$5,$6,$7)';
 
 async function installSingleScan(admin){
  const raw=await readFile(new URL('../db/053_public_catalog_bounded_price.sql',import.meta.url),'utf8');
@@ -105,6 +106,8 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  const prefix=process.env.COMMERCE_LOAD_RANGE_PREFIX==='1';
  const guard=process.env.COMMERCE_LOAD_RANGE_PREFIX_GUARD==='1';
  const ties=process.env.COMMERCE_LOAD_RANGE_TIES==='1';
+ const narrow=process.env.COMMERCE_LOAD_RANGE_NARROW_TIES==='1';
+ assert.ok(!narrow||!prefix&&!prototype);
  assert.ok(!prefix||!prototype);
  assert.ok(!guard||prefix);
  assert.ok(!ties||guard&&prefix);
@@ -117,9 +120,10 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
   assert.equal(check('low','9223372036854775806','9223372036854775807',1),false);
  }
  const control=ties?'basePrefix':'bounded';
- const alternative=ties?'priceTies':prefix?'pricePrefix':prototype?'singleScan':'generic';
- const alternateSql=ties?tieSql:prefix?pricePrefix:prototype?singleScan:generic;
+ const alternative=narrow?'narrowTies':ties?'priceTies':prefix?'pricePrefix':prototype?'singleScan':'generic';
+ const alternateSql=narrow?narrowSql:ties?tieSql:prefix?pricePrefix:prototype?singleScan:generic;
  if(prototype)await installSingleScan(admin);
+ if(narrow)await admin.query(await readFile(new URL('./catalog-narrow-ties.sql',import.meta.url),'utf8'));
  if(prefix){
   const base=await readFile(new URL('./catalog-price-prefix.sql',import.meta.url),'utf8');
   await admin.query(base);
@@ -176,13 +180,13 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
      FROM commerce.offers o
      WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
       AND k.tenant_id=$1 AND k.active`,[tenant]);
-    if(prototype||prefix)await checkBoundaries({admin,runtime,skuScope:tenant,alternateSql});
+    if(prototype||prefix||narrow)await checkBoundaries({admin,runtime,skuScope:tenant,alternateSql});
     await admin.query('ANALYZE commerce.skus');
    }
    const expected={};
-   for(const [name,filters] of Object.entries(cases)){
+   for(const [name,filters] of Object.entries(cases).filter(([key])=>!narrow||key==='narrow')){
     expected[name]=[];
-    for(const context of [{sort:'low',page:'1'},{sort:prefix?'low':'high',page:'1',...(prefix?{cat:'home'}:{})},{sort:'low',page:'2',cat:'home'}]){
+    for(const context of [{sort:'low',page:'1'},{sort:prefix||narrow?'low':'high',page:'1',...(prefix||narrow?{cat:'home'}:{})},{sort:'low',page:'2',cat:'home'}]){
      const params={...filters,...context};
      const first=(await get(control,params)).html;
      const second=(await get(alternative,params)).html;
@@ -208,16 +212,19 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
      await conn.query('ROLLBACK');
     }finally{conn.release(true);}
    }
-   if(prefix){
+   if(prefix||narrow){
     for(const args of [
      ['benchmark-shop','کتری','high',1000000,3000000,1,null],
      ['benchmark-shop','کتری','low',1000000,3000000,3,null],
      ['benchmark-shop','کتری','low',1000000,3000000,250,null],
      ['benchmark-shop','عبارت بدون نتیجه','low',1000000,3000000,1,null],
      ['missing','کتری','low',1000000,3000000,1,null],
+     ['benchmark-shop','عبارت بدون نتیجه','low',1990000,2010000,1,null],
+     ['benchmark-shop','کتری آزمون ۴','low',1990000,2010000,2,'home'],
+     ['benchmark-other','کتری','low',1990000,2010000,2,null],
     ])assert.deepEqual((await runtime.query(alternateSql,args)).rows,(await runtime.query(bounded,args)).rows);
    }
-   for(const name of (distribution==='uniform'?['broad','narrow']:['narrow','broad'])){
+   for(const name of (narrow?['narrow']:distribution==='uniform'?['broad','narrow']:['narrow','broad'])){
     for(const path of waveOrder){
      const previous=calls[path], previousPrefix=prefixCalls, results=[];
      const cpuStart=hostMeter(), loadStart=loadavg()[0];
