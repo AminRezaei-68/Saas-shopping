@@ -132,7 +132,15 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByText('پیش‌نویس تغییر کرده یا دیگر قابل ویرایش نیست. نسخهٔ تازه را دوباره بررسی کن.',{exact:true}).waitFor();
    assert.equal(await page.getByLabel('نام پیش‌نویس',{exact:true}).inputValue(),'متن ذخیره‌نشده');
    await page.getByRole('button',{name:'بارگیری دوبارهٔ فهرست',exact:true}).click();
-   await page.getByText('کتری در تب دوم • پیش‌نویس • لوازم برقی آشپزخانه',{exact:true}).waitFor();
+   const variantOffer=page.getByText('کتری در تب دوم • پیش‌نویس • لوازم برقی آشپزخانه',{exact:true});
+   await variantOffer.click();
+   await variantOffer.locator('..').getByText('گونه‌ها و قیمت‌ها',{exact:true}).click();
+   await page.getByLabel('کد گونهٔ جدید',{exact:true}).fill('BR-002');
+   await page.getByLabel('نام گونهٔ جدید',{exact:true}).fill('رنگ دوم');
+   await page.getByLabel('قیمت گونهٔ جدید (تومان)',{exact:true}).fill('۳٬۰۰۰٫۵');
+   await page.getByRole('button',{name:'افزودن گونهٔ غیرفعال',exact:true}).click();
+   await page.getByText('گونهٔ غیرفعال ذخیره شد.',{exact:true}).waitFor();
+   await page.getByText(/رنگ دوم.*BR-002.*۳٬۰۰۰٫۵ تومان.*غیرفعال در ویترین/).waitFor();
    await page.getByText('ثبت گروهی کالا با CSV',{exact:true}).click();
    await page.locator('#importFile').setInputFiles({name:'category.csv',mimeType:'text/csv',buffer:Buffer.from('slug,title,description,sku,variant,cash_irr,category_slug\nbrowser-csv,کتری گروهی,,B-CSV,عادی,1200,kitchen-appliances')});
    await page.getByRole('button',{name:'پیش‌نمایش فایل',exact:true}).click();
@@ -173,7 +181,7 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const rr=await r(reportPath,'GET',cookie);
  assert.equal(rr.status,200);
  const report=await rr.json();
- assert.deepEqual(report.inventory,{sku_count:process.env.COMMERCE_BROWSER_TEST==='1'?'3':'1',on_hand:'1',reserved:'1',available:'0',catalog_valuation_irr:'17000005'});
+ assert.deepEqual(report.inventory,{sku_count:process.env.COMMERCE_BROWSER_TEST==='1'?'4':'1',on_hand:'1',reserved:'1',available:'0',catalog_valuation_irr:'17000005'});
  assert.deepEqual(report.drafts,{created:'2',open:'1',expired:'1'});
  assert.equal(report.daily.length,7);
  assert.equal(report.daily.reduce((sum,z)=>sum+Number(z.reservations),0),2);
@@ -227,6 +235,26 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const sheet=await file.text();assert.match(sheet,/category_slug,price_irr/);
  assert.match(sheet,/"cat-good".*"kitchen-appliances".*"1000".*"draft"/);
  assert.doesNotMatch(sheet,/catalog@example.test/);
+ const target=(await admin.query("SELECT id FROM commerce.offers WHERE tenant_id=$1 AND slug='cat-good'",[a])).rows[0].id;
+ const variants=api+'/'+target+'/variants', input={sku:'CAT-ALT',variant:'نسخهٔ دوم',cashIrr:'591'};
+ assert.equal((await r(variants)).status,401);
+ assert.equal((await r(variants,'GET',foreignCookie)).status,404);
+ assert.equal((await r(variants,'POST',foreignCookie,input)).status,404);
+ assert.equal((await r(variants,'POST',staffCookie,input)).status,404);
+ assert.equal((await r(variants,'POST',cookie,{...input,active:true})).status,422);
+ const adds=await Promise.all([r(variants,'POST',cookie,input),r(variants,'POST',editorCookie,input)]);
+ assert.deepEqual(adds.map(x=>x.status).sort(),[201,409]);
+ const added=await adds.find(x=>x.ok).json();
+ assert.equal(added.active,false);assert.equal(added.cash_irr,'591');assert.equal(added.on_hand,0);
+ assert.equal((await (await r(variants,'GET',staffCookie)).json()).length,2);
+ await mod.query("UPDATE commerce.offers SET state='published' WHERE id=$1",[target]);
+ assert.equal((await r(variants,'POST',cookie,{...input,sku:'AFTER'})).status,409);
+ await assert.rejects(transaction(pool,{actor:seller,tenant:a,store},c=>c.query(
+  "INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr,active) VALUES($1,$2,$3,$4,'DIRECT','Test',1,false)",
+  [randomUUID(),a,store,target])),{code:'42501'});
+ const liveItem=await r('/shop/test-catalog/products/cat-good');
+ assert.equal(liveItem.status,200);
+ const liveText=await liveItem.text();assert.match(liveText,/۱۰۰ تومان/);assert.doesNotMatch(liveText,/نسخهٔ دوم|CAT-ALT|۵۹٫۱ تومان/);
  await admin.query("UPDATE commerce.tenants SET state='suspended' WHERE id=$1",[a]);
  assert.equal((await r('/shop/test-catalog')).status,404);
 });

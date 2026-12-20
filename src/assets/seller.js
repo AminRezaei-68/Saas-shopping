@@ -204,6 +204,7 @@ function renderOffers(items,prefix,choices){
   setSummary(x);
   details.append(summary);li.append(details);el.append(li);
   if(x.revision&&choices)addDraftEditor(details,prefix+'/offers/'+x.id,x,choices,setSummary);
+  addVariantPanel(details,prefix+'/offers/'+x.id+'/variants',x);
   const api=prefix+'/offers/'+x.id+'/media';
   const display=document.createElement('ul'),form=document.createElement('form'),file=document.createElement('input'),cap=document.createElement('input'),save=document.createElement('button');
   const labelFile=document.createElement('label'),labelCaption=document.createElement('label');
@@ -233,6 +234,51 @@ function renderOffers(items,prefix,choices){
    }catch(e){show(e.message);}finally{save.disabled=false;}
   });
  }
+}
+function addVariantPanel(parent,api,offer){
+ const panel=document.createElement('details'),heading=document.createElement('summary'),rows=document.createElement('ul'),status=document.createElement('p');
+ heading.textContent='گونه‌ها و قیمت‌ها';status.setAttribute('role','status');
+ panel.append(heading,rows,status);parent.append(panel);
+ const fa=new Intl.NumberFormat('fa-IR');
+ let variants=[],pending=false,loaded=false;
+ const render=()=>list(rows,variants,x=>{
+  const price=BigInt(x.cash_irr), remainder=price%10n;
+  return x.label+' • '+x.code+' • '+fa.format(price/10n)+(remainder?'٫'+fa.format(remainder):'')+' تومان • '+fa.format(x.on_hand)+' موجودی • '+(x.active?'فعال':'غیرفعال در ویترین');
+ });
+ const form=document.createElement('form'),fields=[];
+ const save=document.createElement('button');save.textContent='افزودن گونهٔ غیرفعال';
+ const refresh=async()=>{
+  if(!panel.open||pending)return;
+  pending=true;save.disabled=true;
+  try{variants=await request(api);render();loaded=true;status.textContent='';}
+  catch(e){loaded=false;status.textContent=e.message;}
+  finally{pending=false;save.disabled=!loaded||variants.length>=20;}
+ };
+ panel.addEventListener('toggle',refresh);
+ if(!offer.revision)return;
+ const note=document.createElement('p');note.textContent='گونهٔ تازه با موجودی صفر و بدون نمایش در ویترین ثبت می‌شود.';
+ form.append(note);
+ for(const [key,name,max] of [['sku','کد گونهٔ جدید',40],['variant','نام گونهٔ جدید',100],['amount','قیمت گونهٔ جدید (تومان)',24]]){
+  const label=document.createElement('label'),input=document.createElement('input');
+  input.id=key+'-new-'+offer.id;label.htmlFor=input.id;label.textContent=name;
+  input.required=true;input.maxLength=max;
+  if(key==='amount')input.inputMode='decimal';if(key==='sku')input.dir='ltr';
+  form.append(label,input);fields.push(input);
+ }
+ save.disabled=true;form.append(save);panel.append(form);
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();if(!loaded||pending||save.disabled)return;
+  const [sku,variant,amount]=fields.map(x=>x.value.trim());
+  const normalized=amount.replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'');
+  const match=/^(\d{1,18})(?:[٫.](\d))?$/.exec(normalized);
+  if(!match){status.textContent='قیمت را به تومان و با حداکثر یک رقم اعشار وارد کن.';return;}
+  pending=true;for(const x of [...fields,save])x.disabled=true;
+  try{
+   const saved=await request(api,'POST',{sku,variant,cashIrr:String(BigInt(match[1])*10n+BigInt(match[2]??'0'))});
+   variants.push(saved);render();form.reset();status.textContent='گونهٔ غیرفعال ذخیره شد.';
+  }catch(e){status.textContent=e.message;}
+  finally{pending=false;for(const x of fields)x.disabled=false;save.disabled=variants.length>=20;}
+ });
 }
 function addDraftEditor(details,api,row,choices,setSummary){
  const form=document.createElement('form'),heading=document.createElement('h3');

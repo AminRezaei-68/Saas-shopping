@@ -8,7 +8,7 @@ import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, ve
 import { activeAgreement, applications, apply, OnboardingError } from './onboarding.mjs';
 
 import { exportCatalog } from './catalog-export.mjs';
-import { css,themeCss,catalogCss,catalogFilters,catalogCategories,createOffer,editDraft,listOffers,slugOk,storefront,CatalogError } from './catalog.mjs';
+import { css,themeCss,catalogCss,catalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,addDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
 
 import { adjust, InventoryError } from './inventory.mjs';
 
@@ -32,7 +32,7 @@ const sellerAssets=new Map([
  ['/assets/checkout.js',['text/javascript','checkout.js']]
 ].map(([path,[type,file]])=>[path,[type,readFileSync(new URL('./assets/'+file,import.meta.url))]]));
 const cookieName='commerce_sid';
-const messages={offer_changed:'پیش‌نویس تغییر کرده یا دیگر قابل ویرایش نیست. نسخهٔ تازه را دوباره بررسی کن.',export_limit:'این فروشگاه بیش از ۲۰۰۰ گونه دارد؛ خروجی ناقص ساخته نشد.',category_invalid:"این دسته در دسترس نیست. از فهرست دسته‌ها انتخاب کن.",filters_invalid:"فیلتر معتبر نیست. قیمت را به تومان، بدون جداکننده و تا یک رقم اعشار وارد کن.",support_exists:'برای این سفارش قبلاً یک درخواست ثبت شده است.',simulation_conflict:'رزرو بسته شده یا مرحله تغییر کرده است. فهرست را دوباره بررسی کن.',checkout_expired:'مهلت رزرو تمام شده است. ابتدا سبد را دوباره رزرو کن.',theme_changed:'قالب را شخص دیگری تغییر داده است. نسخهٔ تازه را دوباره بررسی کن.',invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
+const messages={variant_limit:'برای هر کالا حداکثر ۲۰ گونه می‌توان ثبت کرد.',offer_changed:'پیش‌نویس تغییر کرده یا دیگر قابل ویرایش نیست. نسخهٔ تازه را دوباره بررسی کن.',export_limit:'این فروشگاه بیش از ۲۰۰۰ گونه دارد؛ خروجی ناقص ساخته نشد.',category_invalid:"این دسته در دسترس نیست. از فهرست دسته‌ها انتخاب کن.",filters_invalid:"فیلتر معتبر نیست. قیمت را به تومان، بدون جداکننده و تا یک رقم اعشار وارد کن.",support_exists:'برای این سفارش قبلاً یک درخواست ثبت شده است.',simulation_conflict:'رزرو بسته شده یا مرحله تغییر کرده است. فهرست را دوباره بررسی کن.',checkout_expired:'مهلت رزرو تمام شده است. ابتدا سبد را دوباره رزرو کن.',theme_changed:'قالب را شخص دیگری تغییر داده است. نسخهٔ تازه را دوباره بررسی کن.',invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
 class HttpError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(status,code)=>{throw new HttpError(status,code);};
 function reply(res,status,data){
@@ -303,6 +303,16 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename=catalog-report.csv',
      'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"});
     return res.end(file);
+   }
+   const variants=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/offers\/([^/]+)\/variants$/.exec(path);
+   if(variants && ['GET','POST'].includes(req.method)){
+    if(!variants.slice(1).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const scope={actor,tenant:variants[1],store:variants[2]};
+    if(req.method==='GET')return reply(res,200,await listVariants(pool,scope,variants[3]));
+    return reply(res,201,await addDraftVariant(pool,scope,variants[3],await body(req)));
    }
    const draftEdit=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/offers\/([^/]+)$/.exec(path);
    if(req.method==='PATCH' && draftEdit){

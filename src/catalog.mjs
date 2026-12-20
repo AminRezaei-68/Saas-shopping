@@ -55,6 +55,44 @@ export async function insertDraft(c,scope,v){
  }catch(e){if(e.code==='42501'||e.code==='23503')fail(404,'missing');if(e.code==='23505')fail(409,'catalog_conflict');throw e;}
 }
 export async function createOffer(pool,scope,v){return transaction(pool,scope,c=>insertDraft(c,scope,v));}
+export async function listVariants(pool,scope,id){
+ return transaction(pool,scope,async(c)=>{
+  const keys=[scope.tenant,scope.store,id];
+  const offer=await c.query('SELECT id FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2 AND id=$3',keys);
+  if(!offer.rowCount)fail(404,'missing');
+  return (await c.query(`
+   SELECT k.id,k.code,k.label,k.cash_irr,k.active,b.on_hand
+   FROM commerce.skus k JOIN commerce.stock_balances b
+    ON b.tenant_id=k.tenant_id AND b.store_id=k.store_id AND b.sku_id=k.id
+   WHERE k.tenant_id=$1 AND k.store_id=$2 AND k.offer_id=$3 ORDER BY k.active DESC,k.code,k.id LIMIT 20
+  `,keys)).rows;
+ });
+}
+export async function addDraftVariant(pool,scope,id,v){
+ if(!v||Object.keys(v).length!==3||!validLabel(v.sku,40)||!validLabel(v.variant,100)||!validPrice(v.cashIrr))fail(422,'invalid');
+ return transaction(pool,scope,async(c)=>{
+  const keys=[scope.tenant,scope.store,id];
+  const visible=await c.query(`
+   SELECT id FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2 AND id=$3
+    AND commerce.can_access(tenant_id,store_id,ARRAY['owner','manager','content'])
+  `,keys);
+  if(!visible.rowCount)fail(404,'missing');
+  // Serialize additions with other additions and moderator state changes.
+  const draft=await c.query("SELECT id FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2 AND id=$3 AND state='draft' FOR UPDATE",keys);
+  if(!draft.rowCount)fail(409,'offer_changed');
+  const count=(await c.query('SELECT count(*)::int AS n FROM commerce.skus WHERE tenant_id=$1 AND store_id=$2 AND offer_id=$3',keys)).rows[0].n;
+  if(count>=20)fail(409,'variant_limit');
+  const sku=randomUUID();
+  try{
+   const row=(await c.query(`
+    INSERT INTO commerce.skus(tenant_id,store_id,offer_id,id,code,label,cash_irr,active) VALUES($1,$2,$3,$4,$5,$6,$7,false)
+    RETURNING id,code,label,cash_irr,active
+   `,[...keys,sku,v.sku.trim(),v.variant.trim(),v.cashIrr])).rows[0];
+   await c.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id) VALUES($1,$2,$3)',[scope.tenant,scope.store,sku]);
+   return {...row,on_hand:0};
+  }catch(e){if(e.code==='23505')fail(409,'catalog_conflict');if(e.code==='42501'||e.code==='23503')fail(404,'missing');throw e;}
+ });
+}
 export async function editDraft(pool,scope,id,v){
  if(!v||Object.keys(v).length!==4||!validLabel(v.title,160)||typeof v.description!=='string'||[...v.description].length>3000||
    typeof v.categorySlug!=='string'||typeof v.revision!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v.revision))fail(422,'invalid');
