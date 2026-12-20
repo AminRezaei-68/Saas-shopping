@@ -1243,6 +1243,7 @@ by('reviseApplication').addEventListener('click',()=>{
  by('business').value=needsCorrection.business_name;by('slug').value=needsCorrection.store_slug;
  form.hidden=false;by('reviseApplication').hidden=true;by('business').focus();
 });
+by('offerSlug').addEventListener('invalid',()=>{by('offerWebAddress').open=true;});
 onForm('newOffer',async(form,x)=>{
  const chosen=selected,view=viewCounter;if(chosen?.can_manage_catalog!==true)return;
  const digits=x.toman.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'');
@@ -1250,7 +1251,7 @@ onForm('newOffer',async(form,x)=>{
  const {toman,...payload}=x;
  await request('/api/tenants/'+chosen.tenant+'/stores/'+chosen.id+'/offers','POST',{...payload,cashIrr:String(BigInt(digits)*10n)});
  if(view!==viewCounter||selected?.id!==chosen.id||by('workspace').hidden)return;
- form.reset();await loadOffers();
+ form.reset();by('offerWebAddress').open=false;await loadOffers();
  if(selected?.id===chosen.id&&!by('workspace').hidden)show('کالا به صورت پیش‌نویس ذخیره شد.');
 });
 function clearImport(){
@@ -1288,7 +1289,7 @@ by('importShortcut').addEventListener('click',()=>{
  box.open=true;box.querySelector('summary').focus();
 });
 function resetCatalogForms(){
- by('newOffer').reset();by('importForm').reset();by('importBox').open=false;
+ by('newOffer').reset();by('offerWebAddress').open=false;by('importForm').reset();by('importBox').open=false;
 }
 by('stores').addEventListener('change',()=>{
  const next=shops.find(x=>x.id===by('stores').value);

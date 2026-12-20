@@ -48,6 +48,7 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  assert.equal((await r('/shop/test-catalog')).status,404);
  assert.equal((await r(api,'POST',foreignCookie,product)).status,404);
  assert.equal((await r(api,'POST',cookie,{...product,cashIrr:'1.2'})).status,422);
+ assert.equal((await r(api,'POST',cookie,{...product,slug:'نامعتبر'})).status,422);
  const created=await r(api,'POST',cookie,product);assert.equal(created.status,201);
  const {id,sku}=await created.json();
  const stock='/api/tenants/'+a+'/stores/'+store+'/skus/'+sku+'/adjustments', key=randomUUID();
@@ -127,9 +128,10 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.waitForURL(/#newOfferTitle$/);
    await page.getByLabel('نام کالا',{exact:true}).fill('کتری مرورگر');
    await page.getByLabel('دستهٔ کالا (اختیاری)',{exact:true}).selectOption('kitchen-appliances');
+   await page.getByText('نشانی دلخواه کالا (اختیاری)',{exact:true}).click();
    await page.getByLabel('نشانی کالا',{exact:true}).fill('browser-kettle');
    await page.getByLabel('کد کالا',{exact:true}).fill('BR-55');
-   await page.getByLabel('نوع یا مشخصه',{exact:true}).fill('معمولی');
+   await page.getByLabel('رنگ یا مدل',{exact:true}).fill('معمولی');
    await page.getByLabel('قیمت نقدی (تومان)',{exact:true}).fill('۱٬۲۰۰٬۰۰۰');
    await page.getByRole('button',{name:'ذخیرهٔ پیش‌نویس',exact:true}).click();
    await page.getByText('کالا به صورت پیش‌نویس ذخیره شد.').waitFor();
@@ -196,6 +198,28 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.locator('#importRows').getByText(/کتری نمونه.*000017.*لوازم برقی آشپزخانه/).waitFor();
 
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   // Adding a one-variant product needs no web address or extra variant typing.
+   await page.getByRole('link',{name:'افزودن کالا',exact:true}).click();
+   assert.equal(await page.locator('#offerWebAddress').evaluate(x=>x.open),false);
+   assert.equal(await page.getByLabel('رنگ یا مدل',{exact:true}).inputValue(),'معمولی');
+   await page.getByLabel('نام کالا',{exact:true}).fill('چراغ بدون نشانی دستی');
+   await page.getByLabel('کد کالا',{exact:true}).fill('BR-AUTO');
+   await page.getByLabel('قیمت نقدی (تومان)',{exact:true}).fill('۸۰٬۰۰۰');
+   await page.getByText('نشانی دلخواه کالا (اختیاری)',{exact:true}).click();
+   await page.getByLabel('نشانی کالا',{exact:true}).fill('نامعتبر');
+   await page.getByText('نشانی دلخواه کالا (اختیاری)',{exact:true}).click();
+   await page.getByRole('button',{name:'ذخیرهٔ پیش‌نویس',exact:true}).click();
+   assert.equal(await page.locator('#offerWebAddress').evaluate(x=>x.open),true);
+   await page.getByLabel('نشانی کالا',{exact:true}).clear();
+   await page.getByRole('button',{name:'ذخیرهٔ پیش‌نویس',exact:true}).click();
+   await page.getByText('چراغ بدون نشانی دستی • پیش‌نویس',{exact:true}).waitFor();
+   const automatic=(await (await r(api,'GET',cookie)).json()).find(x=>x.title==='چراغ بدون نشانی دستی');
+   assert.match(automatic.slug,/^kala-[0-9a-f-]{36}$/);
+   assert.equal(automatic.state,'draft');
+   const automaticStock=(await admin.query(`SELECT b.on_hand,b.reserved FROM commerce.stock_balances b
+    JOIN commerce.skus k ON k.id=b.sku_id WHERE k.offer_id=$1`,[automatic.id])).rows;
+   assert.deepEqual(automaticStock,[{on_hand:0,reserved:0}]);
+   assert.equal((await r('/shop/test-catalog/products/'+automatic.slug)).status,404);
    await page.getByRole('link',{name:'مشاهدهٔ ویترین عمومی فروشگاه'}).click();
    await page.getByRole('heading',{name:'فروشگاه آزمایش',exact:true}).waitFor();
    assert.equal(await page.getByRole('link',{name:'کتری در تب دوم'}).count(),0);
@@ -252,7 +276,7 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const rr=await r(reportPath,'GET',cookie);
  assert.equal(rr.status,200);
  const report=await rr.json();
- assert.deepEqual(report.inventory,{sku_count:process.env.COMMERCE_BROWSER_TEST==='1'?'4':'1',on_hand:'1',reserved:'1',available:'0',catalog_valuation_irr:'17000005'});
+ assert.deepEqual(report.inventory,{sku_count:process.env.COMMERCE_BROWSER_TEST==='1'?'5':'1',on_hand:'1',reserved:'1',available:'0',catalog_valuation_irr:'17000005'});
  assert.deepEqual(report.drafts,{created:'2',open:'1',expired:'1'});
  assert.equal(report.daily.length,7);
  assert.equal(report.daily.reduce((sum,z)=>sum+Number(z.reservations),0),2);

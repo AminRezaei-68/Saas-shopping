@@ -57,7 +57,11 @@ export async function insertDraft(c,scope,v){
   return {id:offer,sku,state:'draft'};
  }catch(e){if(e.code==='42501'||e.code==='23503')fail(404,'missing');if(e.code==='23505')fail(409,'catalog_conflict');throw e;}
 }
-export async function createOffer(pool,scope,v){return transaction(pool,scope,c=>insertDraft(c,scope,v));}
+export async function createOffer(pool,scope,v){
+ // The single-product editor can generate a stable URL. CSV/XLSX still uses explicit template slugs.
+ const draft=v&&typeof v==='object'&&(v.slug===undefined||v.slug==='')?{...v,slug:'kala-'+randomUUID()}:v;
+ return transaction(pool,scope,c=>insertDraft(c,scope,draft));
+}
 export async function listVariants(pool,scope,id){
  return transaction(pool,scope,async(c)=>{
   const keys=[scope.tenant,scope.store,id];

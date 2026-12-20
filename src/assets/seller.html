@@ -153,11 +153,14 @@
 <p>کالا تا زمان انتشار در ویترین نیست. با تغییر فروشگاه، اطلاعات ذخیره‌نشدهٔ این فرم پاک می‌شود.</p>
 <label for="offerCategory">دستهٔ کالا (اختیاری)</label><select id="offerCategory" name="categorySlug"><option value="">بدون دسته</option></select>
 <label for="title">نام کالا</label><input id="title" name="title" maxlength="160" required>
-<label for="offerSlug">نشانی کالا</label><input id="offerSlug" name="slug" dir="ltr" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" maxlength="63" required>
+
 <label for="desc">توضیحات</label><textarea id="desc" name="description" rows="3" maxlength="3000"></textarea>
 <label for="sku">کد کالا</label><input id="sku" name="sku" maxlength="40" required>
-<label for="variant">نوع یا مشخصه</label><input id="variant" name="variant" maxlength="100" required>
+<label for="variant">رنگ یا مدل</label><input id="variant" name="variant" maxlength="100" value="معمولی" required>
 <label for="price">قیمت نقدی (تومان)</label><input id="price" name="toman" inputmode="numeric" required aria-describedby="price-help"><small id="price-help">رقم فارسی یا انگلیسی قابل قبول است.</small>
+<details id="offerWebAddress"><summary>نشانی دلخواه کالا (اختیاری)</summary>
+<label for="offerSlug">نشانی کالا</label><input id="offerSlug" name="slug" dir="ltr" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" maxlength="63" aria-describedby="offerAddressHelp">
+<small id="offerAddressHelp">اگر خالی بماند، نشانی خودکار ساخته می‌شود. برای نشانی دلخواه از حروف کوچک انگلیسی، عدد و خط تیره استفاده کن.</small></details>
 <button>ذخیرهٔ پیش‌نویس</button></form>
 <h3 id="catalogListTitle" tabindex="-1" hidden>فهرست کالاها</h3>
 <p id="catalogEmpty" hidden>هنوز کالایی در این فروشگاه ثبت نشده است.</p><ul id="offers"></ul>
