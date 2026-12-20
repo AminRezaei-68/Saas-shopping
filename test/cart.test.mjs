@@ -94,7 +94,11 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal((await shipRead(settingsA,salesCookie)).status,404);
   assert.equal((await shipWrite(settingsA,salesCookie,{enabled:false,cashIrr:'260000',expected:null})).status,404);
   const initial=await (await shipRead(settingsB,outsiderCookie)).json();
-  assert.deepEqual(initial.find(x=>x.method==='seller_delivery'),{method:'seller_delivery',cashIrr:null,enabled:false,revision:null});
+  const {cities,...savedDefaults}=initial.find(x=>x.method==='seller_delivery');
+  assert.equal(cities.tehran,'تهران');
+  assert.deepEqual(savedDefaults,{method:'seller_delivery',cashIrr:null,enabled:false,revision:null,coverage:null});
+  const badCity=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,coverage:['unknown']});
+  assert.equal(badCity.status,422);
   const configured=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null});
   assert.equal(configured.status,200);
   const version=(await configured.json()).revision;
@@ -232,12 +236,14 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
  });
  await t.test('delivery choice and price are checked before stock changes',async()=>{
-  await admin.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr)
-   VALUES($1,$2,'pickup',0),($1,$2,'seller_delivery',450000)`,[a,store]);
+  await admin.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr,coverage)
+   VALUES($1,$2,'pickup',0,NULL),($1,$2,'seller_delivery',450000,ARRAY['tehran'])`,[a,store]);
   const secret=token(), requestId=randomUUID();
   await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first]}),{status:409,code:'shipping_required'});
-  await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first],shipping:{method:'seller_delivery',cashIrr:'1'}}),{status:409,code:'shipping_changed'});
+  await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first],shipping:{method:'seller_delivery',cashIrr:'1',city:'tehran'}}),{status:409,code:'shipping_changed'});
   await assert.rejects(makeCart(pool,'test-cart-b',secret,requestId,{items:[foreign],shipping:{method:'seller_delivery',cashIrr:'450000'}}),{status:409,code:'shipping_changed'});
+  assert.deepEqual(await balances(),[0,0,0]);
+  await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first],shipping:{method:'seller_delivery',cashIrr:'450000',city:'karaj'}}),{status:409,code:'shipping_changed'});
   assert.deepEqual(await balances(),[0,0,0]);
   assert.equal((await pool.query('SELECT * FROM commerce.public_local_shipping($1)',['test-cart-b'])).rowCount,0);
   assert.deepEqual((await pool.query('SELECT * FROM commerce.public_local_shipping($1)',['test-cart-a'])).rows,
@@ -264,6 +270,11 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    assert.equal(await pay.isDisabled(),true);
    await method.selectOption('pickup');
    assert.match(await page.locator('#shipping-cost').textContent(),/رایگان/);
+   const city=page.getByLabel('شهر تحویل',{exact:true});
+   await city.selectOption('other');
+   await page.getByText('ارسال فروشگاه به این شهر فعال نیست.',{exact:true}).waitFor();
+   assert.equal(await method.locator('option[value=seller_delivery]').isDisabled(),true);
+   await city.selectOption('tehran');
    await method.selectOption('seller_delivery');
    assert.match(await page.locator('#shipping-total').textContent(),/۶۷٬۸۰۰٫۵ تومان/);
    assert.deepEqual(await balances(),[0,0,0]);
@@ -290,12 +301,21 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await seller.locator('#login button').click();
    await seller.locator('#shippingBox summary').click();
    await seller.getByLabel('هزینهٔ ارسال (تومان)',{exact:true}).fill('۵۵٬۰۰۰٫۵');
+   const managedCities=seller.getByRole('group',{name:'شهرهای تحت پوشش',exact:true});
+   await managedCities.getByRole('checkbox',{name:'تهران',exact:true}).uncheck();
+   await managedCities.getByRole('checkbox',{name:'کرج',exact:true}).check();
    await seller.getByRole('button',{name:'ذخیرهٔ ارسال توسط فروشگاه',exact:true}).click();
    await seller.getByText('ذخیره شد؛ در سبد خرید دیده می‌شود.',{exact:true}).waitFor();
    const newBuyer=await browser.newPage({viewport:{width:390,height:844}});
    await newBuyer.goto(addr+'/shop/test-cart-a/cart');
-   assert.match(await newBuyer.getByLabel('روش تحویل',{exact:true}).locator('option[value=seller_delivery]').textContent(),/۵۵٬۰۰۰٫۵ تومان/);
-   await seller.getByRole('group',{name:'ارسال توسط فروشگاه',exact:true}).getByRole('checkbox').uncheck();
+   const newBuyerCity=newBuyer.getByLabel('شهر تحویل',{exact:true});
+   const pricedOption=newBuyer.getByLabel('روش تحویل',{exact:true}).locator('option[value=seller_delivery]');
+   await newBuyerCity.selectOption('tehran');
+   assert.equal(await pricedOption.isDisabled(),true);
+   await newBuyerCity.selectOption('karaj');
+   assert.equal(await pricedOption.isDisabled(),false);
+   assert.match(await pricedOption.textContent(),/۵۵٬۰۰۰٫۵ تومان/);
+   await seller.getByRole('group',{name:'ارسال توسط فروشگاه',exact:true}).getByRole('checkbox',{name:'نمایش در سبد خرید',exact:true}).uncheck();
    await seller.getByRole('button',{name:'ذخیرهٔ ارسال توسط فروشگاه',exact:true}).click();
    await seller.getByText('ذخیره شد؛ در سبد خرید دیده نمی‌شود.',{exact:true}).waitFor();
    await newBuyer.reload();
@@ -329,6 +349,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    assert.match(await receipt.textContent(),/۲۲٬۸۰۰٫۵ تومان/);
    assert.match(await receipt.textContent(),/۶۷٬۸۰۰٫۵ تومان/);
    assert.match(await receipt.textContent(),/هزینهٔ تحویل: ۴۵٬۰۰۰ تومان/);
+   assert.match(await receipt.textContent(),/روش تحویل: ارسال توسط فروشگاه • تهران/);
    assert.match(await receipt.textContent(),/فاکتور رسمی یا تأیید پرداخت نیست/);
    assert.equal(await receipt.locator('table').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
    await page.evaluate(()=>{window.print=()=>{document.body.dataset.printCalled='yes';};});

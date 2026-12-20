@@ -1,5 +1,6 @@
 import { digest,tokenFormat,uuid } from './security.mjs';
 import { slugOk,validPrice } from './catalog.mjs';
+import { isShippingCity } from './shipping-cities.mjs';
 export class CheckoutError extends Error{constructor(status,code,recovery){super(code);this.code=code;this.status=status;this.recovery=recovery;}}
 const stop=(s,c)=>{throw new CheckoutError(s,c);};
 export async function makeDraft(pool,shop,product,token,key,v){
@@ -23,7 +24,8 @@ export async function makeCart(pool,shop,guest,key,input){
   items.some(x=>!x.skuId&&items.filter(y=>y.product===x.product).length>1))stop(422,'invalid');
  const shipping=input.shipping??null;
  if(shipping!==null&&(!['pickup','seller_delivery'].includes(shipping.method)||typeof shipping.cashIrr!=='string'||
-   !/^(?:0|[1-9][0-9]{0,17})$/.test(shipping.cashIrr)||Object.keys(shipping).length!==2))stop(422,'invalid');
+   !/^(?:0|[1-9][0-9]{0,17})$/.test(shipping.cashIrr)||!Object.keys(shipping).every(k=>['method','cashIrr','city'].includes(k))||
+   (Object.hasOwn(shipping,'city')&&(shipping.method!=='seller_delivery'||!isShippingCity(shipping.city)))))stop(422,'invalid');
  const {rows:[{result}]}=await pool.query('SELECT commerce.reserve_cart_with_local_shipping($1,$2,$3,$4,$5) AS result',
   [shop,digest(guest),key,JSON.stringify(items),shipping===null?null:JSON.stringify(shipping)]);
  const {code,recovery,...receipt}=result;
