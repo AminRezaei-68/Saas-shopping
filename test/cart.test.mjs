@@ -209,11 +209,20 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal(report.operations.orders.open,'1');
   assert.equal(report.operations.levels.empty,'1');
   assert.equal(report.sales.collectedIrr,null);
+  await orderTest.test('return report separates simulated stages for managers without leaking counts to other roles',async()=>{
+   assert.deepEqual(report.operations.returns,{awaiting_decision:'0',awaiting_receipt:'0',
+    received_simulated:saved.decision==='approved'?'1':'0',declined:saved.decision==='declined'?'1':'0'});
+   const filtered=await getReport('',salesCookie);assert.equal(filtered.status,200);
+   assert.equal((await filtered.json()).operations.returns,null);
+   assert.doesNotMatch(await (await getReport('.html',salesCookie)).text(),/مرجوعی آزمایشی، بدون تغییر موجودی یا بازپرداخت/);
+  });
+
   assert.equal((await getReport('.html',outsiderCookie)).status,404);
   const html=await getReport('.html',ownerCookie);
   assert.equal(html.headers.get('cache-control'),'no-store');
   const output=await html.text();
   assert.match(output,/گزارش عملیات همین فروشگاه/);assert.match(output,/به منبع واقعی متصل نیست/);
+  assert.match(output,/مرجوعی آزمایشی، بدون تغییر موجودی یا بازپرداخت/);
   assert.equal(output.includes(rows[0].id),false);
 
 
@@ -508,11 +517,14 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.locator('#guest-history-list summary').first().click();
    await page.locator('#guest-history-list summary').first().click();
    await page.getByText('درخواست تأیید شد؛ کالا دریافت نشده و وجهی برنگشته است.',{exact:true}).waitFor();
+   await seller.locator('#returnMetricCells').getByText('تأییدشده، در انتظار دریافت: ۱',{exact:true}).waitFor();
    await seller.getByRole('button',{name:'ثبت دریافت آزمایشی',exact:true}).click();
    await seller.getByRole('button',{name:'ثبت دریافت آزمایشی',exact:true}).waitFor({state:'hidden'});
    await page.locator('#guest-history-list summary').first().click();
    await page.locator('#guest-history-list summary').first().click();
    await page.getByText('دریافت آزمایشی مرجوعی ثبت شد؛ موجودی تغییر نکرده و وجهی برنگشته است.',{exact:true}).waitFor();
+   await seller.locator('#returnMetricCells').getByText('تأییدشده، در انتظار دریافت: ۰',{exact:true}).waitFor();
+   await seller.locator('#returnMetricCells').getByText(/دریافت آزمایشی ثبت‌شده: [۱۲]/).waitFor();
    assert.deepEqual(await balances(),beforePrint);
 
    await page.getByRole('button',{name:'ارسال درخواست',exact:true}).click();

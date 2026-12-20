@@ -2,7 +2,7 @@
 const by=(id)=>document.getElementById(id);
 const show=(message)=>{by('status').textContent=message??'';};
 let selected=undefined, agreement=undefined, shops=[], candidate=null, themeState=null, viewCounter=0;
-let needsCorrection=null;
+let needsCorrection=null,returnMetricsRevision=0;
 const stockIntents=new Map();
 const label={draft:'پیش‌نویس',published:'منتشرشده',archived:'بایگانی',submitted:'در صف بازبینی',needs_changes:'نیاز به اصلاح',approved:'تأییدشده',rejected:'ردشده'};
 async function request(path,method='GET',value,headers={}){
@@ -133,7 +133,7 @@ async function loadPaymentReadiness(prefix,view){
  }
 }
 async function loadOffers(){
- const view=++viewCounter;
+ const view=++viewCounter, returnRevision=++returnMetricsRevision;
  by('paymentReadiness').hidden=true;by('paymentReadiness').open=false;by('paymentChecks').hidden=true;
  by('paymentHeadline').textContent='';by('paymentLocalChecks').replaceChildren();by('paymentLiveChecks').replaceChildren();
  by('paymentExerciseHistory').hidden=true;by('paymentExerciseRows').replaceChildren();by('paymentExerciseStatus').textContent='';
@@ -141,6 +141,7 @@ async function loadOffers(){
  by('paymentRunnerScenario').value='approve';by('paymentRunnerScenario').disabled=false;
  by('paymentRunnerOrder').disabled=false;by('paymentRunnerForm').querySelector('button').disabled=false;
  by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
+ by('returnMetrics').hidden=true;by('returnMetricCells').replaceChildren();
  by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
  if(!selected){by('dashboard').hidden=true;return;}
@@ -172,6 +173,7 @@ async function loadOffers(){
  for(const [name,value] of [['موجودی فیزیکی',fa.format(BigInt(stats.inventory.on_hand))],['آزاد',fa.format(BigInt(stats.inventory.available))],['رزروشده',fa.format(BigInt(stats.inventory.reserved))],['ارزش موجودی به قیمت کاتالوگ',worth],['رزرو آزمایشی فعال',fa.format(BigInt(stats.drafts.open))]]){
   const cell=document.createElement('span');cell.textContent=name+': '+value;by('metrics').append(cell);
  }
+ if(returnRevision===returnMetricsRevision)renderReturnMetrics(stats.operations.returns);
  const max=Math.max(1,...stats.daily.map(x=>Number(x.reservations)));
  const localDay=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',month:'short',day:'numeric'});
  by('draftTrend').replaceChildren();
@@ -305,6 +307,24 @@ async function loadShipping(prefix,view){
   box.hidden=false;
  }catch(e){if(e.status!==404&&view===viewCounter){box.hidden=false;rows.replaceChildren();message.textContent='تنظیمات تحویل فعلاً در دسترس نیست.';}}
 }
+function renderReturnMetrics(returns){
+ by('returnMetrics').hidden=true;by('returnMetricCells').replaceChildren();
+ const fa=new Intl.NumberFormat('fa-IR');
+ if(returns){
+  for(const [name,value] of [
+   ['در انتظار بررسی',returns.awaiting_decision],['تأییدشده، در انتظار دریافت',returns.awaiting_receipt],
+   ['دریافت آزمایشی ثبت‌شده',returns.received_simulated],['ردشده',returns.declined]
+  ]){
+   const cell=document.createElement('span');cell.textContent=name+': '+fa.format(BigInt(value));by('returnMetricCells').append(cell);
+  }
+  by('returnMetrics').hidden=false;
+ }
+}
+async function refreshReturnMetrics(prefix,view){
+ const revision=++returnMetricsRevision, current=()=>view===viewCounter&&revision===returnMetricsRevision&&!by('workspace').hidden;
+ try{const x=await request(prefix+'/overview');if(current())renderReturnMetrics(x.operations.returns);}
+ catch{if(current())renderReturnMetrics(null);}
+}
 async function loadReturns(prefix,view){
  const path=prefix+'/local-returns';
  try{
@@ -323,7 +343,7 @@ async function loadReturns(prefix,view){
      receive.disabled=true;
      try{
       await request(path+'/'+x.id+'/received','POST',{});
-      if(view===viewCounter)await loadReturns(prefix,view);
+      if(view===viewCounter)await Promise.all([loadReturns(prefix,view),refreshReturnMetrics(prefix,view)]);
      }catch(error){if(view===viewCounter){by('returnsStatus').textContent=error.message;receive.disabled=false;}}
     });
     li.append(receive);
@@ -334,7 +354,7 @@ async function loadReturns(prefix,view){
      const button=document.createElement('button');button.type='button';button.textContent=label;
      button.addEventListener('click',async()=>{
       for(const control of actions.children)control.disabled=true;
-      try{await request(path+'/'+x.id+'/decide','POST',{decision:choice});if(view===viewCounter)await loadReturns(prefix,view);}
+      try{await request(path+'/'+x.id+'/decide','POST',{decision:choice});if(view===viewCounter)await Promise.all([loadReturns(prefix,view),refreshReturnMetrics(prefix,view)]);}
       catch(e){if(view!==viewCounter)return;if(e.status===409)await loadReturns(prefix,view);
        if(view!==viewCounter)return;by('returnsStatus').textContent=e.message;
        for(const control of actions.children)control.disabled=false;

@@ -44,15 +44,30 @@ export async function overview(pool,{actor,tenant,store}){
    SELECT (count(*) FILTER(WHERE on_hand-reserved=0))::text empty,
     (count(*) FILTER(WHERE on_hand-reserved BETWEEN 1 AND 3))::text low
    FROM commerce.stock_balances WHERE tenant_id=$1 AND store_id=$2`,[tenant,store])).rows[0];
-  return {inventory,drafts,daily,operations:{orders,simulation,levels,lowStockThreshold:3},canExportCatalog:can_export_catalog,sales:{status:'not_connected',grossIrr:null,netIrr:null,collectedIrr:null},timezone:'Asia/Tehran'};
+  // The return queue is visible to the same owner/manager roles as catalog export.
+  // Never infer zero from rows hidden by RLS for a sales or finance user.
+  const returns=can_export_catalog?(await c.query(`
+   SELECT (count(*) FILTER(WHERE r.decision IS NULL))::text awaiting_decision,
+    (count(*) FILTER(WHERE r.decision='approved' AND e.return_id IS NULL))::text awaiting_receipt,
+    (count(*) FILTER(WHERE e.return_id IS NOT NULL))::text received_simulated,
+    (count(*) FILTER(WHERE r.decision='declined'))::text declined
+   FROM commerce.local_returns r LEFT JOIN commerce.local_return_receipts e
+    ON e.tenant_id=r.tenant_id AND e.store_id=r.store_id AND e.return_id=r.id
+   WHERE r.tenant_id=$1 AND r.store_id=$2`,[tenant,store])).rows[0]:null;
+  return {inventory,drafts,daily,operations:{orders,simulation,levels,returns,lowStockThreshold:3},canExportCatalog:can_export_catalog,sales:{status:'not_connected',grossIrr:null,netIrr:null,collectedIrr:null},timezone:'Asia/Tehran'};
  });
 }
 
 const fa=new Intl.NumberFormat('fa-IR');
 export function operationsHtml(x){
+ const r=x.operations.returns;
  const rows=[
   ['سفارش‌های آزمایشی بدون پرداخت',[['همه',x.operations.orders.total],['رزرو فعال',x.operations.orders.open],['منقضی',x.operations.orders.expired],['لغوشده',x.operations.orders.cancelled]]],
   ['آخرین مرحلهٔ ثبت‌شدهٔ تمرین',[['آماده‌سازی',x.operations.simulation.packed],['ارسال شبیه‌سازی‌شده',x.operations.simulation.shipped],['تحویل مرسولهٔ شبیه‌سازی‌شده',x.operations.simulation.delivered],['آمادهٔ تحویل حضوری',x.operations.simulation.pickup_ready],['تحویل حضوری شبیه‌سازی‌شده',x.operations.simulation.picked_up]]],
+  ...(r?[['مرجوعی آزمایشی، بدون تغییر موجودی یا بازپرداخت',[
+   ['در انتظار بررسی',r.awaiting_decision],['تأییدشده، در انتظار دریافت',r.awaiting_receipt],
+   ['دریافت آزمایشی ثبت‌شده',r.received_simulated],['ردشده',r.declined]
+  ]]]:[]),
   ['موجودی آزاد',[['گونه با موجودی آزاد صفر',x.operations.levels.empty],['گونه با موجودی آزاد ۱ تا ۳ واحد',x.operations.levels.low]]],
  ];
  return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
