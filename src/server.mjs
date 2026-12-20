@@ -35,6 +35,10 @@ import { attachImage,listImages,removeImage,publicImage,binaryImageBody,MediaErr
 import { applyBatch,stage,sample,ImportError,xlsxType,xlsxMax } from './catalog-import.mjs';
 
 const publicHome='<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>فروشگاه‌ساز ایران</title><body><main><h1>فروشگاه‌ساز ایران</h1><p>محیط توسعهٔ محلی</p><p>در این نسخه هنوز فروشگاه عمومی یا پرداخت فعال نیست.</p></main></body></html>';
+const publicUnavailable='<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'+
+ '<meta name="viewport" content="width=device-width,initial-scale=1"><title>فروشگاه موقتاً در دسترس نیست</title>'+
+ '<link rel="stylesheet" href="/assets/store.css"><main><h1>فروشگاه موقتاً در دسترس نیست</h1>'+
+ '<p>چند لحظه دیگر دوباره تلاش کنید.</p><p><a href="">تلاش دوباره</a></p></main></html>';
 const sellerAssets=new Map([
  ['/seller',['text/html','seller.html']],
  ['/assets/seller.css',['text/css','seller.css']],
@@ -89,6 +93,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
  let loginSlots=0;
  return createServer(async(req,res)=>{
   const requestId=randomUUID();res.setHeader('X-Request-Id',requestId);
+  let publicDocument=false;
   try{
    const expected=configured??new URL('http://127.0.0.1:'+req.socket.localPort);
    if(req.headers.host!==expected.host)stop(421,'origin');
@@ -117,6 +122,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
    if(req.method==='GET' && shop){
     if(!slugOk(shop[1])||(shop[2]&&!slugOk(shop[2])))stop(404,'missing');
     const filters=shop[2]||shop[3]?undefined:catalogFilters(url.searchParams);
+    publicDocument=true;
     const page=await storefront(pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot),shop[3]??null);
     if(!page)stop(404,'missing');
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
@@ -578,6 +584,11 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
   }catch(e){
    if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError || e instanceof CheckoutError || e instanceof ReportError || e instanceof MediaError || e instanceof ImportError || e instanceof ThemeError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId,...(e instanceof CheckoutError&&Array.isArray(e.recovery)?{recovery:e.recovery}:{})});
    warn(JSON.stringify({event:'request_failed',requestId}));
+   if(!res.headersSent&&publicDocument){
+    res.writeHead(503,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Retry-After':'15',
+     'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+     'X-Content-Type-Options':'nosniff'});return res.end(publicUnavailable);
+   }
    if(!res.headersSent)reply(res,503,{code:'unavailable',message:messages.unavailable,requestId});
    else res.end();
   }

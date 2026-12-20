@@ -29,12 +29,13 @@ try{
 process.env.PGUSER='commerce_runtime';
 const pool=poolFromEnv({warn:event=>warnings.push(event)});
 const server=application(pool,{warn:event=>warnings.push(event)});
+let browser=null;
 try{
  server.listen(0,'127.0.0.1');await once(server,'listening');
  const origin='http://127.0.0.1:'+server.address().port;
  const get=async path=>{
   const r=await fetch(origin+path,{redirect:'error',signal:AbortSignal.timeout(7500)});
-  return {status:r.status,body:await r.text()};
+  return {status:r.status,body:await r.text(),type:r.headers.get('content-type'),retry:r.headers.get('retry-after')};
  };
  const check=async (path,status)=>(assert.equal((await get(path)).status,status));
  await check('/health/live',200);await check('/health/ready',200);
@@ -42,21 +43,40 @@ try{
  assert.equal(before.status,200);assert.match(before.body,/کالای آزمون بازیابی/);
  await run(control,['-D',data,'-m','fast','-w','stop'],{timeout:15000});
  await check('/health/live',200);
- await check('/health/ready',503);
+ const unhealthy=await get('/health/ready');
+ assert.equal(unhealthy.status,503);assert.equal(JSON.parse(unhealthy.body).code,'unavailable');
+ assert.match(unhealthy.type,/application\/json/);
  const failure=await get('/shop/recovery-shop/products/recovery-item');
- assert.equal(failure.status,503);
- assert.equal(JSON.parse(failure.body).code,'unavailable');
+ assert.equal(failure.status,503);assert.match(failure.type,/text\/html/);assert.equal(failure.retry,'15');
+ assert.match(failure.body,/فروشگاه موقتاً در دسترس نیست/);
  assert.doesNotMatch(failure.body,/postgres|connection|socket|ECONN/i);
+ let page=null;
+ if(process.env.COMMERCE_BROWSER_TEST==='1'){
+  const {chromium}=await import('playwright-core');browser=await chromium.launch();
+  page=await browser.newPage({viewport:{width:390,height:844}});
+  const shown=await page.goto(origin+'/shop/recovery-shop/products/recovery-item?from=fixture');
+  assert.equal(shown.status(),503);assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
+  await page.getByRole('heading',{name:'فروشگاه موقتاً در دسترس نیست',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ }
+
  await run(control,['-D',data,'-l',join(root,'log'),'-o',"-h '' -k "+join(root,'socket')+' -p 5432','-w','start'],{timeout:15000});
  await check('/health/ready',200);
  assert.deepEqual(await get('/shop/recovery-shop/products/recovery-item'),before);
+ if(page){
+  await page.getByRole('link',{name:'تلاش دوباره',exact:true}).click();
+  await page.getByRole('heading',{name:'کالای آزمون بازیابی',exact:true}).waitFor();
+  assert.match(page.url(),/[?]from=fixture$/);
+ }
+
  assert.ok(warnings.some(x=>JSON.parse(x).event==='request_failed'));
  assert.ok(warnings.some(x=>x==='{"event":"db_idle_connection_lost"}'));
  assert.ok(warnings.every(event=>/^(?:\{"event":"db_idle_connection_lost"\}|\{"event":"request_failed","requestId":"[0-9a-f-]+"\})$/.test(event)));
 
  console.log(JSON.stringify({liveWhileDown:200,readinessWhileDown:503,storefrontWhileDown:503,
-  readinessRecovered:200,sameProductAfterRestart:true,physicalCluster:'disposable-local'}));
+  readinessRecovered:200,sameProductAfterRestart:true,mobileRetried:Boolean(page),physicalCluster:'disposable-local'}));
 }finally{
+ if(browser)await browser.close();
  if(server.listening)await new Promise(resolve=>server.close(resolve));
  await pool.end();
 }
