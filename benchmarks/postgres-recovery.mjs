@@ -42,10 +42,10 @@ try{
  };
  const check=async (path,status)=>(assert.equal((await get(path)).status,status));
  const recoveryGuest=token(), recoveryKey=randomUUID();
- const reserve=async()=>{
-  const r=await fetch(origin+'/api/local-checkout/recovery-shop/cart',{
+ const reserve=async(host=origin)=>{
+  const r=await fetch(host+'/api/local-checkout/recovery-shop/cart',{
    method:'POST',redirect:'error',signal:AbortSignal.timeout(7500),
-   headers:{Origin:origin,'Content-Type':'application/json','X-Guest-Token':recoveryGuest,'Idempotency-Key':recoveryKey},
+   headers:{Origin:host,'Content-Type':'application/json','X-Guest-Token':recoveryGuest,'Idempotency-Key':recoveryKey},
    body:JSON.stringify({items:[{product:'recovery-item',skuId:sku,quantity:1,expectedCashIrr:'160005'}]})});
   return {status:r.status,data:await r.json()};
  };
@@ -102,13 +102,44 @@ try{
   assert.match(page.url(),/[?]from=fixture$/);
  }
 
+ // Restore the synthetic cluster snapshot to a second DB, never to the source or preview.
+ const restoredName='recovery_restore', dump=join(root,'held-reservation.dump');
+ const restoreAdmin=new pg.Pool({user:adminUser,database:restoredName});
+ const setup=new pg.Pool({user:adminUser});
+ const restoreProcess={timeout:30000,env:{...process.env,PGUSER:adminUser}};
+ let restoredRuntime,restoredServer;
+ try{
+  await setup.query('CREATE DATABASE recovery_restore');
+  await run(join(process.env.PGBIN,'pg_dump'),['-Fc','-f',dump,'commerce'],restoreProcess);
+  await run(join(process.env.PGBIN,'pg_restore'),['--exit-on-error','-d',restoredName,dump],restoreProcess);
+  restoredRuntime=new pg.Pool({user:'commerce_runtime',database:restoredName,max:2});
+  restoredServer=application(restoredRuntime,{localCheckout:true,warn:event=>warnings.push(event)});
+  restoredServer.listen(0,'127.0.0.1');await once(restoredServer,'listening');
+  const secondOrigin='http://127.0.0.1:'+restoredServer.address().port;
+  const afterRestore=await reserve(secondOrigin);
+  assert.equal(afterRestore.status,200);
+  assert.equal(afterRestore.data.id,held.data.id);
+  assert.equal(afterRestore.data.expiresAt,held.data.expiresAt);
+  assert.equal(afterRestore.data.paymentEnabled,false);
+  const {rows:[audit]}=await restoreAdmin.query(`SELECT
+   (SELECT on_hand FROM commerce.stock_balances WHERE sku_id=$1) AS stock,
+   (SELECT reserved FROM commerce.stock_balances WHERE sku_id=$1) AS reserved,
+   (SELECT count(*)::int FROM commerce.local_cart_receipts WHERE store_id=$2) AS receipts,
+   (SELECT count(*)::int FROM commerce.local_orders WHERE store_id=$2) AS orders,
+   (SELECT count(*)::int FROM commerce.local_payment_exercise_attempts WHERE store_id=$2) AS payments`,[sku,store]);
+  assert.deepEqual(audit,{stock:2,reserved:1,receipts:1,orders:0,payments:0});
+  await assert.rejects(restoredRuntime.query('SELECT guest_hash FROM commerce.local_cart_receipts'),{code:'42501'});
+ }finally{
+  if(restoredServer?.listening)await new Promise(resolve=>restoredServer.close(resolve));
+  await Promise.all([restoredRuntime?.end(),restoreAdmin.end(),setup.end()]);
+ }
  assert.ok(warnings.some(x=>JSON.parse(x).event==='request_failed'));
  assert.ok(warnings.some(x=>x==='{"event":"db_idle_connection_lost"}'));
  assert.ok(warnings.every(event=>/^(?:\{"event":"db_idle_connection_lost"\}|\{"event":"request_failed","requestId":"[0-9a-f-]+"\})$/.test(event)));
 
  console.log(JSON.stringify({liveWhileDown:200,readinessWhileDown:503,storefrontWhileDown:503,
   readinessRecovered:200,sameProductAfterRestart:true,mobileRetried:Boolean(page),holdWhileDown:503,replayedSameHold:true,
-  holdDeadlineUnchanged:true,reserved:1,orders:0,payments:0,physicalCluster:'disposable-local'}));
+  holdDeadlineUnchanged:true,replayedSameHoldAfterRestore:true,restoredRuntimeCannotReadGuestHash:true,reserved:1,orders:0,payments:0,physicalCluster:'disposable-local'}));
 }finally{
  if(browser)await browser.close();
  if(server.listening)await new Promise(resolve=>server.close(resolve));
