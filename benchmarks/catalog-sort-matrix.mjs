@@ -83,6 +83,12 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   await comparePricedAnchors({admin,runtime,tenant});
   return;
  }
+ if(process.env.COMMERCE_LOAD_SORT_POLICY_NESTED_PLAN==='1'){
+  assert.ok(compareVisibility&&!probeVisibility);
+  const {inspectPriceFunction}=await import('./catalog-price-function-plan.mjs');
+  await inspectPriceFunction({admin,selectVisibilityPlan});
+  return;
+ }
  let useFloor=false;
  if(probeVisibility){
   const targets=[shapes[0],shapes[4]], reference=new Map();
