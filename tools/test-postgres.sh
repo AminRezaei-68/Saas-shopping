@@ -26,6 +26,12 @@ SQL
 export PGDATABASE=commerce COMMERCE_PG_TEST=1
 for file in db/[0-9]*.sql; do psql -X -v ON_ERROR_STOP=1 -q -f "$file"; done
 if [[ "${1:-}" == catalog-load ]]; then
+ if [[ "${COMMERCE_LOAD_METADATA_COMPARE:-0}" == 1 ]]; then
+  mkdir "$base/app-before"
+  git archive c9a2ae8 src | tar -xf - -C "$base/app-before"
+  ln -s "$PWD/node_modules" "$base/app-before/node_modules"
+  export COMMERCE_LOAD_BASELINE="$base/app-before/src/server.mjs"
+ fi
  node benchmarks/catalog-search.mjs
 elif [[ "${1:-}" == checkout-load ]]; then
  node benchmarks/checkout.mjs

@@ -255,9 +255,10 @@ function catalogNav(key,f,more){
   (more&&f.page<250?'<a rel="next" href="'+href(f.page+1)+'">صفحهٔ بعد</a>':'')+'</nav>';
 }
 export async function storefront(pool,key,product,filters=catalogFilters(new URLSearchParams()),localCheckout=false,media=false,stage=null){
- const store=(await pool.query('SELECT * FROM commerce.public_store($1)',[key])).rows[0];
+ const store=(await pool.query(`SELECT s.slug,s.label,t.preset,t.headline
+  FROM commerce.public_store($1) s
+  LEFT JOIN LATERAL commerce.public_store_theme(s.slug) t ON true`,[key])).rows[0];
  if(!store)return null;
- Object.assign(store,(await pool.query('SELECT * FROM commerce.public_store_theme($1)',[key])).rows[0]??{});
  if(stage){
   if(!localCheckout)return null;
   if(stage!=='cart')return shell(store,'',true,stage);

@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
 
@@ -108,6 +109,48 @@ try{
  assert.deepEqual(after,before);
  console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:searchCategory,
   errors:0,p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300}));
+ if(process.env.COMMERCE_LOAD_METADATA_COMPARE==='1'){
+  measuring=false;
+  assert.ok(mixed,'Use the multi-variant fixture');
+  const baselineModule=process.env.COMMERCE_LOAD_BASELINE;
+  assert.equal(baselineModule,process.env.PGHOST.replace(/socket$/,'app-before/src/server.mjs'));
+  const baseline=(await import(pathToFileURL(baselineModule))).application(runtime,{warn:x=>console.error(x)});
+  const actor=randomUUID(),themed=randomUUID(),retired=randomUUID(),privateStore=randomUUID();
+  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'benchmark-theme@example.test','unused fixture')",[actor]);
+  await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label,published) VALUES($1,$2,'benchmark-private','فروشگاه خصوصی',false)",[privateStore,tenant]);
+  await admin.query(`INSERT INTO commerce.store_theme_revisions(id,tenant_id,store_id,actor_id,preset,headline)
+   VALUES($1,$2,$3,$4,'minimal','نسخهٔ پیشین'),($5,$2,$3,$4,'electronics','عنوان عمومی تازه')`,[retired,tenant,store,actor,themed]);
+  await admin.query('UPDATE commerce.stores SET active_theme_id=$1 WHERE id=$2',[themed,store]);
+  try{
+   baseline.listen(0,'127.0.0.1');await once(baseline,'listening');
+   const oldOrigin='http://127.0.0.1:'+baseline.address().port;
+   const newOrigin=new URL(url).origin;
+   const paths=[new URL(url).pathname+new URL(url).search,'/shop/benchmark-other','/shop/benchmark-private',
+    '/shop/unknown','/shop/benchmark-shop?min=-1'];
+   for(const [i,path] of paths.entries()){
+    const [old,newer]=await Promise.all([oldOrigin,newOrigin].map(x=>fetch(x+path)));
+    assert.equal(newer.status,[200,200,404,404,422][i]);
+    assert.equal(newer.status,old.status);
+    const html=await newer.text();
+    assert.equal(html,await old.text());
+    if(i===0){assert.match(html,/عنوان عمومی تازه/);assert.doesNotMatch(html,/نسخهٔ پیشین/);}
+    if(i===1)assert.match(html,/body class="theme-general"/);
+    if(i===2)assert.doesNotMatch(html,/فروشگاه خصوصی/);
+   }
+   const samplesByVariant=[];
+   for(const [variant,origin] of [['baseline',oldOrigin],['joined',newOrigin],['joined',newOrigin],['baseline',oldOrigin]]){
+    const target=origin+paths[0],samples=[];
+    await search(target);
+    for(let wave=0;wave<rounds;wave++)
+     samples.push(...await Promise.all(Array.from({length:concurrency},()=>search(target))));
+    samples.sort((a,b)=>a-b);
+    const p=q=>Number(samples[Math.ceil(samples.length*q)-1].toFixed(1));
+    samplesByVariant.push({variant,requests:samples.length,errors:0,p50Ms:p(.5),p95Ms:p(.95)});
+   }
+   assert.deepEqual(await counts(),before);
+   console.log(JSON.stringify({metadataComparison:samplesByVariant,identicalHttpCases:paths.length,concurrency}));
+  }finally{if(baseline.listening)await new Promise(resolve=>baseline.close(resolve));}
+ }
  if(process.env.COMMERCE_LOAD_COMPARE==='1'){
   measuring=false;
   // The database was created by the disposable harness above. Candidate only.
