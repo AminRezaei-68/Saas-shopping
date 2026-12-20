@@ -1,6 +1,6 @@
 import { digest,tokenFormat,uuid } from './security.mjs';
 import { slugOk,validPrice } from './catalog.mjs';
-export class CheckoutError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
+export class CheckoutError extends Error{constructor(status,code,recovery){super(code);this.code=code;this.status=status;this.recovery=recovery;}}
 const stop=(s,c)=>{throw new CheckoutError(s,c);};
 export async function makeDraft(pool,shop,product,token,key,v){
  if(!tokenFormat(token)||!uuid(key)||!validPrice(v.expectedCashIrr)||!Number.isInteger(v.quantity)||v.quantity<1||v.quantity>10||
@@ -23,9 +23,9 @@ export async function makeCart(pool,shop,guest,key,input){
   items.some(x=>!x.skuId&&items.filter(y=>y.product===x.product).length>1))stop(422,'invalid');
  const {rows:[{result}]}=await pool.query('SELECT commerce.reserve_local_cart($1,$2,$3,$4) AS result',
   [shop,digest(guest),key,JSON.stringify(items)]);
- const {code,...receipt}=result;
- if(code==='missing')stop(404,'missing');
- if(['unavailable','conflict','price_changed'].includes(code))stop(409,'checkout_'+code);
+ const {code,recovery,...receipt}=result;
+ if(code==='missing')throw new CheckoutError(404,'missing',recovery);
+ if(['unavailable','conflict','price_changed'].includes(code))throw new CheckoutError(409,'checkout_'+code,recovery);
  if(!['created','replayed'].includes(code))stop(422,'invalid');
  return {...receipt,replayed:code==='replayed'};
 }

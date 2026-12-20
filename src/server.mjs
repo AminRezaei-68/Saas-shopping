@@ -374,7 +374,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
    });
    return reply(res,200,data);
   }catch(e){
-   if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError || e instanceof CheckoutError || e instanceof ReportError || e instanceof MediaError || e instanceof ImportError || e instanceof ThemeError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
+   if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError || e instanceof CheckoutError || e instanceof ReportError || e instanceof MediaError || e instanceof ImportError || e instanceof ThemeError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId,...(e instanceof CheckoutError&&Array.isArray(e.recovery)?{recovery:e.recovery}:{})});
    warn(JSON.stringify({event:'request_failed',requestId}));
    if(!res.headersSent)reply(res,503,{code:'unavailable',message:messages.unavailable,requestId});
    else res.end();

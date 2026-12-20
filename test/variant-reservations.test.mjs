@@ -71,7 +71,13 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
  const items=[{product,skuId:offer.sku,quantity:1,expectedCashIrr:'10000'},{product,skuId:second.id,quantity:1,expectedCashIrr:'15505'}];
  const hold=(items,id=randomUUID())=>request(checkout+'/cart','POST',{items},null,auth(id));
  assert.equal((await hold([items[0],items[0]])).status,422);
- assert.equal((await hold([items[0],{...items[1],quantity:3}])).status,409);
+ const nonAtomic=await hold([items[0],{...items[1],quantity:3}]);assert.equal(nonAtomic.status,409);
+ const failure=await nonAtomic.json();
+ assert.deepEqual(Object.fromEntries(failure.recovery.map(x=>[x.skuId,x.status])),{[offer.sku]:'available',[second.id]:'unavailable'});
+ assert.ok(failure.recovery.every(x=>Object.keys(x).sort().join(',')==='product,skuId,status'));
+ const priceFailure=await hold([items[0],{...items[1],expectedCashIrr:'1'}]);
+ assert.equal(priceFailure.status,409);
+ assert.equal((await priceFailure.json()).recovery.find(x=>x.skuId===second.id).status,'price_changed');
  assert.deepEqual(await balances(),{[offer.sku]:0,[second.id]:1,[hidden.id]:0});
  const cartKey=randomUUID(), cart=await hold(items,cartKey);assert.equal(cart.status,201);
  const receipt=await cart.json();
@@ -98,5 +104,26 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await page.getByLabel('گونهٔ کالا',{exact:true}).selectOption(second.id);
   await page.getByText('این گونه فعلاً موجود نیست.',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  // A second buyer adds both choices; another hold then takes the last second variant.
+  const replenished=await request(prefix+'/skus/'+second.id+'/adjustments','POST',{delta:1,reason:'نمونهٔ تغییر موجودی پس از افزودن به سبد'},owner,{'Idempotency-Key':randomUUID()});
+  assert.equal(replenished.status,201);
+  const next=await browser.newPage({viewport:{width:390,height:844}});
+  await next.goto(origin+productUrl);
+  const selectNext=next.getByLabel('گونهٔ کالا',{exact:true}),addNext=next.getByRole('button',{name:'افزودن / تغییر تعداد در سبد',exact:true});
+  await selectNext.selectOption(offer.sku);await addNext.click();
+  await selectNext.selectOption(second.id);await addNext.click();
+  assert.equal((await one(second.id,'15505')).status,201);
+  await next.getByRole('button',{name:'رزرو یک‌جای سبد',exact:true}).click();
+  await next.locator('#cart-excluded').getByText('کالای دونوعی • رنگ دوم — برای تعداد انتخاب‌شده موجود نیست',{exact:true}).waitFor();
+  assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:4,[hidden.id]:0});
+  assert.equal(await next.locator('#cart-lines li').count(),2);
+  await next.getByRole('button',{name:'فقط اقلام موجود را رزرو کن',exact:true}).click();
+  await next.getByRole('button',{name:'ثبت سفارش آزمایشی',exact:true}).waitFor();
+  assert.equal(await next.locator('#cart-lines li').count(),1);
+  assert.deepEqual(await balances(),{[offer.sku]:3,[second.id]:4,[hidden.id]:0});
+  await next.getByRole('button',{name:'ثبت سفارش آزمایشی',exact:true}).click();
+  await next.locator('#cart-order-result').getByText(/پرداخت و ارسال غیرفعال است/).waitFor();
+  const subset=(await admin.query('SELECT item_snapshot FROM commerce.local_orders WHERE store_id=$1 ORDER BY created_at DESC LIMIT 1',[store])).rows[0].item_snapshot;
+  assert.deepEqual(subset.map(x=>x.title),['کالای دونوعی • رنگ اول']);
  }
 });
