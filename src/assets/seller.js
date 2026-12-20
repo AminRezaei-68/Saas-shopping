@@ -252,6 +252,38 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
     run.type='button';run.className='secondary';run.textContent='اجرای تمرین';
     status.setAttribute('role','status');
     exercise.append(heading,notice,label,scenario,run,status);details.append(exercise);
+    const balance=document.createElement('details'),balanceHeading=document.createElement('summary');
+    const balanceForm=document.createElement('form'),amountLabel=document.createElement('label'),amount=document.createElement('input');
+    const calculate=document.createElement('button'),balanceStatus=document.createElement('p'),balanceRows=document.createElement('ol');
+    balanceHeading.textContent='پیش‌نمایش ماندهٔ اقساط';
+    amount.id='balance-preview-'+x.id;amountLabel.htmlFor=amount.id;amountLabel.textContent='مبلغ فرضی (تومان)';
+    amount.inputMode='decimal';amount.maxLength=28;amount.required=true;
+    calculate.type='submit';calculate.className='secondary';calculate.textContent='محاسبهٔ مانده';
+    balanceStatus.setAttribute('role','status');
+    balanceRows.setAttribute('aria-label','ماندهٔ فرضی هر قسط');
+    balanceForm.append(amountLabel,amount,calculate);
+    balance.append(balanceHeading,balanceForm,balanceStatus,balanceRows);details.append(balance);
+    amount.addEventListener('input',()=>{balanceStatus.textContent='';balanceRows.replaceChildren();});
+    balanceForm.addEventListener('submit',async event=>{
+     event.preventDefault();
+     if(!current()||calculate.disabled)return;
+     balanceRows.replaceChildren();
+     const amountIrr=parseToman(amount.value);
+     if(!amountIrr||amountIrr==='0'){balanceStatus.textContent='مبلغ فرضیِ بیشتر از صفر به تومان وارد کنید.';return;}
+     calculate.disabled=true;amount.readOnly=true;balanceStatus.textContent='در حال محاسبه…';
+     try{
+      const answer=await request(path+'/'+encodeURIComponent(x.id)+'/balance-preview','POST',{amountIrr});
+      if(!current())return;
+      if(answer.draftId!==x.id||answer.version!==x.version||answer.amountIrr!==amountIrr||answer.simulation!==true||
+       ['receiptCreated','contractCreated','moneyReceived'].some(name=>answer[name]!==false))throw new Error('نتیجهٔ معتبر نرسید.');
+      const states={covered:'پوشش کامل',overdue:'ماندهٔ سررسیدگذشته',due_today:'سررسید امروز',upcoming:'سررسید آتی'};
+      list(balanceRows,answer.items,line=>'قسط '+money.format(line.sequence)+' • '+states[line.state]+
+       ' • سهم فرضی: '+toman(line.appliedIrr)+' • مانده: '+toman(line.outstandingIrr));
+      balanceStatus.textContent='ماندهٔ فرضی: '+toman(answer.outstandingIrr)+' • سررسیدگذشته: '+toman(answer.overdueIrr)+
+       ' • هیچ دریافتی ثبت نشد.';
+     }catch(error){if(current()){balanceRows.replaceChildren();balanceStatus.textContent=error.message;}}
+     finally{if(current()){calculate.disabled=false;amount.readOnly=false;}}
+    });
     scenario.addEventListener('change',()=>{status.textContent='';});
     run.addEventListener('click',async()=>{
      if(!current()||run.disabled)return;

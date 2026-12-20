@@ -63,3 +63,22 @@ export function allocateOldest(lines,receivedIrr){
   return {sequence:l.sequence,appliedIrr:String(applied),outstandingIrr:String(open[i]-applied)};
  });
 }
+
+export function installmentBalancePreview(schedule,amountIrr,referenceAt){
+ iranParts(referenceAt); // Validate the UTC instant before deriving its Tehran date.
+ const day=dm(gregorian,Date.parse(referenceAt));
+ const localDate=[day.year,String(day.month).padStart(2,'0'),String(day.day).padStart(2,'0')].join('-');
+ if(!Array.isArray(schedule)||!schedule.length)throw new RangeError('Missing example schedule');
+ const applied=allocateOldest(schedule.map(x=>({sequence:x.sequence,outstandingIrr:x.unitsIrr})),amountIrr);
+ let outstanding=0n,overdue=0n;
+ const items=applied.map((line,index)=>{
+  const scheduleLine=schedule[index],remaining=BigInt(line.outstandingIrr);
+  outstanding+=remaining;
+  const state=remaining===0n?'covered':scheduleLine.lateFromLocalDate<=localDate?'overdue':
+   scheduleLine.localDate===localDate?'due_today':'upcoming';
+  if(state==='overdue')overdue+=remaining;
+  return {...line,state,jalali:scheduleLine.jalali};
+ });
+ return {items,amountIrr,outstandingIrr:String(outstanding),overdueIrr:String(overdue),simulation:true,
+  receiptCreated:false,contractCreated:false,moneyReceived:false};
+}

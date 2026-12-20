@@ -110,6 +110,19 @@ test('P6 local preview takes one plan from manager draft to owner review without
   await exercise.getByLabel('سناریوی نمونه',{exact:true}).selectOption('sample_stop');
   await run.click();
   await exercise.getByText('تمرین در بررسی شرایط متوقف شد. درخواست یا نتیجهٔ اعتبار ثبت نشد.',{exact:true}).waitFor();
+  await version.getByText('پیش‌نمایش ماندهٔ اقساط',{exact:true}).click();
+  const balance=version.locator('details').filter({hasText:'پیش‌نمایش ماندهٔ اقساط'});
+  await balance.getByLabel('مبلغ فرضی (تومان)',{exact:true}).fill('۴۰۰');
+  await balance.getByRole('button',{name:'محاسبهٔ مانده',exact:true}).click();
+  await balance.getByText('ماندهٔ فرضی: ۶۰۰ تومان • سررسیدگذشته: ۰ تومان • هیچ دریافتی ثبت نشد.',{exact:true}).waitFor();
+  const balanceRows=balance.getByRole('list',{name:'ماندهٔ فرضی هر قسط'}).getByRole('listitem');
+  assert.match(await balanceRows.nth(0).textContent(),/پوشش کامل.*۳۳۳٫۳ تومان/);
+  assert.match(await balanceRows.nth(1).textContent(),/۶۶٫۷ تومان.*۲۶۶٫۶ تومان/);
+  await balance.getByLabel('مبلغ فرضی (تومان)',{exact:true}).fill('۱۰۰۰٫۱');
+  await balance.getByRole('button',{name:'محاسبهٔ مانده',exact:true}).click();
+  await balance.getByText('مبلغ فرضی باید بیشتر از صفر و حداکثر برابر جمع قسط‌های نسخه باشد.',{exact:true}).waitFor();
+  assert.equal(await balanceRows.count(),0);
+
 
 
   await checkStorefront();

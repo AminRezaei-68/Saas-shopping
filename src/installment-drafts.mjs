@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { transaction } from './db.mjs';
-import { createSchedule,validSellerInterval } from './installments.mjs';
+import { createSchedule,validSellerInterval,installmentBalancePreview } from './installments.mjs';
 import { validPrice } from './catalog.mjs';
 import { uuid } from './security.mjs';
 import { CheckoutError } from './checkout.mjs';
@@ -173,9 +173,9 @@ export async function decideInstallmentReview(pool,scope,draftId,input){
 }
 
 /** A read-only, synthetic walkthrough. No applicant, decision, or financial side effects. */
-export function exerciseInstallmentApplication(pool,scope,draftId,input){
+function withExerciseVersion(pool,scope,draftId,fn){
  return withStore(pool,scope,async(c,args)=>{
-  const {rows:[row]}=await c.query(`SELECT d.id,d.version,d.conditions,v.decision,
+  const {rows:[row]}=await c.query(`SELECT d.id,d.version,d.conditions,d.schedule,v.decision,
    k.active AND k.cash_irr=d.cash_irr AND o.state<>'archived' AND NOT EXISTS (
     SELECT 1 FROM commerce.local_installment_drafts n WHERE n.tenant_id=d.tenant_id
      AND n.store_id=d.store_id AND n.sku_id=d.sku_id AND n.version>d.version
@@ -189,9 +189,24 @@ export function exerciseInstallmentApplication(pool,scope,draftId,input){
   if(!row)stop(404,'missing');
   if(!row.current||row.decision!=='checked'||!draft(row).exampleConditionsComplete)
    stop(409,'installment_exercise_unavailable');
+  return fn(row);
+ });
+}
+export function exerciseInstallmentApplication(pool,scope,draftId,input){
+ return withExerciseVersion(pool,scope,draftId,row=>{
   if(Object.keys(input).length!==1||!['sample_pass','sample_stop'].includes(input.scenario))stop(422,'invalid');
   return {draftId:row.id,version:row.version,simulation:true,
    outcome:input.scenario==='sample_pass'?'walkthrough_complete':'walkthrough_stopped',
    requestSaved:false,creditDecision:false,contractCreated:false,moneyReceived:false};
+ });
+}
+
+export function previewInstallmentBalance(pool,scope,draftId,input){
+ return withExerciseVersion(pool,scope,draftId,row=>{
+  if(Object.keys(input).length!==1||!validPrice(input.amountIrr)||input.amountIrr==='0')
+   stop(422,'installment_balance_amount');
+  try{
+   return {draftId:row.id,version:row.version,...installmentBalancePreview(row.schedule,input.amountIrr,new Date().toISOString())};
+  }catch(error){if(error instanceof RangeError)stop(422,'installment_balance_amount');throw error;}
  });
 }
