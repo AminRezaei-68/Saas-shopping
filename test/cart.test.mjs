@@ -85,6 +85,11 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'sales')",[randomUUID(),sales,a,store]);
   const salesCookie=await login('order-sales@example.test');
   const returnUrl='/api/local-checkout/test-cart-a/orders/'+orders[0].id+'/return';
+  const track=(secret=guest,shop='test-cart-a')=>fetch(addr+'/api/local-checkout/'+shop+'/orders/'+orders[0].id+'/tracking',{headers:{'X-Guest-Token':secret}});
+  const expectTrack=async status=>assert.deepEqual(await (await track()).json(),{status,simulation:true});
+  await expectTrack('registered');
+  assert.equal((await track(token())).status,404);
+  assert.equal((await track(guest,'test-cart-b')).status,404);
   const returnAs=(guestSecret=guest,method='GET',url=returnUrl)=>fetch(addr+url,{method,headers:{Origin:addr,'X-Guest-Token':guestSecret}});
   assert.deepEqual(await (await returnAs()).json(),{eligible:false,request:null});
   assert.equal((await returnAs(guest,'POST')).status,409);
@@ -92,9 +97,12 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal((await simulation(ownerCookie,1)).status,409);
   const once=await Promise.all([simulation(ownerCookie,0),simulation(ownerCookie,0)]);
   assert.deepEqual(once.map(x=>x.status).sort(),[200,201]);
+  await expectTrack('preparing');
   assert.equal((await simulation(ownerCookie,1)).status,201);
+  await expectTrack('shipped');
   const done=await simulation(ownerCookie,2);assert.equal(done.status,201);
   assert.deepEqual(await done.json(),{simulationStep:3,replayed:false,realShipment:false});
+  await expectTrack('delivered');
   assert.equal((await simulation(ownerCookie,0)).status,409);
   assert.deepEqual(await balances(),[2,3,0]);
   assert.equal((await admin.query("SELECT payment_state FROM commerce.local_orders WHERE id=$1",[rows[0].id])).rows[0].payment_state,'disabled');
@@ -250,6 +258,8 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.getByRole('link',{name:'مشاهدهٔ سفارش',exact:true}).click();
    await page.getByRole('heading',{name:'سفارش‌های من',exact:true}).waitFor();
    await page.locator('#guest-history-list summary').first().click();
+   await page.getByText('وضعیت آزمایشی: تحویل (بدون ارسال واقعی)',{exact:true}).waitFor();
+   assert.equal(await page.locator('.order-tracking [aria-current=step]').textContent(),'تحویل');
    const address=page.url();
    const beforePrint=await balances();
    await page.getByRole('button',{name:'مشاهدهٔ پیش‌فاکتور',exact:true}).click();

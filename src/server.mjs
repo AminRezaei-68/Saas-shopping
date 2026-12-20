@@ -18,7 +18,7 @@ import { overview,operationsHtml,ReportError } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
 import { guestSupport,localSupportQueue } from './local-support.mjs';
 import { guestLocalReturn,localReturns } from './local-returns.mjs';
-import { registerLocalOrder,listLocalOrders,cancelLocalOrder,simulateLocalFulfillment,guestLocalOrders } from './local-orders.mjs';
+import { registerLocalOrder,listLocalOrders,cancelLocalOrder,simulateLocalFulfillment,guestLocalOrders,guestLocalTracking } from './local-orders.mjs';
 import { applyTheme,readTheme,ThemeError } from './themes.mjs';
 
 import { attachImage,listImages,removeImage,publicImage,binaryImageBody,MediaError } from './media.mjs';
@@ -131,6 +131,12 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     if(!slugOk(cancelOrder[1])||!uuid(cancelOrder[2]))stop(404,'missing');
     if(!buyerBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
     return reply(res,200,await cancelLocalOrder(pool,cancelOrder[1],req.headers['x-guest-token'],cancelOrder[2]));
+   }
+   const guestTracking=/^\/api\/local-checkout\/([^/]+)\/orders\/([^/]+)\/tracking$/.exec(path);
+   if(req.method==='GET' && guestTracking && localCheckout){
+    if(!slugOk(guestTracking[1])||!uuid(guestTracking[2]))stop(404,'missing');
+    if(!historyBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
+    return reply(res,200,await guestLocalTracking(pool,guestTracking[1],req.headers['x-guest-token'],guestTracking[2]));
    }
    const guestReturn=/^\/api\/local-checkout\/([^/]+)\/orders\/([^/]+)\/return$/.exec(path);
    if(guestReturn && localCheckout && ['GET','POST'].includes(req.method)){

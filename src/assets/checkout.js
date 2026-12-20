@@ -122,6 +122,33 @@ if(cart){
   send.addEventListener('click',()=>void check(true));
   return {area,check};
  }
+ function orderTracking(orderId){
+  const area=document.createElement('section'), heading=document.createElement('strong'), progress=document.createElement('p'), list=document.createElement('ol');
+  const stages=[['registered','ثبت سفارش'],['preparing','آماده‌سازی'],['shipped','ارسال'],['delivered','تحویل']];
+  const path='/api/local-checkout/'+encodeURIComponent(shop)+'/orders/'+encodeURIComponent(orderId)+'/tracking';
+  let request=0;
+  heading.textContent='پیگیری سفارش';progress.setAttribute('role','status');list.className='order-tracking';
+  area.append(heading,progress,list);
+  async function check(){
+   const current=++request;
+   progress.textContent='در حال دریافت وضعیت سفارش…';list.replaceChildren();
+   try{
+    const response=await fetch(path,{headers:{'X-Guest-Token':buyer()}}), result=await response.json();
+    if(current!==request)return;
+    const index=stages.findIndex(([key])=>key===result.status);
+    if(!response.ok||result.simulation!==true||(index<0&&result.status!=='cancelled'))throw new Error('tracking unavailable');
+    if(result.status==='cancelled'){progress.textContent='سفارش لغو شده است.';return;}
+    progress.textContent='وضعیت آزمایشی: '+stages[index][1]+' (بدون ارسال واقعی)';
+    stages.forEach(([,label],i)=>{
+     const item=document.createElement('li');item.textContent=label;
+     if(i===index)item.setAttribute('aria-current','step');
+     if(i<index)item.dataset.done='true';
+     list.append(item);
+    });
+   }catch{if(current===request)progress.textContent='وضعیت سفارش فعلاً در دسترس نیست.';}
+  }
+  return {area,check};
+ }
  const historyDate=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'short',timeStyle:'short'});
  const reservationStates={held:'در انتظار پرداخت',expired:'مهلت پرداخت تمام شد',cancelled:'لغوشده'};
  const shopLabel=document.querySelector('body > header a')?.textContent?.trim()||shop;
@@ -188,9 +215,9 @@ if(cart){
     const showReceipt=document.createElement('button'), feedback=document.createElement('p');
     showReceipt.textContent='مشاهدهٔ پیش‌فاکتور';showReceipt.type='button';feedback.setAttribute('role','status');
     showReceipt.addEventListener('click',()=>void openReceipt(showReceipt,row.id,feedback));
-    const support=orderSupport(row.id), returns=orderReturn(row.id);
-    group.addEventListener('toggle',()=>{if(group.open){void support.check(false);void returns.check(false);}});
-    group.append(label,id,items,showReceipt,feedback,returns.area,support.area);li.append(group);historyRows.append(li);
+    const support=orderSupport(row.id), returns=orderReturn(row.id), tracking=orderTracking(row.id);
+    group.addEventListener('toggle',()=>{if(group.open){void tracking.check();void support.check(false);void returns.check(false);}});
+    group.append(label,id,items,showReceipt,feedback,tracking.area,returns.area,support.area);li.append(group);historyRows.append(li);
    }
    historyStatus.textContent=data.length?'':'هنوز سفارشی ثبت نکرده‌اید.';
   }catch{historyRows.replaceChildren();historyStatus.textContent='سوابق فعلاً در دسترس نیستند.';}

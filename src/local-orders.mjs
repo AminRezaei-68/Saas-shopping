@@ -24,6 +24,12 @@ export async function cancelLocalOrder(pool,shop,guest,id){
  if(!['cancelled','replayed'].includes(code))throw new CheckoutError(422,'invalid');
  return {...receipt,status:'cancelled',replayed:code==='replayed'};
 }
+export async function guestLocalTracking(pool,shop,guest,id){
+ if(!tokenFormat(guest)||!uuid(id))throw new CheckoutError(422,'invalid');
+ const {rows:[{data}]}=await pool.query('SELECT commerce.guest_local_tracking($1,$2,$3) AS data',[shop,digest(guest),id]);
+ if(!data)throw new CheckoutError(404,'missing');
+ return data;
+}
 export async function guestLocalOrders(pool,shop,guest){
  if(!tokenFormat(guest))throw new CheckoutError(422,'invalid');
  const {rows}=await pool.query('SELECT * FROM commerce.guest_local_orders($1,$2)',[shop,digest(guest)]);
