@@ -34,8 +34,40 @@ async function loadBilling(chosen){
   by('billing').hidden=false;
  }
 }
+async function loadPaymentReadiness(prefix,view){
+ const box=by('paymentReadiness'),headline=by('paymentHeadline'), checks=by('paymentChecks');
+ try{
+  const result=await request(prefix+'/payment-readiness');
+  if(view!==viewCounter||by('workspace').hidden)return;
+  const {liveState,livePaymentsEnabled,local,checks:live}=result;
+  if(liveState!=='not_connected'||livePaymentsEnabled!==false||
+   [local?.checkoutEnabled,local?.storePublished,local?.hasPublishedVariant].some(x=>typeof x!=='boolean')||
+   live?.merchant!=='not_configured'||live.domainAndCallback!=='not_verified'||
+   live.sandboxPayment!=='not_tested'||live.activation!=='not_available')throw new Error('unknown payment status');
+  headline.textContent='درگاه متصل نیست. هیچ پرداخت واقعی انجام نمی‌شود.';
+  list(by('paymentLocalChecks'),[
+   local.storePublished?'ویترین این فروشگاه منتشر شده است.':'ویترین این فروشگاه هنوز در دسترس نیست.',
+   local.hasPublishedVariant?'کالای منتشرشده با گونهٔ فعال دارد.':'هنوز کالای منتشرشده با گونهٔ فعال ندارد.',
+   local.checkoutEnabled?'ثبت سفارش آزمایشی بدون پرداخت فعال است.':'ثبت سفارش آزمایشی در این محیط غیرفعال است.'
+  ],x=>x);
+  list(by('paymentLiveChecks'),[
+   'حساب پذیرندهٔ فروشگاه هنوز متصل نشده است.',
+   'دامنه و نشانی بازگشت از درگاه هنوز تأیید نشده‌اند.',
+   'پرداخت در محیط آزمایشی درگاه هنوز بررسی نشده است.',
+   'فعال‌سازی پرداخت واقعی در این نسخه امکان‌پذیر نیست.'
+  ],x=>x);
+  checks.hidden=false;box.hidden=false;
+ }catch(e){
+  if(e.status===401||e.status===404||view!==viewCounter||by('workspace').hidden)return;
+  headline.textContent='وضعیت درگاه فعلاً در دسترس نیست.';
+  checks.hidden=true;box.hidden=false;
+ }
+}
 async function loadOffers(){
- const view=++viewCounter;by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
+ const view=++viewCounter;
+ by('paymentReadiness').hidden=true;by('paymentReadiness').open=false;by('paymentChecks').hidden=true;
+ by('paymentHeadline').textContent='';by('paymentLocalChecks').replaceChildren();by('paymentLiveChecks').replaceChildren();
+ by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
  if(!selected){by('dashboard').hidden=true;return;}
@@ -47,11 +79,12 @@ async function loadOffers(){
  else goTo.textContent='ویترین این فروشگاه هنوز منتشر نشده است.';
  const prefix='/api/tenants/'+chosen.tenant+'/stores/'+chosen.id;
  const shipping=loadShipping(prefix,view);
+ const payment=loadPaymentReadiness(prefix,view);
  const localOrders=loadLocalOrders(prefix,view);
  const support=loadSupport(prefix,view);
  const returns=loadReturns(prefix,view);
  const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
- const [offers,stats,choices]=await Promise.all([request(prefix+'/offers'),report,categories,billing,theme,localOrders,support,returns,shipping]);
+ const [offers,stats,choices]=await Promise.all([request(prefix+'/offers'),report,categories,billing,theme,localOrders,support,returns,shipping,payment]);
  if(view!==viewCounter||selected?.id!==chosen.id)return;
  renderOffers(offers,prefix,choices);
  by('dashboard').hidden=!stats;

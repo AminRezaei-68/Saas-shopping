@@ -16,6 +16,7 @@ import { makeDraft, makeCart, expirationWorker, CheckoutError } from './checkout
 
 import { overview,operationsHtml,ReportError } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
+import { paymentReadiness } from './payment-readiness.mjs';
 import { guestSupport,localSupportQueue } from './local-support.mjs';
 import { saveLocalPackageWeight } from './local-package-weight.mjs';
 import { localShippingSettings,saveLocalShipping } from './local-shipping.mjs';
@@ -255,6 +256,16 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     const scope={actor,tenant:theme[1],store:theme[2]};
     if(req.method==='GET')return reply(res,200,await readTheme(pool,scope));
     return reply(res,201,await applyTheme(pool,scope,await body(req)));
+   }
+   const payments=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/payment-readiness$/.exec(path);
+   if(req.method==='GET' && payments){
+    if(!payments.slice(1).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const status=await paymentReadiness(pool,{actor,tenant:payments[1],store:payments[2]},{localCheckout});
+    if(!status)stop(404,'missing');
+    return reply(res,200,status);
    }
    const shippingSettings=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/local-shipping(?:\/(pickup|seller_delivery))?$/.exec(path);
    if(shippingSettings && localCheckout && ((req.method==='GET'&&!shippingSettings[3])||(req.method==='POST'&&shippingSettings[3]))){
