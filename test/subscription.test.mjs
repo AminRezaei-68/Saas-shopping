@@ -16,6 +16,13 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
  const pass='Local subscription fixture 1277', hash=await hashPassword(pass);
  await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Subscription A','active'),($2,'Subscription B','active'),($3,'Subscription C','active')",[a,b,extra]);
  await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label) VALUES($1,$2,'test-billing-shop','فروشگاه آزمایشی')",[shop,a]);
+ const secondShop=randomUUID(),otherShop=randomUUID();
+ await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label,published) VALUES($1,$2,'billing-second-shop','فروشگاه دوم',false),($3,$4,'billing-other-shop','فروشگاه دیگر',true)",[secondShop,a,otherShop,b]);
+ await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state) VALUES
+  (gen_random_uuid(),$1,$2,'billing-item-draft','draft','draft','draft'),
+  (gen_random_uuid(),$1,$3,'billing-item-live','live','live','published'),
+  (gen_random_uuid(),$1,$3,'billing-item-old','old','old','archived'),
+  (gen_random_uuid(),$4,$5,'billing-item-other','other','other','published')`,[a,shop,secondShop,b,otherShop]);
  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'billing-owner@example.test',$3),($2,'billing-staff@example.test',$3)",[owner,staff,hash]);
  await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,NULL,'owner'),($4,$5,$3,$6,'sales'),($7,$2,$8,NULL,'owner')",[randomUUID(),owner,a,randomUUID(),staff,shop,randomUUID(),extra]);
  op=await admin.connect();
@@ -53,8 +60,9 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
  const snapshot=await current.json();
  assert.equal(snapshot.state,'grace');assert.equal(snapshot.current.version,1);assert.equal(snapshot.current.price_irr,'45005');
  assert.deepEqual(snapshot.current.entitlements,{themes:false});assert.equal(snapshot.next.version,2);
+ assert.deepEqual(snapshot.usage,{products:'2',stores:'2'});
  assert.equal(snapshot.billing,'not_connected');assert.equal(snapshot.limitsEnforced,false);
- const futureOnly=await (await call(extra,cookie)).json();assert.equal(futureOnly.state,'scheduled');assert.equal(futureOnly.current,null);
+ const futureOnly=await (await call(extra,cookie)).json();assert.equal(futureOnly.state,'scheduled');assert.equal(futureOnly.current,null);assert.equal(futureOnly.usage,null);
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
@@ -69,7 +77,7 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
    assert.match(await page.locator('#billingPlan').textContent(),/۴٬۵۰۰٫۵ تومان/);
    assert.match(await page.locator('#billingNext').textContent(),/پلن بعدی/);
    assert.deepEqual(await page.locator('#billingLimitsRows li').allTextContents(),
-    ['تعداد کالا: ۵۰','فضای ذخیره‌سازی (بایت): ۱٬۰۰۰','تعداد کارکنان: ۳','تعداد فروشگاه‌ها: ۱']);
+    ['تعداد کالا: ۲ از ۵۰','فضای ذخیره‌سازی (بایت): ۱٬۰۰۰','تعداد کارکنان: ۳','تعداد فروشگاه‌ها: ۲ از ۱ (بیشتر از سقف پلن)']);
    assert.equal(await page.getByText('دریافت وجه و اعمال سقف‌های پلن هنوز فعال نیست.',{exact:true}).isVisible(),true);
 
    assert.equal(await page.locator('html').getAttribute('dir'),'rtl');
@@ -84,5 +92,5 @@ test('versioned subscription, expiry, cancellation and scoped seller HTTP', {ski
  }
  await op.query('INSERT INTO commerce.subscription_cancellations(period_id) VALUES($1)',[past]);
  assert.equal((await subscriptionOverview(pool,{actor:owner,tenant:a})).state,'cancelled');
- assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.stores WHERE tenant_id=$1',[a])).rows[0].n,1);
+ assert.deepEqual((await admin.query('SELECT id FROM commerce.stores WHERE tenant_id=$1 ORDER BY id',[a])).rows.map(x=>x.id),[shop,secondShop].sort());
 });

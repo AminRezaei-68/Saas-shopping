@@ -33,8 +33,10 @@ async function loadBilling(chosen,view){
   rows.replaceChildren();
   if(current){
    const n=value=>amount.format(BigInt(value));
-   list(rows,['تعداد کالا: '+n(current.product_limit),'فضای ذخیره‌سازی (بایت): '+n(current.storage_limit_bytes),
-    'تعداد کارکنان: '+n(current.staff_limit),'تعداد فروشگاه‌ها: '+n(current.store_limit)],x=>x);
+   const usage=result.usage;
+   const ratio=(seen,limit)=>seen==null?n(limit):n(seen)+' از '+n(limit)+(BigInt(seen)>BigInt(limit)?' (بیشتر از سقف پلن)':'');
+   list(rows,['تعداد کالا: '+ratio(usage?.products,current.product_limit),'فضای ذخیره‌سازی (بایت): '+n(current.storage_limit_bytes),
+    'تعداد کارکنان: '+n(current.staff_limit),'تعداد فروشگاه‌ها: '+ratio(usage?.stores,current.store_limit)],x=>x);
   }
 
   by('billing').hidden=false;

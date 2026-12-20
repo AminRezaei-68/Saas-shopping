@@ -22,7 +22,10 @@ export async function subscriptionOverview(pool,{actor,tenant}){
    FROM commerce.subscription_periods p JOIN commerce.subscription_plan_versions v ON v.id=p.plan_id
    WHERE p.tenant_id=$1 AND p.starts_at>now()
    ORDER BY p.starts_at LIMIT 1`,[tenant]);
-  return {state:current?.status??(next?'scheduled':'not_configured'), current:current??null,next:next??null,
+  const usage=current?(await c.query(`SELECT
+   (SELECT count(*)::text FROM commerce.offers WHERE tenant_id=$1 AND state IN ('draft','published')) AS products,
+   (SELECT count(*)::text FROM commerce.stores WHERE tenant_id=$1) AS stores`,[tenant])).rows[0]:null;
+  return {state:current?.status??(next?'scheduled':'not_configured'), current:current??null,next:next??null,usage,
    billing:'not_connected',limitsEnforced:false};
  });
 }
