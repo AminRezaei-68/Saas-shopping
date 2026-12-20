@@ -13,6 +13,8 @@ const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:5});
 const server=application(runtime,{localCheckout:true});
 const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const concurrency=25,stock=12;
+const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
+const percentile=(values,p)=>Number([...values].sort((a,b)=>a-b)[Math.ceil(values.length*p)-1].toFixed(1));
 const balance=async()=> (await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0];
 try{
  await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Checkout benchmark','active')",[tenant]);
@@ -22,6 +24,21 @@ try{
  await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr)
   VALUES($1,$2,$3,$4,'BENCH-CHECKOUT','آبی',180005)`,[sku,tenant,store,offer]);
  await admin.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand) VALUES($1,$2,$3,$4)',[tenant,store,sku,stock]);
+ if(searchPressure){
+  const [readerTenant,readerStore]=[randomUUID(),randomUUID()];
+  await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Search pressure','active')",[readerTenant]);
+  await admin.query(`INSERT INTO commerce.stores(id,tenant_id,slug,label,published)
+   VALUES($1,$2,'read-pressure','فروشگاه جست‌وجوی نمونه',true)`,[readerStore,readerTenant]);
+  await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state,category_id)
+   SELECT gen_random_uuid(),$1,$2,'pressure-kettle-'||i,'کتری فهرست '||i,'کتری فهرست '||i,
+    CASE WHEN i%20=0 THEN 'draft' ELSE 'published' END,c.id
+   FROM generate_series(1,1500) n(i) CROSS JOIN commerce.categories c WHERE c.slug='kitchen-appliances'`,[readerTenant,readerStore]);
+  await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr,active)
+   SELECT gen_random_uuid(),o.tenant_id,o.store_id,o.id,o.slug||v.suffix,v.label,v.price,v.active
+   FROM commerce.offers o CROSS JOIN (VALUES('-blue','آبی',2000000,true),('-navy','سرمه‌ای',2400000,true),('-inactive','ناموجود',500000,false))
+    v(suffix,label,price,active) WHERE o.tenant_id=$1`,[readerTenant]);
+  await admin.query('ANALYZE commerce.offers');await admin.query('ANALYZE commerce.skus');
+ }
  server.listen(0,'127.0.0.1');await once(server,'listening');
  const origin='http://127.0.0.1:'+server.address().port,shop=origin+'/shop/checkout-benchmark';
  for(const path of ['/products/benchmark-kettle','/cart','/checkout']){
@@ -38,7 +55,43 @@ try{
   const data=await res.json();
   return {guest,key,status:res.status,data,ms:performance.now()-started};
  }
- const attempts=await Promise.all(Array.from({length:concurrency},()=>reserve(token(),randomUUID())));
+ const searchPath='/shop/read-pressure?'+new URLSearchParams({q:'کتری',cat:'home',sort:'low',min:'100000',max:'300000'});
+ let activeSearch=0;
+ async function search(){
+  activeSearch++;
+  const start=performance.now();
+  try{
+   const r=await fetch(origin+searchPath,{redirect:'error',signal:AbortSignal.timeout(7000)});
+   assert.equal(r.status,200);
+   const html=await r.text();
+   assert.match(html,/۲۰۰٬۰۰۰ تومان/);
+   assert.doesNotMatch(html,/benchmark-kettle|کتری نمونه/);
+   const ids=[...html.matchAll(/href="\/shop\/read-pressure\/products\/pressure-kettle-(\d+)"/g)].map(x=>Number(x[1]));
+   assert.equal(ids.length,24);
+   assert.ok(ids.every(id=>id%20!==0));
+   return performance.now()-start;
+  }finally{activeSearch--;}
+ }
+ async function ready(){
+  const start=performance.now();
+  const r=await fetch(origin+'/health/ready',{redirect:'error',signal:AbortSignal.timeout(7000)});
+  assert.equal(r.status,200);assert.deepEqual(await r.json(),{status:'ready'});
+  return performance.now()-start;
+ }
+ if(searchPressure)await search();
+ const reads=searchPressure?Promise.all(Array.from({length:25},async()=>{
+  const results=[];
+  for(let i=0;i<8;i++)results.push(await search());
+  return results;
+ })):Promise.resolve([]);
+ assert.equal(activeSearch,searchPressure?25:0);
+ const writes=Promise.all(Array.from({length:concurrency},()=>reserve(token(),randomUUID())));
+ const probes=Promise.all(Array.from({length:4},async(_,i)=>{
+  if(i)await new Promise(r=>setTimeout(r,100*i));
+  return ready();
+ }));
+ const [attempts,readWorkers,readiness]=await Promise.all([writes,reads,probes]);
+ const readsMs=readWorkers.flat();
  const successes=attempts.filter(x=>x.status===201),denials=attempts.filter(x=>x.status===409);
  assert.equal(successes.length,stock);assert.equal(denials.length,concurrency-stock);
  assert.ok(denials.every(x=>x.data.code==='checkout_unavailable'));
@@ -55,12 +108,16 @@ try{
  assert.deepEqual(await balance(),{on_hand:stock,reserved:stock});
  const {rows:[counts]}=await admin.query(`SELECT
   (SELECT count(*)::int FROM commerce.checkout_drafts WHERE tenant_id=$1) AS drafts,
-  (SELECT count(*)::int FROM commerce.local_orders WHERE tenant_id=$1) AS orders`,[tenant]);
- assert.deepEqual(counts,{drafts:stock,orders:0});
- const timings=attempts.map(x=>x.ms).sort((a,b)=>a-b);
- const percentile=p=>Number(timings[Math.ceil(timings.length*p)-1].toFixed(1));
+  (SELECT count(*)::int FROM commerce.local_orders WHERE tenant_id=$1) AS orders,
+  (SELECT count(*)::int FROM commerce.local_payment_exercise_attempts) AS payment_exercises,
+  (SELECT count(*)::int FROM commerce.checkout_drafts WHERE tenant_id<>$1) AS other_drafts`,[tenant]);
+ assert.deepEqual(counts,{drafts:stock,orders:0,payment_exercises:0,other_drafts:0});
+ assert.equal(readsMs.length,searchPressure?200:0);
+ const timings=attempts.map(x=>x.ms);
  console.log(JSON.stringify({concurrency,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:true,
-  orders:0,paymentEnabled:false,p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:500}));
+  orders:0,paymentEnabled:false,searchPressure,searches:readsMs.length,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
+  readinessProbes:readiness.length,readinessMaxMs:percentile(readiness,1),
+  p50Ms:percentile(timings,.5),p95Ms:percentile(timings,.95),maxMs:percentile(timings,1),targetP95Ms:500}));
 }finally{
  if(server.listening)await new Promise(resolve=>server.close(resolve));
  await runtime.end();await admin.end();
