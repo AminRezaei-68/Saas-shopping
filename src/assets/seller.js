@@ -35,7 +35,7 @@ async function loadBilling(chosen){
  }
 }
 async function loadOffers(){
- const view=++viewCounter;by('localOrders').hidden=true;by('supportQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
+ const view=++viewCounter;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
  if(!selected){by('dashboard').hidden=true;return;}
@@ -48,8 +48,9 @@ async function loadOffers(){
  const prefix='/api/tenants/'+chosen.tenant+'/stores/'+chosen.id;
  const localOrders=loadLocalOrders(prefix,view);
  const support=loadSupport(prefix,view);
+ const returns=loadReturns(prefix,view);
  const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
- const [offers,stats,choices]=await Promise.all([request(prefix+'/offers'),report,categories,billing,theme,localOrders,support]);
+ const [offers,stats,choices]=await Promise.all([request(prefix+'/offers'),report,categories,billing,theme,localOrders,support,returns]);
  if(view!==viewCounter||selected?.id!==chosen.id)return;
  renderOffers(offers,prefix,choices);
  by('dashboard').hidden=!stats;
@@ -83,6 +84,39 @@ async function loadCategories(view){
   for(const x of rows)field.append(new Option((labels.has(x.parent_slug)?labels.get(x.parent_slug)+' / ':'')+x.label,x.slug));
   return [...field.options].map(x=>[x.text,x.value]);
  }catch(e){if(view===viewCounter)show('فهرست دسته‌ها فعلاً در دسترس نیست.');}
+}
+async function loadReturns(prefix,view){
+ const path=prefix+'/local-returns';
+ try{
+  const rows=await request(path);
+  if(view!==viewCounter||by('workspace').hidden)return;
+  const list=by('returnsRows');list.replaceChildren();
+  const labels={approved:'درخواست تأیید شد؛ بدون دریافت کالا یا بازپرداخت',declined:'درخواست رد شد'};
+  for(const x of rows){
+   const li=document.createElement('li'), id=document.createElement('bdi');
+   id.dir='ltr';id.textContent=x.order_id;
+   li.append(labels[x.decision]??'در انتظار تصمیم',' • ',id);
+   if(!x.decision){
+    const actions=document.createElement('div');
+    for(const [choice,label] of [['approved','تأیید درخواست مرجوعی'],['declined','رد درخواست مرجوعی']]){
+     const button=document.createElement('button');button.type='button';button.textContent=label;
+     button.addEventListener('click',async()=>{
+      for(const control of actions.children)control.disabled=true;
+      try{await request(path+'/'+x.id+'/decide','POST',{decision:choice});if(view===viewCounter)await loadReturns(prefix,view);}
+      catch(e){if(view!==viewCounter)return;if(e.status===409)await loadReturns(prefix,view);
+       if(view!==viewCounter)return;by('returnsStatus').textContent=e.message;
+       for(const control of actions.children)control.disabled=false;
+      }
+     });
+     actions.append(button);
+    }
+    li.append(actions);
+   }
+   list.append(li);
+  }
+  by('returnsStatus').textContent=rows.length?'':'درخواست مرجوعی ثبت نشده است.';
+  by('returnsQueue').hidden=false;
+ }catch(e){if(e.status!==404&&view===viewCounter)show('فهرست مرجوعی فعلاً در دسترس نیست.');}
 }
 async function loadSupport(prefix,view){
  try{

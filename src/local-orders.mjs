@@ -14,7 +14,10 @@ export async function registerLocalOrder(pool,shop,guest,cart){
 }
 export async function cancelLocalOrder(pool,shop,guest,id){
  if(!tokenFormat(guest)||!uuid(id))throw new CheckoutError(422,'invalid');
- const {rows:[{result}]}=await pool.query('SELECT commerce.cancel_local_order($1,$2,$3) AS result',[shop,digest(guest),id]);
+ const {rows:[{result}]}=await pool.query('SELECT commerce.cancel_local_order($1,$2,$3) AS result',[shop,digest(guest),id]).catch(error=>{
+  if(error.code==='PC024')throw new CheckoutError(409,'return_delivered');
+  throw error;
+ });
  const {code,...receipt}=result;
  if(code==='missing')throw new CheckoutError(404,'missing');
  if(code==='expired')throw new CheckoutError(409,'checkout_expired');

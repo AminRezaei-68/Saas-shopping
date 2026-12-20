@@ -30,10 +30,10 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  psql -X -v ON_ERROR_STOP=1 -q -c 'CREATE DATABASE commerce_restore'
  "$pgbin/pg_dump" -Fc -f "$base/commerce.dump" commerce
  "$pgbin/pg_restore" -d commerce_restore --exit-on-error "$base/commerce.dump" >/dev/null
- query="SELECT concat_ws(':',(SELECT count(*) FROM commerce.tenants),(SELECT count(*) FROM commerce.offers),(SELECT count(*) FROM commerce.checkout_drafts),(SELECT count(*) FROM commerce.seller_review_log),(SELECT count(*) FROM commerce.stock_movements),(SELECT count(*) FROM commerce.subscription_periods),(SELECT count(*) FROM commerce.store_theme_revisions),(SELECT count(*) FROM commerce.local_cart_receipts),(SELECT count(*) FROM commerce.local_orders),(SELECT count(*) FROM commerce.local_fulfillment_events))"
+ query="SELECT concat_ws(':',(SELECT count(*) FROM commerce.tenants),(SELECT count(*) FROM commerce.offers),(SELECT count(*) FROM commerce.checkout_drafts),(SELECT count(*) FROM commerce.seller_review_log),(SELECT count(*) FROM commerce.stock_movements),(SELECT count(*) FROM commerce.subscription_periods),(SELECT count(*) FROM commerce.store_theme_revisions),(SELECT count(*) FROM commerce.local_cart_receipts),(SELECT count(*) FROM commerce.local_orders),(SELECT count(*) FROM commerce.local_fulfillment_events),(SELECT count(*) FROM commerce.local_returns))"
  before="$(psql -XAtqc "$query" commerce)"
  after="$(psql -XAtqc "$query" commerce_restore)"
- [[ "$before" == "$after" && "$after" != '0:0:0:0:0:0:0:0:0:0' ]]
+ [[ "$before" == "$after" && "$after" != '0:0:0:0:0:0:0:0:0:0:0' ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(*) FROM commerce.stores' commerce_restore)" == 0 ]]
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.public_store(text)'::regprocedure" commerce_restore)" == commerce_public_reader ]]
  if PGUSER=commerce_runtime psql -XAtqc 'SELECT guest_hash FROM commerce.checkout_drafts LIMIT 1' commerce_restore >/dev/null 2>&1; then
@@ -49,5 +49,6 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(id) FROM commerce.local_orders' commerce_restore)" == 0 ]]
  [[ "$(psql -XAtqc 'SELECT count(*) FROM commerce.local_orders WHERE payment_state<>$$disabled$$' commerce_restore)" == 0 ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(id) FROM commerce.local_fulfillment_events' commerce_restore)" == 0 ]]
- echo "PASS: local restore preserved tenant/offer/draft/review/movement/subscription/theme/cart/order/fulfillment counts ($after), active public theme and RLS denial"
+ [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(id) FROM commerce.local_returns' commerce_restore)" == 0 ]]
+ echo "PASS: local restore preserved tenant/offer/draft/review/movement/subscription/theme/cart/order/fulfillment/return counts ($after), active public theme and RLS denial"
 fi

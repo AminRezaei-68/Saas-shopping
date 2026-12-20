@@ -100,6 +100,27 @@ if(cart){
   area.append(heading,caption,send,result);
   return {area,check};
  }
+ function orderReturn(orderId){
+  const area=document.createElement('section'), title=document.createElement('strong'), send=document.createElement('button'), status=document.createElement('p');
+  const path='/api/local-checkout/'+encodeURIComponent(shop)+'/orders/'+encodeURIComponent(orderId)+'/return';
+  area.hidden=true;title.textContent='مرجوعی آزمایشی';send.textContent='درخواست مرجوعی';send.type='button';send.hidden=true;
+  status.setAttribute('role','status');area.append(title,send,status);
+  const labels={pending:'درخواست مرجوعی در انتظار تصمیم است.',approved:'درخواست تأیید شد؛ کالا دریافت نشده و وجهی برنگشته است.',declined:'درخواست مرجوعی رد شد.'};
+  async function check(write){
+   send.disabled=true;
+   try{
+    const r=await fetch(path,{method:write?'POST':'GET',headers:{'X-Guest-Token':buyer()}});
+    if(write&&r.status===409){await check(false);return;}
+    if(!r.ok)throw new Error('return unavailable');
+    const result=await r.json();
+    area.hidden=!result.eligible;send.hidden=!result.eligible||!!result.request;
+    if(result.eligible)status.textContent=result.request?labels[result.request.status]:'ثبت درخواست به‌تنهایی کالا یا وجهی برنمی‌گرداند.';
+   }catch{area.hidden=false;status.textContent='وضعیت مرجوعی فعلاً در دسترس نیست.';}
+   finally{send.disabled=false;}
+  }
+  send.addEventListener('click',()=>void check(true));
+  return {area,check};
+ }
  async function loadHistory(){
   if(refresh.disabled)return;
   refresh.disabled=true;historyStatus.textContent='در حال خواندن سوابق…';
@@ -115,9 +136,9 @@ if(cart){
     const id=document.createElement('bdi');id.dir='ltr';id.textContent=row.id;
     const items=document.createElement('ul');
     for(const x of row.items){const line=document.createElement('li');line.textContent=x.title+' • '+fmt.format(x.quantity)+' عدد';items.append(line);}
-    const support=orderSupport(row.id);
-    group.addEventListener('toggle',()=>{if(group.open)void support.check(false);});
-    group.append(label,id,items,support.area);li.append(group);historyRows.append(li);
+    const support=orderSupport(row.id), returns=orderReturn(row.id);
+    group.addEventListener('toggle',()=>{if(group.open){void support.check(false);void returns.check(false);}});
+    group.append(label,id,items,returns.area,support.area);li.append(group);historyRows.append(li);
    }
    historyStatus.textContent=data.length?'':'سفارش آزمایشی برای این نشست یافت نشد.';
   }catch{historyRows.replaceChildren();historyStatus.textContent='سوابق فعلاً در دسترس نیستند.';}
