@@ -656,7 +656,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
  const paymentExerciseEnabled=process.env.COMMERCE_ENABLE_LOCAL_PAYMENT_EXERCISE==='1'&&process.env.PGDATABASE==='commerce_preview';
  const installmentExerciseEnabled=process.env.COMMERCE_ENABLE_LOCAL_INSTALLMENT_EXERCISE==='1'&&process.env.PGDATABASE==='commerce_preview';
  const listingAdmission=process.env.COMMERCE_ENABLE_LOCAL_LISTING_ADMISSION==='1'&&process.env.PGDATABASE==='commerce_preview'
-  ?catalogAdmission({activeLimit:8,waitingLimit:25,waitMs:1000}):null;
+  // Preserve 33 admitted requests while leaving more room for checkout on the shared pool.
+  ?catalogAdmission({activeLimit:5,waitingLimit:28,waitMs:1000}):null;
  const pool=poolFromEnv();
  // A single on-demand control connection avoids waiting behind the read it must cancel.
  const cancelPool=listingAdmission&&process.env.COMMERCE_ENABLE_LOCAL_LISTING_CANCEL==='1'

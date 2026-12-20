@@ -41,7 +41,7 @@ const routed={query:async(sql,args)=>{
 },connect:()=>runtime.connect()};
 const listingLimit=Number(process.env.COMMERCE_CHECKOUT_LISTING_LIMIT??0);
 const listingWaiting=Number(process.env.COMMERCE_CHECKOUT_LISTING_WAITING??25);
-assert.ok([0,5,8,12].includes(listingLimit)&&[12,25].includes(listingWaiting));
+assert.ok([0,5,8,12].includes(listingLimit)&&[12,25,28].includes(listingWaiting));
 const listingAdmission=listingLimit?catalogAdmission({activeLimit:listingLimit,waitingLimit:listingWaiting,waitMs:1000}):null;
 const abandon=process.env.COMMERCE_CHECKOUT_ABANDON==='1';
 const cancellation=process.env.COMMERCE_CHECKOUT_CANCEL==='1';
@@ -58,6 +58,8 @@ const cancelListingQuery=control?async pid=>{
 const server=application(split||instrument?routed:runtime,{localCheckout:true,listingAdmission,cancelListingQuery,reuseListingClient});
 const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const concurrency=25,stock=12;
+const readerOffers=Number(process.env.COMMERCE_CHECKOUT_READER_OFFERS??1500);
+assert.ok([1500,5000].includes(readerOffers)&& (searchPressure||readerOffers===1500));
 const searchWorkers=Number(process.env.COMMERCE_CHECKOUT_SEARCH_WORKERS??25);
 assert.ok([25,40].includes(searchWorkers));
 if(searchWorkers>25)assert.ok(searchPressure&&listingAdmission,'Use the bounded queue for the overload scenario');
@@ -92,7 +94,7 @@ try{
   await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state,category_id)
    SELECT gen_random_uuid(),$1,$2,'pressure-kettle-'||i,'کتری فهرست '||i,'کتری فهرست '||i,
     CASE WHEN i%20=0 THEN 'draft' ELSE 'published' END,c.id
-   FROM generate_series(1,1500) n(i) CROSS JOIN commerce.categories c WHERE c.slug='kitchen-appliances'`,[readerTenant,readerStore]);
+   FROM generate_series(1,$3::int) n(i) CROSS JOIN commerce.categories c WHERE c.slug='kitchen-appliances'`,[readerTenant,readerStore,readerOffers]);
   await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr,active)
    SELECT gen_random_uuid(),o.tenant_id,o.store_id,o.id,o.slug||v.suffix,v.label,v.price,v.active
    FROM commerce.offers o CROSS JOIN (VALUES('-blue','آبی',2000000,true),('-navy','سرمه‌ای',2400000,true),('-inactive','ناموجود',500000,false))
@@ -248,7 +250,7 @@ try{
   orders:0,paymentEnabled:false,searchPressure,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
-  searchWorkers:searchPressure?searchWorkers:0,searches:responses.length,temporaryRejections,searchRecovered,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
+  searchWorkers:searchPressure?searchWorkers:0,readerOffers:searchPressure?readerOffers:0,searches:responses.length,temporaryRejections,searchRecovered,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
   readinessProbes:readiness.length,readinessMaxMs:percentile(readiness,1),
   cancelledExperiment:cancellation,reuseListingClient,plannedAbandon,abandoned:abandonedPages.filter(x=>x==='closed').length,
   finishedBeforeClose:abandonedPages.filter(x=>x==='finished').length,cancellationSignals,
