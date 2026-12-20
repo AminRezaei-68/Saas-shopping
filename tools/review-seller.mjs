@@ -1,10 +1,25 @@
+import { open } from 'node:fs/promises';
 import { poolFromEnv } from '../src/db.mjs';
 import { review } from '../src/onboarding.mjs';
-const [, , id, decision, reason]=process.argv;
-if(!id||!decision||!reason||process.env.PGUSER!=='commerce_onboarding_operator'){
- console.error('Use a separately authorized PostgreSQL operator session: node tools/review-seller.mjs ID approved|rejected|needs_changes REASON');process.exit(2);
-}
+import { operatorQueue,queueHtml } from '../src/onboarding-queue.mjs';
+
+const args=process.argv.slice(2);
+const usage=()=>{
+ console.error('Use a separately authorized PostgreSQL operator session.');
+ console.error('  node tools/review-seller.mjs list STATE PAGE NEW_HTML_FILE');
+ console.error('  node tools/review-seller.mjs ID approved|rejected|needs_changes REASON');
+ process.exit(2);
+};
+if(process.env.PGUSER!=='commerce_onboarding_operator')usage();
+const [id,decision,reason,out]=args;
+if(id==='list'?(args.length!==4||!/^[1-9][0-9]{0,2}$/.test(reason??'')||!out):args.length!==3)usage();
 const pool=poolFromEnv();
-try{console.log(JSON.stringify(await review(pool,id,decision,reason)));}
-catch(e){console.error(e.code??'review_failed');process.exitCode=1;}
+try{
+ if(id==='list'){
+  const queue=await operatorQueue(pool,decision,Number(reason));
+  const file=await open(out,'wx',0o600);
+  try{await file.writeFile(queueHtml(queue),'utf8');}finally{await file.close();}
+  console.log('گزارش خواندنی ساخته شد.');
+ }else console.log(JSON.stringify(await review(pool,id,decision,reason)));
+}catch(e){console.error(e.code??'review_failed');process.exitCode=1;}
 finally{await pool.end();}

@@ -14,7 +14,7 @@
 <button>ورود</button></form></section>
 <section id="workspace" hidden>
 <button type="button" class="secondary" id="logout">خروج از حساب</button>
-<section><h2>درخواست راه‌اندازی</h2><ul id="applications"></ul><div id="noAgreement" hidden>توافق‌نامهٔ فعال در دسترس نیست.</div>
+<section><h2>درخواست راه‌اندازی</h2><p id="applicationHint" role="status"></p><ul id="applications"></ul><button type="button" id="reviseApplication" hidden>اصلاح و ارسال دوباره</button><div id="noAgreement" hidden>توافق‌نامهٔ فعال در دسترس نیست.</div>
 <form id="apply" hidden>
 <label for="business">نام کسب‌وکار</label><input id="business" name="businessName" maxlength="120" required>
 <label for="slug">نشانی پیشنهادی فروشگاه</label><input id="slug" name="storeSlug" dir="ltr" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" maxlength="63" required>

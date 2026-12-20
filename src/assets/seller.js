@@ -2,6 +2,7 @@
 const by=(id)=>document.getElementById(id);
 const show=(message)=>{by('status').textContent=message??'';};
 let selected=undefined, agreement=undefined, shops=[], candidate=null, themeState=null, viewCounter=0;
+let needsCorrection=null;
 const stockIntents=new Map();
 const label={draft:'پیش‌نویس',published:'منتشرشده',archived:'بایگانی',submitted:'در صف بازبینی',needs_changes:'نیاز به اصلاح',approved:'تأییدشده',rejected:'ردشده'};
 async function request(path,method='GET',value,headers={}){
@@ -405,11 +406,18 @@ async function load(){
  selected=shops.find(x=>x.id===selected?.id)??shops[0];target.value=selected?.id??'';
  const cases=await request('/api/seller/applications');
  list(by('applications'),cases,x=>x.business_name+' • '+(label[x.state]??x.state)+(x.review_note?' • '+x.review_note:''));
+ const active=cases.find(x=>x.state==='submitted'||x.state==='approved');
+ needsCorrection=!active&&cases[0]?.state==='needs_changes'?cases[0]:null;
+ const hint=by('applicationHint');
+ hint.textContent=active?.state==='submitted'?'درخواستت ثبت شده و منتظر بررسی است. لازم نیست دوباره ارسالش کنی.':
+  active?.state==='approved'?'درخواست تأیید شد. پیش‌نویس فروشگاه را از بخش فروشگاه‌ها باز کن.':
+  needsCorrection?'توضیح بازبین را بخوان و درخواست اصلاح‌شده را دوباره بفرست.':'';
+ by('reviseApplication').hidden=true;by('apply').hidden=true;
  try{
   agreement=await request('/api/seller/agreement');
   by('agreementTitle').textContent=agreement.title;by('agreementContent').textContent=agreement.content;
-  by('noAgreement').hidden=true;by('apply').hidden=false;
- }catch(e){if(e.status!==404)throw e;by('apply').hidden=true;by('noAgreement').hidden=false;agreement=undefined;}
+  by('noAgreement').hidden=true;by('apply').hidden=Boolean(active||needsCorrection);by('reviseApplication').hidden=!needsCorrection;
+ }catch(e){if(e.status!==404)throw e;by('noAgreement').hidden=Boolean(active);agreement=undefined;}
  await loadOffers();
 }
 function onForm(id,fn){
@@ -428,6 +436,12 @@ onForm('apply',async(form,x)=>{
  if(!agreement)return;
  await request('/api/seller/applications','POST',{...x,agreementVersion:agreement.version,accepted:x.accepted==='on'});
  form.reset();await load();show('درخواست برای بازبینی ثبت شد.');
+});
+by('reviseApplication').addEventListener('click',()=>{
+ if(!needsCorrection||!agreement)return;
+ const form=by('apply');form.reset();
+ by('business').value=needsCorrection.business_name;by('slug').value=needsCorrection.store_slug;
+ form.hidden=false;by('reviseApplication').hidden=true;by('business').focus();
 });
 onForm('newOffer',async(form,x)=>{
  const chosen=selected;if(!chosen)return;

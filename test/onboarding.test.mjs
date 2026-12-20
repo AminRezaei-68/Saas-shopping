@@ -6,6 +6,11 @@ import pg from 'pg';
 import { application } from '../src/server.mjs';
 import { review } from '../src/onboarding.mjs';
 import { hashPassword } from '../src/security.mjs';
+import { operatorQueue,queueHtml } from '../src/onboarding-queue.mjs';
+import { mkdtemp,readFile,rm,stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 test('seller accepts versioned agreement and a separate operator approves exactly once', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
  const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'}), operator=new pg.Pool({user:'commerce_onboarding_operator'});
@@ -34,6 +39,21 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  assert.equal((await request('POST',route,{cookie:other,payload:input})).status,409);
  assert.deepEqual(await (await request('GET',route,{cookie:other})).json(),[]);
  assert.equal((await (await request('GET',route,{cookie})).json())[0].id,id);
+ await assert.rejects(operatorQueue(pool),{status:404});
+ await assert.rejects(operatorQueue(admin),{status:404});
+ const queue=await operatorQueue(operator);
+ assert.deepEqual(queue.items.map(x=>[x.id,x.agreement_version,x.current_agreement]),[[id,'v1',true]]);
+ assert.equal('actor_id' in queue.items[0],false);
+ assert.doesNotMatch(queueHtml(queue),/onboarding@example.test|password_hash/);
+ const tmp=await mkdtemp(join(tmpdir(),'commerce-review-'));
+ t.after(()=>rm(tmp,{recursive:true,force:true}));
+ const file=join(tmp,'queue.html');
+ const cli=()=>spawnSync(process.execPath,['tools/review-seller.mjs','list','submitted','1',file],{env:{...process.env,PGUSER:'commerce_onboarding_operator'}});
+ const exportResult=cli();
+ assert.equal(exportResult.status,0,exportResult.stderr.toString());
+ assert.equal((await stat(file)).mode&0o777,0o600);
+ assert.match(await readFile(file,'utf8'),/کارتابل بررسی فروشنده/);
+ assert.equal(cli().status,1);
  await assert.rejects(pool.query("UPDATE commerce.seller_applications SET state='approved'"),{code:'42501'});
  await assert.rejects(operator.query('SELECT password_hash FROM commerce.identities'),{code:'42501'});
  const results=await Promise.allSettled([review(operator,id,'approved','fixture review'),review(operator,id,'approved','duplicate')]);
@@ -44,4 +64,38 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  assert.equal(check.status,200);assert.equal((await check.json()).published,false);
  assert.equal((await request('GET','/api/tenants/'+tenant+'/stores/'+store,{cookie:other})).status,404);
  assert.equal((await admin.query('SELECT id FROM commerce.seller_review_log WHERE application_id=$1',[id])).rowCount,1);
+ assert.equal((await operatorQueue(operator)).items.length,0);
+ const retryInput={...input,storeSlug:'second-review-shop',businessName:'نام پیشنهادی دوم <نمونه>'};
+ const retry=await request('POST',route,{cookie:other,payload:retryInput});
+ assert.equal(retry.status,201);
+ const prior=(await retry.json()).id;
+ assert.equal((await review(operator,prior,'needs_changes','نام را روشن‌تر کن <نمونه>')).state,'needs_changes');
+ const needs=await operatorQueue(operator,'needs_changes');
+ assert.equal(needs.items[0].id,prior);
+ const source=queueHtml(needs);
+ assert.match(source,/&lt;نمونه&gt;/);assert.doesNotMatch(source,/<نمونه>|neighbor@example.test/);
+ if(process.env.COMMERCE_BROWSER_TEST==='1'){
+  const {chromium}=await import('playwright-core'),browser=await chromium.launch();
+  try{
+   const page=await browser.newPage({viewport:{width:390,height:844}});
+   await page.goto(origin+'/seller');
+   await page.getByLabel('ایمیل',{exact:true}).fill('neighbor@example.test');
+   await page.getByLabel('رمز عبور',{exact:true}).fill(pass);
+   await page.getByRole('button',{name:'ورود',exact:true}).click();
+   await page.getByText(/نیاز به اصلاح.*نام را روشن‌تر کن/).waitFor();
+   await page.getByRole('button',{name:'اصلاح و ارسال دوباره',exact:true}).click();
+   assert.equal(await page.getByLabel('نام کسب‌وکار',{exact:true}).inputValue(),retryInput.businessName);
+   assert.equal(await page.getByLabel('این نسخه را می‌پذیرم.',{exact:true}).isChecked(),false);
+   await page.getByLabel('نام کسب‌وکار',{exact:true}).fill('نام اصلاح‌شده');
+   await page.getByLabel('این نسخه را می‌پذیرم.',{exact:true}).check();
+   await page.getByRole('button',{name:'ارسال درخواست',exact:true}).click();
+   await page.getByText('درخواست برای بازبینی ثبت شد.',{exact:true}).waitFor();
+   await page.getByText('نام اصلاح‌شده • در صف بازبینی',{exact:true}).waitFor();
+   assert.equal(await page.getByRole('button',{name:'ارسال درخواست',exact:true}).isVisible(),false);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }finally{await browser.close();}
+ }else assert.equal((await request('POST',route,{cookie:other,payload:{...retryInput,businessName:'نام اصلاح‌شده'}})).status,201);
+ const corrected=(await operatorQueue(operator)).items;
+ assert.equal(corrected.length,1);assert.notEqual(corrected[0].id,prior);
+ assert.equal((await operatorQueue(operator,'needs_changes')).items[0].id,prior);
 });
