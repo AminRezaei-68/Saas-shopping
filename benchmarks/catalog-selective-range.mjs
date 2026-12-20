@@ -29,21 +29,27 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
   )`;
  assert.equal(original.split(from).length,2);
  const installed=process.env.COMMERCE_LOAD_RANGE_INSTALLED==='1';
- const materialized=installed||process.env.COMMERCE_LOAD_RANGE_MATERIALIZED==='1';
- const revised=original.replace(from,to);
+ const upperOnly=process.env.COMMERCE_LOAD_UPPER_ONLY==='1';
+ const materialized=upperOnly||installed||process.env.COMMERCE_LOAD_RANGE_MATERIALIZED==='1';
+ const revised=original.replace(from,upperOnly?to.slice(0,to.indexOf('\n  WHERE NOT EXISTS'))
+  .replace('k.cash_irr BETWEEN minimum AND maximum','k.cash_irr<=maximum'):to);
  const candidate=materialized?revised.replace('candidates AS (','candidates AS MATERIALIZED ('):revised;
  assert.notEqual(candidate,original);
  const current='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
  const list='SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)';
  let route='baseline';
- const dedicated=application({query:(sql,args)=>runtime.query(sql===current&&(!installed||route==='baseline')?list:sql,args)},
-  {listingAdmission:catalogAdmission({activeLimit:8,waitingLimit:25,waitMs:1000})});
+ const withZeroLowerBound=args=>[...args.slice(0,3),'0',...args.slice(4)];
+ const dedicated=application({query:(sql,args)=>{
+  if(installed&&upperOnly&&route==='prefilter'&&sql===list&&args[3]===null&&args[4]!==null)
+   return runtime.query(current,withZeroLowerBound(args));
+  return runtime.query(sql===current&&(!installed||route==='baseline')?list:sql,args);
+ }},{listingAdmission:catalogAdmission({activeLimit:8,waitingLimit:25,waitMs:1000})});
  try{
  dedicated.listen(0,'127.0.0.1');await once(dedicated,'listening');
  function target(low,high,sort='low'){
   const dest=new URL(url);
   dest.port=String(dedicated.address().port);
-  dest.searchParams.set('min',String(low));
+  if(upperOnly)dest.searchParams.delete('min');else dest.searchParams.set('min',String(low));
   dest.searchParams.set('max',String(high));
   dest.searchParams.set('sort',sort);
   return dest;
@@ -51,11 +57,12 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
  const inputs=[
   ['benchmark-shop','کتری','low',1300000,1400000,1,'home'],['benchmark-shop','کتری','high',1300000,1400000,2,'home'],
   ['benchmark-shop','کتری','recent',1300000,1400000,1,null],['benchmark-shop','کتری','low',700000,2100000,1,'home'],
-  ['benchmark-shop','کتری آزمون 4','low',1300000,1400000,1,'home'],['benchmark-shop','کتری','low',500000,600000,1,null],
+  ['benchmark-shop','مرز آزمون','low',1300000,1400000,1,'home'],['benchmark-shop','کتری','low',500000,600000,1,null],
   ['benchmark-other','کتری','low',1300000,1400000,1,'home'],['missing','','low',1300000,1400000,1,null],
   ['benchmark-shop','کتری','low',1950000,2050000,1,null],['benchmark-shop','کتری','high',1400000,1300000,1,'home']
- ];
- const rows=(sql=list)=>Promise.all(inputs.map(x=>runtime.query(sql,x).then(r=>r.rows)));
+ ].map((row,i)=>upperOnly?[...row.slice(0,3),null,i===0||i===1?800000:i===9?0:row[4],...row.slice(5)]:row);
+ const rows=(sql=list)=>Promise.all(inputs.map(x=>
+  runtime.query(sql,upperOnly&&installed&&sql===current?withZeroLowerBound(x):x).then(r=>r.rows)));
  const getAttrs=async()=> (await admin.query(`SELECT proowner,prosecdef,proacl::text,proconfig FROM pg_catalog.pg_proc
   WHERE oid='commerce.public_catalog_page(text,text,text,bigint,bigint,integer,text)'::regprocedure`)).rows[0];
  const privileges=await getAttrs(),results=[];
@@ -65,6 +72,7 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
     + CASE WHEN k.code LIKE '%-blue' THEN CASE WHEN right(o.slug,1)='2' THEN -200000 ELSE 100000 END ELSE 0 END
     FROM commerce.offers o WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND k.active`);
    await admin.query("UPDATE commerce.skus SET cash_irr=CASE code WHEN 'own-4' THEN 1200000 ELSE 1400000 END WHERE code IN ('own-4','own-4-blue')");
+   await admin.query("UPDATE commerce.offers SET search_title='کتری مرز آزمون' WHERE slug='own-4'");
   }else await admin.query("UPDATE commerce.skus SET cash_irr=2000000 WHERE active");
   await admin.query('ANALYZE commerce.skus');
   if(process.env.COMMERCE_LOAD_SELECTIVE_RANGE_PLAN==='1'){
@@ -104,11 +112,16 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
   assert.deepEqual(expected[7],[]);
   if(distribution==='diverse'){
    assert.equal(expected[0].length,25);
-   assert.ok(expected[4].every(x=>x.slug!=='own-4'));
-   assert.ok(expected[0].every(x=>Number(x.cash_irr)>=1300000&&Number(x.cash_irr)<=1400000));
+   if(upperOnly){
+    assert.ok(expected[4].some(x=>x.slug==='own-4'&&x.cash_irr==='1200000'));
+    assert.ok(expected[0].every(x=>Number(x.cash_irr)<=800000));
+   }else{
+    assert.ok(expected[4].every(x=>x.slug!=='own-4'));
+    assert.ok(expected[0].every(x=>Number(x.cash_irr)>=1300000&&Number(x.cash_irr)<=1400000));
+   }
   }
   const scenarios=distribution==='diverse'?
-   [['narrow',target(130000,140000)],['wide',target(70000,210000)]]:
+   [['narrow',target(130000,upperOnly?80000:140000)],['wide',target(70000,210000)]]:
    [['narrow',target(195000,205000)]];
   const htmlFor=new Map();
   for(const [shape,dest] of scenarios){
@@ -165,6 +178,6 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
    }
   }
  }
- return {selectiveRangeComparison:results,matchingSqlCasesPerDistribution:inputs.length,concurrency,materialized,installed};
+ return {selectiveRangeComparison:results,matchingSqlCasesPerDistribution:inputs.length,concurrency,materialized,installed,upperOnly};
  }finally{if(dedicated.listening)await new Promise(resolve=>dedicated.close(resolve));}
 }
