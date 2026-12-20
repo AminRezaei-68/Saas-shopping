@@ -30,6 +30,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
  const compareVisibility=process.env.COMMERCE_LOAD_SORT_POLICY_HTTP==='1';
  const compareLean=process.env.COMMERCE_LOAD_SORT_UNFILTERED_PRICE==='1';
+ const compareSnapshot=process.env.COMMERCE_LOAD_SORT_FROZEN_SNAPSHOT==='1';
  const maintenanceTrial=process.env.COMMERCE_LOAD_SORT_MAINTENANCE==='1';
  const leanQuery='SELECT * FROM commerce.benchmark_unfiltered_price_page($1,$2,$3)';
  const compareGrouped=process.env.COMMERCE_LOAD_SORT_POLICY_GROUPED==='1';
@@ -47,6 +48,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  const compareHigh=compareBand||compareFloor;
  assert.ok(!compareVisibility||!compareHigh);
  assert.ok(!compareLean||(!compareVisibility&&!compareHigh));
+ assert.ok(!compareSnapshot||(!compareVisibility&&!compareHigh&&!compareLean&&!maintenanceTrial));
  assert.ok(!maintenanceTrial||(!compareVisibility&&!compareHigh&&!compareLean));
  if(compareLean){
   await admin.query(await readFile(new URL('./catalog-unfiltered-price-page.sql',import.meta.url),'utf8'));
@@ -91,6 +93,12 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
    AND k.tenant_id=$1 AND k.active`,[tenant]);
  await admin.query('ANALYZE commerce.skus');
+ let snapshotQueries;
+ if(compareSnapshot){
+  const experiment=await import('./catalog-ordered-price-snapshot.mjs');
+  await experiment.installOrderedPriceSnapshot(admin);
+  snapshotQueries=experiment.snapshotQueries;
+ }
  if(process.env.COMMERCE_LOAD_SORT_POLICY_PLAN==='1'){
   assert.ok(!compareHigh&&process.env.COMMERCE_LOAD_PRICED_ANCHOR!=='1');
   const {inspectPriceVisibilityPolicy}=await import('./catalog-price-policy-plan.mjs');
@@ -143,7 +151,8 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   await selectVisibilityPlan(false);
   return;
  }
- const queryPool=compareLean?{query:(sql,args)=>useFloor&&sql===general&&!args[1]&&['low','high'].includes(args[2])&&args[3]==null&&args[4]==null&&args[6]==null
+ const queryPool=compareSnapshot?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded&&args[6]===null&&snapshotQueries[args[2]]?snapshotQueries[args[2]]:sql,args)}:
+  compareLean?{query:(sql,args)=>useFloor&&sql===general&&!args[1]&&['low','high'].includes(args[2])&&args[3]==null&&args[4]==null&&args[6]==null
   ?runtime.query(leanQuery,[args[0],args[2],args[5]]):runtime.query(sql,args)}:
   overrideQuery?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded?overrideQuery:sql,args)}:
   compareHigh?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded&&args[2]==='high'?candidateSql:sql,args)}:runtime;
@@ -153,7 +162,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
   const cases=new Map();
-  const selected=maintenanceTrial?[shapes[0],shapes[4]]:compareLean?[
+  const selected=maintenanceTrial||compareSnapshot?[shapes[0],shapes[4]]:compareLean?[
    {name:'unfiltered-high-first',sort:'high',q:'',p:1,bounds:false},
    {name:'unfiltered-low-deep',sort:'low',q:'',p:150,bounds:false},
   ]:compareVisibility?[shapes[0],shapes[4]]:bandNoText?[
@@ -168,6 +177,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    assert.equal(expected.length,25);
    if(bounds)assert.deepEqual((await runtime.query(bounded,args)).rows,expected);
    if(compareHigh)assert.deepEqual((await runtime.query(candidateSql,args)).rows,expected);
+   if(compareSnapshot)assert.deepEqual((await runtime.query(snapshotQueries[sort],args)).rows,expected);
    if(compareLean)assert.deepEqual((await runtime.query(leanQuery,[args[0],sort,p])).rows,expected);
    if(!bounds&&sort==='recent')assert.deepEqual((await runtime.query("SELECT * FROM commerce.public_catalog_recent_page('benchmark-shop',$1)",[p])).rows,expected);
    const options=new URLSearchParams({sort,q,p:String(p),...(bounds?{min:'80000',max:'300000'}:{})});
@@ -222,11 +232,18 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
     console.log(JSON.stringify({bandProof:q==='متن پیدا نمی‌شود'?'no-match':q?'with-text':'without-text',floor,page:p,window,usesBand:window===25}));
    }
   }
+  if(compareSnapshot){
+   for(const args of [
+    ['benchmark-other','','high','800000','3000000',2,null],
+    ['missing-shop','','high','800000','3000000',1,null],
+    ['benchmark-shop','پیدا نمی‌شود','low','800000','3000000',1,null],
+   ])assert.deepEqual((await runtime.query(snapshotQueries[args[2]],args)).rows,(await runtime.query(bounded,args)).rows);
+  }
   const names=[...cases.keys()];
   for(const name of names)assert.equal((await get(name)).pass,true);
   const waves=maintenanceTrial?[...[...names,...names.toReversed()].map(name=>[name,false]),
    ...[...names,...names.toReversed()].map(name=>[name,true])]:
-   compareHigh||compareVisibility||compareLean?names.flatMap(name=>[false,true,true,false].map(flag=>[name,flag])):
+   compareHigh||compareVisibility||compareLean||compareSnapshot?names.flatMap(name=>[false,true,true,false].map(flag=>[name,flag])):
    [...names,...names.toReversed()].map(name=>[name,false]);
   let maintained=false;
   for(const [name,flag] of waves){
@@ -246,7 +263,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    const successful=all.filter(x=>x.pass);
    assert.ok(successful.length);
    assert.equal((await get(name)).pass,true);
-   console.log(JSON.stringify({name,...(maintenanceTrial?{variant:flag?'after-fixture-maintenance':'before-fixture-maintenance'}:compareLean?{variant:flag?'late-display-fields':'existing'}:compareVisibility?{variant:flag?(compareCustom?'custom-request-plan':compareGrouped?'group-once-policy-jit-off':'set-membership-jit-off'):'existing'}:compareHigh?{useFloor,variant:candidateName}:{}),concurrency:25,requested:all.length,successful:successful.length,
+   console.log(JSON.stringify({name,...(compareSnapshot?{variant:flag?'frozen-ordered-snapshot':'existing'}:maintenanceTrial?{variant:flag?'after-fixture-maintenance':'before-fixture-maintenance'}:compareLean?{variant:flag?'late-display-fields':'existing'}:compareVisibility?{variant:flag?(compareCustom?'custom-request-plan':compareGrouped?'group-once-policy-jit-off':'set-membership-jit-off'):'existing'}:compareHigh?{useFloor,variant:candidateName}:{}),concurrency:25,requested:all.length,successful:successful.length,
     temporary:all.length-successful.length,p95Ms:p95(successful.map(x=>x.ms)),loadStart,loadEnd:loadavg()[0]}));
   }
  if(compareVisibility)await selectVisibilityPlan(false);
