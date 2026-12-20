@@ -99,7 +99,7 @@ function retryPublic(res){
   'X-Content-Type-Options':'nosniff'});
  return res.end(publicUnavailable);
 }
-export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null,paymentExerciseEnabled=false,installmentExerciseEnabled=false,listingAdmission=null,cancelListingQuery=null}={}){
+export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null,paymentExerciseEnabled=false,installmentExerciseEnabled=false,listingAdmission=null,cancelListingQuery=null,reuseListingClient=false}={}){
  const configured=origin?new URL(origin):null;
  const shippingProvider=localShippingProvider(pool,{enabled:localCheckout});
  const paymentExercises=localCheckout===true?storedPaymentExercise(pool):null;
@@ -158,7 +158,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
      if(res.destroyed){release?.();return;}
      if(!release)return retryPublic(res);
     }
-    const reads=cancelListingQuery&&!shop[2]&&!shop[3]?catalogReadWork(pool,res,cancelListingQuery):null;
+    const reads=cancelListingQuery&&!shop[2]&&!shop[3]?catalogReadWork(pool,res,cancelListingQuery,{reuseAfterCancel:reuseListingClient}):null;
     try{page=await storefront(reads?.pool??pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot),shop[3]??null);}
     finally{
      if(reads)await reads.drain();
@@ -663,7 +663,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   ?poolFromEnv({max:1,statementTimeoutMs:1000}):null;
  const cancelListingQuery=cancelPool?pid=>cancelPool.query('SELECT pg_catalog.pg_cancel_backend($1)',[pid]):null;
  const server=application(pool,{paymentExerciseEnabled,installmentExerciseEnabled,origin:'http://127.0.0.1:'+port,
-  localCheckout,listingAdmission,cancelListingQuery,mediaRoot:process.env.COMMERCE_MEDIA_ROOT??null});
+  localCheckout,listingAdmission,cancelListingQuery,reuseListingClient:Boolean(cancelPool),mediaRoot:process.env.COMMERCE_MEDIA_ROOT??null});
  const stopWorker=localCheckout?expirationWorker(pool):()=>{};
  server.requestTimeout=10000;
  server.headersTimeout=5000;

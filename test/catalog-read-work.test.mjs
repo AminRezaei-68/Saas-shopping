@@ -62,7 +62,7 @@ test('abandoning a listing cancels only its database read, then checkout succeed
    return client.query(sql,args);
   }};
  }};
- const server=application(pool,{localCheckout:true,warn:()=>{},listingAdmission:catalogAdmission({activeLimit:1,waitingLimit:1,waitMs:1000}),
+ const server=application(pool,{localCheckout:true,warn:()=>{},reuseListingClient:true,listingAdmission:catalogAdmission({activeLimit:1,waitingLimit:1,waitMs:1000}),
   cancelListingQuery:async pid=>{
    const {rows:[row]}=await control.query('SELECT pg_catalog.pg_cancel_backend($1) AS cancelled',[pid]);
    assert.equal(row.cancelled,true);signals.push(pid);
@@ -104,6 +104,8 @@ test('abandoning a listing cancels only its database read, then checkout succeed
  assert.equal(hold.totalIrr,'60000');
  const {rows:[balance]}=await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku]);
  assert.deepEqual(balance,{on_hand:1,reserved:1});
+ const {rows:[backend]}=await main.query('SELECT pg_backend_pid() AS pid');
+ assert.equal(backend.pid,pid);
  const healthy=await fetch(origin+'/health/ready');assert.equal(healthy.status,200);await healthy.text();
  const normal=await fetch(origin+'/shop/cancel-test-shop');assert.equal(normal.status,200);
  assert.match(await normal.text(),/کتری نمونه/);
@@ -139,4 +141,25 @@ test('two abandoned pages do not cancel the retained read on a shared pool',asyn
  await Promise.all(queries);await Promise.all(work.map(w=>w.drain()));
  assert.deepEqual(cancels,[70,72]);
  assert.deepEqual(releases.sort((a,b)=>a[0]-b[0]),[[0,true],[1,undefined],[2,true]]);
+});
+
+test('after acknowledged cancellation, successful synchronization permits reuse',async()=>{
+ const res=response(),answer=deferred(),signal=deferred(),sync=deferred(),queries=[],released=[];
+ const driver={processID:88,query:(sql)=>{
+  queries.push(sql);return sql==='SELECT 1'?sync.wish:answer.wish;
+ },release:error=>released.push(error)};
+ const work=catalogReadWork({connect:async()=>driver},res,()=>signal.wish,{reuseAfterCancel:true});
+ const request=work.pool.query('SELECT slow');
+ await Promise.resolve();
+ res.close();
+ answer.reject(Object.assign(new Error('cancelled'),{code:'57014'}));
+ await Promise.resolve();
+ signal.resolve();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(queries,['SELECT slow','SELECT 1']);
+ assert.deepEqual(released,[]);
+ sync.resolve({rows:[{}]});
+ await assert.rejects(request,{code:'57014'});
+ await work.drain();
+ assert.deepEqual(released,[undefined]);
 });

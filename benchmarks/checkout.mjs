@@ -43,7 +43,19 @@ const listingLimit=Number(process.env.COMMERCE_CHECKOUT_LISTING_LIMIT??0);
 const listingWaiting=Number(process.env.COMMERCE_CHECKOUT_LISTING_WAITING??25);
 assert.ok([0,5,8,12].includes(listingLimit)&&[12,25].includes(listingWaiting));
 const listingAdmission=listingLimit?catalogAdmission({activeLimit:listingLimit,waitingLimit:listingWaiting,waitMs:1000}):null;
-const server=application(split||instrument?routed:runtime,{localCheckout:true,listingAdmission});
+const abandon=process.env.COMMERCE_CHECKOUT_ABANDON==='1';
+const cancellation=process.env.COMMERCE_CHECKOUT_CANCEL==='1';
+assert.ok(!abandon||searchPressure&&listingAdmission&&!split,'Use the same admission and shared pool for abandonment comparison');
+assert.ok(!cancellation||abandon);
+const reuseListingClient=process.env.COMMERCE_CHECKOUT_CANCEL_REUSE==='1';
+assert.ok(!reuseListingClient||cancellation);
+const control=cancellation?new pg.Pool({user:'commerce_runtime',max:1,statement_timeout:1000}):null;
+let cancellationSignals=0;
+const cancelListingQuery=control?async pid=>{
+ const {rows:[row]}=await control.query('SELECT pg_catalog.pg_cancel_backend($1) AS cancelled',[pid]);
+ if(row.cancelled)cancellationSignals++;
+}:null;
+const server=application(split||instrument?routed:runtime,{localCheckout:true,listingAdmission,cancelListingQuery,reuseListingClient});
 const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const concurrency=25,stock=12;
 const searchWorkers=Number(process.env.COMMERCE_CHECKOUT_SEARCH_WORKERS??25);
@@ -105,11 +117,11 @@ try{
  }
  const searchPath='/shop/read-pressure?'+new URLSearchParams({q:'کتری',cat:'home',sort:'low',min:'100000',max:'300000'});
  let activeSearch=0;
- async function search(){
+ async function search(signal=AbortSignal.timeout(7000)){
   activeSearch++;
   const start=performance.now();
   try{
-   const r=await fetch(origin+searchPath,{redirect:'error',signal:AbortSignal.timeout(7000)});
+   const r=await fetch(origin+searchPath,{redirect:'error',signal});
    const html=await r.text();
    if(listingAdmission&&r.status===503){
     assert.equal(r.headers.get('retry-after'),'15');
@@ -144,6 +156,18 @@ try{
   for(const socket of sockets)socket.release();
   await search();
  }
+ const plannedAbandon=abandon?12:0;
+ const closedPages=Promise.all(Array.from({length:plannedAbandon},async(_,i)=>{
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),25+(i%4)*15);
+  try{
+   const r=await search(AbortSignal.any([controller.signal,AbortSignal.timeout(7000)]));
+   return r.status===200?'finished':'temporary';
+  }catch(e){
+   if(controller.signal.aborted&&e.name==='AbortError')return 'closed';
+   throw e;
+  }finally{clearTimeout(timer);}
+ }));
  const reads=searchPressure?Promise.all(Array.from({length:searchWorkers},async()=>{
   const results=[];
   for(let i=0;i<8;i++){
@@ -153,7 +177,7 @@ try{
   }
   return results;
  })):Promise.resolve([]);
- assert.equal(activeSearch,searchPressure?searchWorkers:0);
+ assert.equal(activeSearch,searchPressure?searchWorkers+plannedAbandon:0);
  measuringWrites=true;
  const writes=Promise.all(Array.from({length:concurrency},(_,i)=>reserve(targets[i%targets.length],token(),randomUUID())))
   .finally(()=>{measuringWrites=false;});
@@ -175,7 +199,9 @@ try{
   }
   return samples;
  }
- const [attempts,readWorkers,readiness,locks]=await Promise.all([writes,reads,probes,sampleLocks?lockSamples():[]]);
+ const [attempts,readWorkers,readiness,locks,abandonedPages]=await Promise.all([writes,reads,probes,sampleLocks?lockSamples():[],closedPages]);
+ assert.equal(abandonedPages.length,plannedAbandon);
+ if(abandon)assert.ok(abandonedPages.some(x=>x==='closed'),'This workload must include disconnects');
  if(sampleLocks)assert.ok(locks.length>0&&locks.every(x=>x.locked<=x.active));
  const responses=readWorkers.flat();
  const readsMs=responses.filter(x=>x.status===200).map(x=>x.ms);
@@ -220,11 +246,14 @@ try{
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
   searchWorkers:searchPressure?searchWorkers:0,searches:responses.length,temporaryRejections,searchRecovered,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
   readinessProbes:readiness.length,readinessMaxMs:percentile(readiness,1),
+  cancelledExperiment:cancellation,reuseListingClient,plannedAbandon,abandoned:abandonedPages.filter(x=>x==='closed').length,
+  finishedBeforeClose:abandonedPages.filter(x=>x==='finished').length,cancellationSignals,
   lockSamples:sampleLocks?{snapshots:locks.length,withActive:locks.filter(x=>x.active>0).length,
     withLock:locks.filter(x=>x.locked>0).length,maxConcurrentLockWaiters:Math.max(...locks.map(x=>x.locked))}:null,
   p50Ms:percentile(timings,.5),p95Ms:percentile(timings,.95),maxMs:percentile(timings,1),targetP95Ms:500}));
 }finally{
  if(server.listening)await new Promise(resolve=>server.close(resolve));
+ if(control)await control.end();
  if(reader)await reader.end();
  await runtime.end();await admin.end();
 }

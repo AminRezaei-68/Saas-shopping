@@ -3,7 +3,7 @@ function detached(){
 }
 
 // Holds the leased read connection until both the query and its cancellation have settled.
-export function catalogReadWork(pool,response,cancel){
+export function catalogReadWork(pool,response,cancel,{reuseAfterCancel=false}={}){
  const pending=new Set();
  async function run(args){
   if(response.destroyed)throw detached();
@@ -11,7 +11,7 @@ export function catalogReadWork(pool,response,cancel){
   let cancellation,err,finished=false,sent=false;
   const onClose=()=>{
    if(!finished&&!cancellation&&Number.isSafeInteger(client.processID)&&client.processID>0)
-    cancellation=Promise.resolve().then(()=>cancel(client.processID)).catch(()=>{});
+    cancellation=Promise.resolve().then(()=>cancel(client.processID)).then(()=>true,()=>false);
   };
   try{
    if(response.destroyed)throw detached();
@@ -22,8 +22,17 @@ export function catalogReadWork(pool,response,cancel){
   finally{
    finished=true;
    response.off('close',onClose);
-   if(cancellation)await cancellation;
-   client.release(sent?(err??(cancellation?true:undefined)):undefined);
+   let discard=sent?(err??(cancellation?true:undefined)):undefined;
+   if(cancellation){
+    const cancellationResolved=await cancellation;
+    if(reuseAfterCancel&&cancellationResolved&&(!err||err.code==='57014')){
+     // Use the still-exclusive connection once more before allowing unrelated work to borrow it.
+     // A successfully completed synchronization query proves the cancellation no longer applies.
+     try{await client.query('SELECT 1');discard=undefined;}
+     catch(error){discard=error;}
+    }
+   }
+   client.release(discard);
   }
  }
  return {
