@@ -177,10 +177,10 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.locator('#cart-add').click();
    await page.goto(addr+'/shop/test-cart-a');
    assert.equal(await page.locator('#cart-lines li').count(),2);
-   await page.getByRole('link',{name:'رفتن به تسویه‌حساب',exact:true}).click();
-   await page.locator('#cart-reserve').click();
+   await page.getByRole('button',{name:'پرداخت',exact:true}).click();
    await page.getByText('هیچ پرداختی انجام نشده است.',{exact:false}).waitFor();
    assert.match(await page.locator('#cart-result').textContent(),/۲۲٬۸۰۰٫۵ تومان/);
+   await page.getByText('امکانات آزمایشی سفارش',{exact:true}).click();
    await page.locator('#cart-order').click();
    await page.getByText('پرداخت و ارسال غیرفعال است.',{exact:false}).waitFor();
    assert.match(await page.locator('#cart-order-result').textContent(),/شناسهٔ سفارش آزمایشی/);
