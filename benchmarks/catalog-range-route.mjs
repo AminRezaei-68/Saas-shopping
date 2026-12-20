@@ -20,6 +20,7 @@ const pricePrefix='SELECT * FROM commerce.benchmark_range_price_prefix($1,$2,$3,
 const tieSql='SELECT * FROM commerce.benchmark_range_price_ties($1,$2,$3,$4,$5,$6,$7)';
 const narrowSql='SELECT * FROM commerce.benchmark_narrow_price_ties($1,$2,$3,$4,$5,$6,$7)';
 const sparseSql='SELECT * FROM commerce.benchmark_sparse_text_price($1,$2,$3,$4,$5,$6,$7)';
+const combinedSql='SELECT * FROM commerce.benchmark_sparse_tie_combined($1,$2,$3,$4,$5,$6,$7)';
 
 async function installSingleScan(admin){
  const raw=await readFile(new URL('../db/053_public_catalog_bounded_price.sql',import.meta.url),'utf8');
@@ -111,6 +112,8 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  const narrow=process.env.COMMERCE_LOAD_RANGE_NARROW_TIES==='1';
  const clustered=process.env.COMMERCE_LOAD_RANGE_NARROW_CLUSTERED==='1';
  const sparseText=process.env.COMMERCE_LOAD_RANGE_SPARSE_TEXT==='1';
+ const combined=process.env.COMMERCE_LOAD_RANGE_COMBINED_TEXT==='1';
+ assert.ok(!combined||sparseText);
  const smallHead=process.env.COMMERCE_LOAD_RANGE_NARROW_SMALL_HEAD==='1';
  assert.ok(!smallHead||clustered&&narrow);
  assert.ok(!clustered||narrow||sparseText);
@@ -128,10 +131,10 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
   assert.equal(check('low','9223372036854775806','9223372036854775807',1),false);
  }
  const control=ties?'basePrefix':'bounded';
- const alternative=sparseText?'sparseText':narrow?'narrowTies':ties?'priceTies':prefix?'pricePrefix':prototype?'singleScan':'generic';
- const alternateSql=sparseText?sparseSql:narrow?narrowSql:ties?tieSql:prefix?pricePrefix:prototype?singleScan:generic;
+ const alternative=combined?'combinedText':sparseText?'sparseText':narrow?'narrowTies':ties?'priceTies':prefix?'pricePrefix':prototype?'singleScan':'generic';
+ const alternateSql=combined?combinedSql:sparseText?sparseSql:narrow?narrowSql:ties?tieSql:prefix?pricePrefix:prototype?singleScan:generic;
  if(prototype)await installSingleScan(admin);
- if(sparseText)await admin.query(await readFile(new URL('./catalog-sparse-text-price.sql',import.meta.url),'utf8'));
+ if(sparseText)await admin.query(await readFile(new URL(combined?'./catalog-sparse-tie-combined.sql':'./catalog-sparse-text-price.sql',import.meta.url),'utf8'));
  if(narrow){
   let candidate=await readFile(new URL('./catalog-narrow-ties.sql',import.meta.url),'utf8');
   if(smallHead){
@@ -193,7 +196,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
    assert.doesNotMatch(html,/کتری مخفی|\/products\/other-only-/);
    return {html,ms};
   }
-  for(const distribution of (smallHead?['uniform','varied','clustered']:clustered?['clustered']:['uniform','varied'])){
+  for(const distribution of (smallHead||combined?['uniform','varied','clustered']:clustered?['clustered']:['uniform','varied'])){
    const cluster=distribution==='clustered';
    if(distribution==='varied'){
     await admin.query(`UPDATE commerce.skus k
@@ -236,14 +239,14 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
      assert.equal(rowCount,n);
      for(const page of [1,2,3]){
       const args=['benchmark-shop',needle,'high',1000000,3000000,page,null];
-      assert.deepEqual((await runtime.query(sparseSql,args)).rows,(await runtime.query(bounded,args)).rows);
+      assert.deepEqual((await runtime.query(alternateSql,args)).rows,(await runtime.query(bounded,args)).rows);
      }
     }
    }
    const expected={};
-   for(const [name,filters] of Object.entries(cluster?{narrow:sparseText?{...cases.narrow,q:'کتری آزمون'}:cases.narrow,rare:rareCase}:cases).filter(([key])=>!narrow||key==='narrow'||key==='rare')){
+   for(const [name,filters] of Object.entries(cluster?{narrow:sparseText?{...cases.narrow,q:'کتری آزمون'}:cases.narrow,rare:rareCase}:combined?{narrow:cases.narrow}:cases).filter(([key])=>!narrow||key==='narrow'||key==='rare')){
     expected[name]=[];
-    for(const context of [{sort:'low',page:'1'},{sort:prefix||narrow?'low':'high',page:'1',...(prefix||narrow?{cat:'home'}:{})},{sort:'low',page:'2',cat:'home'}]){
+    for(const context of [{sort:'low',page:'1'},{sort:prefix||narrow||combined?'low':'high',page:'1',...(prefix||narrow||combined?{cat:'home'}:{})},{sort:'low',page:'2',cat:'home'}]){
      const params={...filters,...context};
      const first=(await get(control,params)).html;
      const second=(await get(alternative,params)).html;
@@ -281,7 +284,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
      ['benchmark-other','کتری','low',1990000,2010000,2,null],
     ])assert.deepEqual((await runtime.query(alternateSql,args)).rows,(await runtime.query(bounded,args)).rows);
    }
-   for(const name of (cluster?['narrow','rare']:narrow?['narrow']:distribution==='uniform'?['broad','narrow']:['narrow','broad'])){
+   for(const name of (cluster?['narrow','rare']:narrow||combined?['narrow']:distribution==='uniform'?['broad','narrow']:['narrow','broad'])){
     for(const path of waveOrder){
      const previous=calls[path], previousPrefix=prefixCalls, results=[];
      const cpuStart=hostMeter(), loadStart=loadavg()[0];
