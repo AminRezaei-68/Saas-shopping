@@ -143,13 +143,16 @@ export function toman(irr){
  const amount=BigInt(irr), remainder=amount%10n;
  return fmt.format(amount/10n)+(remainder?'٫'+fmt.format(remainder):'')+' تومان';
 }
-function cartPanel(slug,stage){
+function cartPanel(slug,stage,shipping){
  const base='/shop/'+esc(slug), pay=stage==='checkout', cart=stage==='cart', orders=stage==='orders';
+ const names={pickup:'تحویل حضوری',seller_delivery:'ارسال توسط فروشگاه'};
+ const delivery=shipping.length?`<label for="shipping-method">روش تحویل</label><select id="shipping-method"><option value="">انتخاب روش تحویل</option>${shipping.map(x=>`<option value="${esc(x.method)}" data-cash="${esc(x.cash_irr)}">${names[x.method]} • ${x.cash_irr==='0'?'رایگان':toman(x.cash_irr)}</option>`).join('')}</select>`:'';
  return `<section class="local-cart" data-local-cart data-stage="${stage}" data-shop="${esc(slug)}"${pay||cart||orders?'':' hidden'}>
  ${pay||cart?'<h1 id="cart-heading">'+(pay?'پرداخت':'سبد خرید')+'</h1>':''}
  <div class="buy-layout"${pay||cart?'':' hidden'}>
   <section class="buy-card" aria-label="کالاهای سبد"><ul id="cart-lines"></ul><a href="${pay?base+'/cart':base}">${pay?'بازگشت به سبد خرید':'ادامهٔ خرید'}</a></section>
   <aside class="buy-card buy-summary"><h2>خلاصهٔ سفارش</h2><p id="cart-total"></p>
+   ${cart?delivery:''}<p id="shipping-cost"></p><p id="shipping-total"></p>
    ${cart?'<button id="cart-pay" type="button" disabled>پرداخت</button>':''}
    ${pay?'<p class="preview-note">پرداخت واقعی در نسخهٔ آزمایشی فعال نیست.</p>':''}
    <p id="checkout-timer" hidden></p><p id="cart-result" role="status"></p>
@@ -166,10 +169,10 @@ function cartPanel(slug,stage){
   <ul id="guest-history-list"></ul><p id="guest-history-status" role="status"></p></section>
  </section>`;
 }
-function shell(store,body,enabled=false,stage='browse'){
+function shell(store,body,enabled=false,stage='browse',shipping=[]){
  const preset=isTheme(store.preset)?store.preset:'general', base='/shop/'+esc(store.slug);
  const nav=enabled?`<nav aria-label="فروشگاه"><a href="${base}/orders"${stage==='orders'?' aria-current="page"':''}>سفارش‌های من</a><a href="${base}/cart"${stage==='cart'?' aria-current="page"':''}>سبد خرید<span id="nav-cart-count" aria-hidden="true" hidden></span></a></nav>`:'';
- return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(store.label)}</title><link href="/assets/store.css?v=4" rel="stylesheet">${enabled?'<script defer src="/assets/checkout.js"></script>':''}<body class="theme-${preset}"><header class="shop-header"><div><a class="shop-name" href="${base}">${esc(store.label)}</a>${nav}</div></header><main>${body}${enabled?cartPanel(store.slug,stage):''}</main><footer>نسخهٔ آزمایشی فروشگاه</footer></body></html>`;
+ return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(store.label)}</title><link href="/assets/store.css?v=5" rel="stylesheet">${enabled?'<script defer src="/assets/checkout.js"></script>':''}<body class="theme-${preset}"><header class="shop-header"><div><a class="shop-name" href="${base}">${esc(store.label)}</a>${nav}</div></header><main>${body}${enabled?cartPanel(store.slug,stage,shipping):''}</main><footer>نسخهٔ آزمایشی فروشگاه</footer></body></html>`;
 }
 const sorts={recent:'تازه‌ترین',low:'کمترین قیمت',high:'بیشترین قیمت'};
 function filterPrice(text){
@@ -205,7 +208,11 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
  const store=(await pool.query('SELECT * FROM commerce.public_store($1)',[key])).rows[0];
  if(!store)return null;
  Object.assign(store,(await pool.query('SELECT * FROM commerce.public_store_theme($1)',[key])).rows[0]??{});
- if(stage)return localCheckout?shell(store,'',true,stage):null;
+ if(stage){
+  if(!localCheckout)return null;
+  const shipping=['cart','checkout'].includes(stage)?(await pool.query('SELECT * FROM commerce.public_local_shipping($1)',[key])).rows:[];
+  return shell(store,'',true,stage,shipping);
+ }
  if(product){
   const item=(await pool.query('SELECT * FROM commerce.public_offer($1,$2)',[key,product])).rows[0];
   const images=item&&media?(await pool.query('SELECT * FROM commerce.public_images($1,$2)',[key,product])).rows:[];
@@ -284,7 +291,8 @@ button{min-height:44px;cursor:pointer}button:disabled{cursor:default}button.seco
 .buy-card{background:#fff;border:1px solid #d9d8d2;border-radius:1rem;padding:1rem;min-width:0}
 .buy-summary h2{margin-top:0;font-size:1.1rem}
 .buy-summary button:not(.secondary){width:100%}
-.buy-summary #cart-total{font-size:1.12rem;font-weight:bold}
+.buy-summary #cart-total,#shipping-total{font-size:1.12rem;font-weight:bold}
+#shipping-method{display:block;width:100%;margin-block:.35rem .7rem;font:inherit;padding:.45rem;border:1px solid #6b7165;border-radius:.5rem;background:#fff}
 #cart-lines,#guest-history-list{list-style:none;padding:0;margin:0 0 .85rem}
 .cart-item{padding:.75rem 0;display:grid;gap:.35rem;overflow-wrap:anywhere}
 .cart-item+.cart-item{border-block-start:1px solid #d9d8d2}

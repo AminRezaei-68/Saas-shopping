@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
+import { makeCart } from '../src/checkout.mjs';
 import { hashPassword,token } from '../src/security.mjs';
 
 test('atomic store-scoped cart reservations preserve stock, totals and retries', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
@@ -213,6 +214,18 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   const formerCart=await (await call([first,second],requestId,customer)).json();assert.equal(formerCart.status,'cancelled');
   assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
  });
+ await t.test('delivery choice and price are checked before stock changes',async()=>{
+  await admin.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr)
+   VALUES($1,$2,'pickup',0),($1,$2,'seller_delivery',450000)`,[a,store]);
+  const secret=token(), requestId=randomUUID();
+  await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first]}),{status:409,code:'shipping_required'});
+  await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first],shipping:{method:'seller_delivery',cashIrr:'1'}}),{status:409,code:'shipping_changed'});
+  await assert.rejects(makeCart(pool,'test-cart-b',secret,requestId,{items:[foreign],shipping:{method:'seller_delivery',cashIrr:'450000'}}),{status:409,code:'shipping_changed'});
+  assert.deepEqual(await balances(),[0,0,0]);
+  assert.equal((await pool.query('SELECT * FROM commerce.public_local_shipping($1)',['test-cart-b'])).rowCount,0);
+  assert.deepEqual((await pool.query('SELECT * FROM commerce.public_local_shipping($1)',['test-cart-a'])).rows,
+   [{method:'pickup',cash_irr:'0'},{method:'seller_delivery',cash_irr:'450000'}]);
+ });
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
@@ -230,11 +243,27 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    assert.match(await page.locator('#cart-total').textContent(),/۳۲٬۷۰۱ تومان/);
    await page.getByRole('button',{name:'کاهش تعداد محصول اول'}).click();
    assert.deepEqual(await balances(),[0,0,0]);
+   const pay=page.getByRole('button',{name:'پرداخت',exact:true}), method=page.getByLabel('روش تحویل',{exact:true});
+   assert.equal(await pay.isDisabled(),true);
+   await method.selectOption('pickup');
+   assert.match(await page.locator('#shipping-cost').textContent(),/رایگان/);
+   await method.selectOption('seller_delivery');
+   assert.match(await page.locator('#shipping-total').textContent(),/۶۷٬۸۰۰٫۵ تومان/);
+   assert.deepEqual(await balances(),[0,0,0]);
    await page.getByRole('button',{name:'پرداخت',exact:true}).click();
    await page.getByText('هیچ پرداختی انجام نشده است.',{exact:false}).waitFor();
    assert.match(await page.locator('#cart-total').textContent(),/۲۲٬۸۰۰٫۵ تومان/);
-   await page.locator('#cart-order').click();
-   await page.getByText('پرداخت و ارسال غیرفعال است.',{exact:false}).waitFor();
+   assert.match(await page.locator('#shipping-total').textContent(),/۶۷٬۸۰۰٫۵ تومان/);
+   await admin.query("UPDATE commerce.local_shipping_methods SET cash_irr=500000 WHERE tenant_id=$1 AND store_id=$2 AND method='seller_delivery'",[a,store]);
+   await page.reload();
+   assert.match(await page.locator('#shipping-total').textContent(),/۶۷٬۸۰۰٫۵ تومان/);
+
+   const [placedResponse]=await Promise.all([
+    page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/orders'),{timeout:10000}),
+    page.locator('#cart-order').click()
+   ]);
+   assert.equal(placedResponse.status(),201,await placedResponse.text());
+   await page.getByText('پرداخت و ارسال غیرفعال است.',{exact:false}).waitFor({timeout:8000});
    assert.match(await page.locator('#cart-order-result').textContent(),/شمارهٔ سفارش/);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    const seller=await browser.newPage({viewport:{width:390,height:844}});
@@ -268,6 +297,8 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    assert.equal(page.url(),address);
    assert.equal(await receipt.getByRole('row').count(),3);
    assert.match(await receipt.textContent(),/۲۲٬۸۰۰٫۵ تومان/);
+   assert.match(await receipt.textContent(),/۶۷٬۸۰۰٫۵ تومان/);
+   assert.match(await receipt.textContent(),/هزینهٔ تحویل: ۴۵٬۰۰۰ تومان/);
    assert.match(await receipt.textContent(),/فاکتور رسمی یا تأیید پرداخت نیست/);
    assert.equal(await receipt.locator('table').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
    await page.evaluate(()=>{window.print=()=>{document.body.dataset.printCalled='yes';};});

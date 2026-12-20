@@ -21,10 +21,14 @@ export async function makeCart(pool,shop,guest,key,input){
  });
  if(new Set(items.map(x=>x.product+':'+(x.skuId??''))).size!==items.length||
   items.some(x=>!x.skuId&&items.filter(y=>y.product===x.product).length>1))stop(422,'invalid');
- const {rows:[{result}]}=await pool.query('SELECT commerce.reserve_local_cart($1,$2,$3,$4) AS result',
-  [shop,digest(guest),key,JSON.stringify(items)]);
+ const shipping=input.shipping??null;
+ if(shipping!==null&&(!['pickup','seller_delivery'].includes(shipping.method)||typeof shipping.cashIrr!=='string'||
+   !/^(?:0|[1-9][0-9]{0,17})$/.test(shipping.cashIrr)||Object.keys(shipping).length!==2))stop(422,'invalid');
+ const {rows:[{result}]}=await pool.query('SELECT commerce.reserve_cart_with_local_shipping($1,$2,$3,$4,$5) AS result',
+  [shop,digest(guest),key,JSON.stringify(items),shipping===null?null:JSON.stringify(shipping)]);
  const {code,recovery,...receipt}=result;
  if(code==='missing')throw new CheckoutError(404,'missing',recovery);
+ if(['shipping_required','shipping_changed'].includes(code))stop(409,code);
  if(['unavailable','conflict','price_changed'].includes(code))throw new CheckoutError(409,'checkout_'+code,recovery);
  if(!['created','replayed'].includes(code))stop(422,'invalid');
  return {...receipt,replayed:code==='replayed'};

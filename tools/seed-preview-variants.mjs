@@ -9,6 +9,9 @@ try{
  await transaction(pool,null,async c=>{
   const shop=(await c.query("SELECT id,tenant_id FROM commerce.stores WHERE slug='demo-sarv'")).rows[0];
   if(!shop)return;
+  await c.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr)
+   VALUES($1,$2,'pickup',0),($1,$2,'seller_delivery',450000) ON CONFLICT DO NOTHING`,[shop.tenant_id,shop.id]);
+
   const offer=randomUUID(),title='کتری آزمایشی دورنگ';
   const result=await c.query("INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,description,state) VALUES($1,$2,$3,'preview-two-colors',$4,$5,'نمونهٔ محلی برای آزمون سبد. قیمت و موجودی واقعی نیست.','published') ON CONFLICT(tenant_id,store_id,slug) DO NOTHING",[offer,shop.tenant_id,shop.id,title,searchText(title)]);
   if(!result.rowCount)return;

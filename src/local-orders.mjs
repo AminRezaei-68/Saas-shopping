@@ -5,7 +5,7 @@ import { CheckoutError } from './checkout.mjs';
 
 export async function registerLocalOrder(pool,shop,guest,cart){
  if(!tokenFormat(guest)||!uuid(cart))throw new CheckoutError(422,'invalid');
- const {rows:[{result}]}=await pool.query('SELECT commerce.register_local_order($1,$2,$3) AS result',[shop,digest(guest),cart]);
+ const {rows:[{result}]}=await pool.query('SELECT commerce.register_order_with_local_shipping($1,$2,$3) AS result',[shop,digest(guest),cart]);
  const {code,...receipt}=result;
  if(code==='missing')throw new CheckoutError(404,'missing');
  if(code==='expired')throw new CheckoutError(409,'checkout_expired');
@@ -32,8 +32,8 @@ export async function guestLocalTracking(pool,shop,guest,id){
 }
 export async function guestLocalOrders(pool,shop,guest){
  if(!tokenFormat(guest))throw new CheckoutError(422,'invalid');
- const {rows}=await pool.query('SELECT * FROM commerce.guest_local_orders($1,$2)',[shop,digest(guest)]);
- return rows;
+ const {rows}=await pool.query('SELECT commerce.guest_orders_with_local_shipping($1,$2) AS receipt',[shop,digest(guest)]);
+ return rows.map(x=>x.receipt);
 }
 export async function listLocalOrders(pool,scope){
  return transaction(pool,scope,async(c)=>{
