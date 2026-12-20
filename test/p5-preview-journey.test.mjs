@@ -46,7 +46,14 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
   const variants=buyer.locator('#choice-sku');
   await variants.selectOption(black);
   assert.equal(await buyer.locator('#cart-add').isDisabled(),true);
-  await variants.selectOption(blue);
+  assert.equal(await variants.inputValue(),black);
+  assert.equal(await buyer.locator('#product-cart-link').isVisible(),false);
+  const offered=buyer.getByRole('list',{name:'گزینه‌های موجود',exact:true}).getByRole('button',{name:/انتخاب آبی/});
+  await offered.focus();await buyer.keyboard.press('Enter');
+  assert.equal(await variants.inputValue(),blue);
+  assert.equal(await variants.evaluate(x=>x===document.activeElement),true);
+  assert.equal(await buyer.locator('#product-cart-link').isVisible(),false);
+  assert.deepEqual(await stock(),{on_hand:2,reserved:0});
   await buyer.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).click();
   assert.deepEqual(await stock(),{on_hand:2,reserved:0});
   await buyer.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
@@ -182,6 +189,15 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
    FROM commerce.local_orders o WHERE o.id=$1`,[orderId])).rows[0];
   assert.equal(final.payment_state,'disabled');assert.ok(final.cancelled_at);
   assert.equal(final.shipment_steps,0);assert.equal(final.exercise_state,'needs_reconciliation');
+  await admin.query('UPDATE commerce.stock_balances SET on_hand=0 WHERE sku_id=$1',[blue]);
+  await buyer.goto(shop+'/products/'+product);
+  await variants.selectOption(black);
+  assert.equal(await buyer.getByRole('list',{name:'گزینه‌های موجود',exact:true}).count(),0);
+  assert.equal(await buyer.locator('#cart-add').isDisabled(),true);
+  await admin.query('UPDATE commerce.skus SET active=false WHERE id=$1',[black]);
+  await buyer.reload();
+  await buyer.getByText('این کالا فعلاً ناموجود است.',{exact:true}).waitFor();
+  assert.equal(await buyer.locator('#cart-add').isDisabled(),true);
   assert.deepEqual(remote,[]);
  }finally{await browser.close();}
 });

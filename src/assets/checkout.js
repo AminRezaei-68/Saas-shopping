@@ -15,19 +15,39 @@ function buyer(){
 const fmt=new Intl.NumberFormat('fa-IR');
 function price(irr){const v=BigInt(irr),rem=v%10n;return fmt.format(v/10n)+(rem?'٫'+fmt.format(rem):'')+' تومان';}
 const choice=form?.querySelector('#choice-sku'),stockNote=form?.querySelector('#variant-availability');
+const alternatives=form?.querySelector('#variant-alternatives');
 const currentChoice=()=>choice?.selectedOptions[0];
-const hasStock=()=>currentChoice()?.dataset.available!=='false';
+const hasStock=()=>choice?currentChoice()?.dataset.available==='true':form?.dataset.stock==='true';
 const variantId=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const lineKey=x=>x.product+':'+(x.skuId??'');
 function selection(){
  const option=currentChoice();
  return option?{skuId:option.value,title:form.dataset.title+' • '+option.dataset.label,expectedCashIrr:option.dataset.cash}:
-  {title:form.dataset.title,expectedCashIrr:form.dataset.cash};
+  {title:form.dataset.title,expectedCashIrr:form.dataset.cash,...(form.dataset.sku?{skuId:form.dataset.sku}:{})};
 }
 function renderChoice(){
- if(!choice)return;
+ if(!form)return;
  document.querySelector('#product-price').textContent=price(selection().expectedCashIrr);
- stockNote.textContent=hasStock()?'موجود':'این گزینه فعلاً ناموجود است.';
+ stockNote.textContent=hasStock()?'موجود':choice?'این گزینه فعلاً ناموجود است.':'این کالا فعلاً ناموجود است.';
+ alternatives.replaceChildren();
+ const available=choice&&!hasStock()?[...choice.options].filter(x=>x.dataset.available==='true'):[];
+ alternatives.hidden=!available.length;
+ if(!available.length)return;
+ const hint=document.createElement('p'), list=document.createElement('ul');
+ hint.textContent='گزینه‌های موجود این کالا:';
+ list.setAttribute('aria-label','گزینه‌های موجود');
+ for(const option of available){
+  const row=document.createElement('li'), button=document.createElement('button');
+  button.type='button';button.className='secondary';
+  button.textContent='انتخاب '+option.dataset.label+' • '+price(option.dataset.cash);
+  button.addEventListener('click',()=>{
+   choice.value=option.value;
+   choice.dispatchEvent(new Event('change',{bubbles:true}));
+   choice.focus();
+  });
+  row.append(button);list.append(row);
+ }
+ alternatives.append(hint,list);
 }
 choice?.addEventListener('change',renderChoice);
 renderChoice();
