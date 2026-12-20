@@ -109,3 +109,34 @@ test('abandoning a listing cancels only its database read, then checkout succeed
  assert.match(await normal.text(),/کتری نمونه/);
  assert.equal(signals.length,1);
 });
+
+test('two abandoned pages do not cancel the retained read on a shared pool',async()=>{
+ const responses=[response(),response(),response()];
+ const answers=responses.map(()=>deferred());
+ const signals=responses.map(()=>deferred());
+ const cancels=[],releases=[];
+ let index=0;
+ const pool={connect:async()=>{
+  const id=index++;
+  return {processID:70+id,query:()=>answers[id].wish,release:e=>releases.push([id,e])};
+ }};
+ const work=responses.map(res=>catalogReadWork(pool,res,pid=>{
+  cancels.push(pid);return signals[pid-70].wish;
+ }));
+ const queries=work.map(w=>w.pool.query('SELECT fixture'));
+ await Promise.resolve();
+ responses[0].close();responses[2].close();
+ await Promise.resolve();
+ assert.deepEqual(cancels,[70,72]);
+ const valid={rows:[{title:'کتری نمونه'}]};
+ answers[1].resolve(valid);
+ assert.deepEqual(await queries[1],valid);
+ assert.deepEqual(releases,[[1,undefined]]);
+ for(const i of [0,2]){
+  signals[i].resolve();
+  answers[i].resolve({rows:[]});
+ }
+ await Promise.all(queries);await Promise.all(work.map(w=>w.drain()));
+ assert.deepEqual(cancels,[70,72]);
+ assert.deepEqual(releases.sort((a,b)=>a[0]-b[0]),[[0,true],[1,undefined],[2,true]]);
+});
