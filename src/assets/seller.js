@@ -205,8 +205,13 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
     'تفاوت با قیمت نقدی همین نسخه: '+toman(BigInt(x.totalIrr)-BigInt(x.cashIrr))
    ],y=>y);
    const note=document.createElement('p');
-   note.textContent=x.priceState==='changed'?'قیمت نقدی کالا عوض شده است؛ این نسخه با قیمت پیشین نگه داشته شد.':
-    x.priceState==='unavailable'?'این گونه فعلاً قیمت نقدیِ قابل استفاده برای طرح تازه ندارد.':'قیمت نقدی این نسخه با قیمت امروز یکسان است.';
+   note.textContent={
+    changed:'قیمت نقدی کالا عوض شده است؛ این نسخه با قیمت پیشین نگه داشته شد.',
+    revision_changed:'مبلغ به عدد قبلی برگشته، اما قیمت در این فاصله تغییر کرده است. برای بازبینی، نسخهٔ تازه بسازید.',
+    untracked:'این پیش‌نویس پیش از ثبت نسخهٔ قیمت ساخته شده است. برای بازبینی، نسخهٔ تازه بسازید.',
+    unavailable:'این گونه فعلاً قیمت نقدیِ قابل استفاده برای طرح تازه ندارد.',
+    matches:'قیمت نقدی این نسخه با قیمت امروز یکسان است.'
+   }[x.priceState]??'وضعیت قیمت مشخص نیست.';
    const label=document.createElement('p');label.textContent='سررسیدهای نمونه در زمان ساخت نسخه؛ قرارداد یا پرداختی ثبت نشده است.';
    dates.setAttribute('aria-label','جدول اقساط این نسخه');
    list(dates,x.schedule,line=>'قسط '+money.format(line.sequence)+' • '+toman(line.unitsIrr)+' • '+line.jalali.replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[n]).replaceAll('-','/'));
@@ -387,7 +392,7 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
    const data=new FormData(form),totalIrr=parseToman(data.get('total')),downIrr=parseToman(data.get('down'));
    const number=data.get('count').trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632)));
    if(!totalIrr||!downIrr||!/^\d{1,2}$/.test(number)){message.textContent='مبلغ‌ها و تعداد قسط را به‌صورت عدد وارد کنید.';return;}
-   const input={skuId:x.id,expectedVersion:x.version,expectedCashIrr:x.cashIrr,totalIrr,downIrr,count:Number(number),stepMonths:Number(data.get('step')),
+   const input={skuId:x.id,expectedVersion:x.version,expectedCashIrr:x.cashIrr,expectedPriceRevision:x.priceRevision,totalIrr,downIrr,count:Number(number),stepMonths:Number(data.get('step')),
     conditions:{eligibility:data.get('eligibility'),documents:data.get('documents'),guarantee:data.get('guarantee')}};
    const payload=JSON.stringify(input);if(retry?.payload!==payload)retry={payload,id:crypto.randomUUID()};
    for(const node of form.elements)node.disabled=true;message.textContent='در حال ذخیرهٔ پیش‌نویس…';

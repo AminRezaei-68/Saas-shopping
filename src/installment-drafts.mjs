@@ -37,7 +37,7 @@ async function withStore(pool,scope,fn){
 
 export function sellerInstallmentDrafts(pool,scope,onlyWaiting=false,exerciseEnabled=false){
  return withStore(pool,scope,async(c,args,store)=>{
-  const {rows:skus}=await c.query(`SELECT k.id,o.title,k.label,k.cash_irr::text AS "cashIrr",
+  const {rows:skus}=await c.query(`SELECT k.id,o.title,k.label,k.cash_irr::text AS "cashIrr",k.price_revision AS "priceRevision",
    COALESCE((SELECT max(d.version) FROM commerce.local_installment_drafts d
      WHERE d.tenant_id=k.tenant_id AND d.store_id=k.store_id AND d.sku_id=k.id),0) AS version
    FROM commerce.skus k JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
@@ -45,7 +45,7 @@ export function sellerInstallmentDrafts(pool,scope,onlyWaiting=false,exerciseEna
    ORDER BY o.title,k.label,k.id LIMIT 100`,args);
   const latest=`NOT EXISTS(SELECT 1 FROM commerce.local_installment_drafts newer
    WHERE newer.tenant_id=d.tenant_id AND newer.store_id=d.store_id AND newer.sku_id=d.sku_id AND newer.version>d.version)`;
-  const queue=`r.submitted_at IS NOT NULL AND v.draft_id IS NULL AND k.active AND k.cash_irr=d.cash_irr AND o.state<>'archived' AND ${latest}`;
+  const queue=`r.submitted_at IS NOT NULL AND v.draft_id IS NULL AND k.active AND k.cash_irr=d.cash_irr AND k.price_revision=d.cash_price_revision AND o.state<>'archived' AND ${latest}`;
   const source=`FROM commerce.local_installment_drafts d
    LEFT JOIN commerce.skus k ON k.tenant_id=d.tenant_id AND k.store_id=d.store_id AND k.id=d.sku_id
    LEFT JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
@@ -55,6 +55,8 @@ export function sellerInstallmentDrafts(pool,scope,onlyWaiting=false,exerciseEna
   const {rows:sample}=await c.query(`
    WITH counter AS (SELECT count(*)::text AS waiting ${source} AND ${queue}), chosen AS (
     SELECT ${fields('d.')},o.title,k.label,d.created_at AS placed_at,
+     d.cash_price_revision IS NULL AS price_untracked,
+     k.price_revision IS DISTINCT FROM d.cash_price_revision AS price_revision_changed,
      CASE WHEN $3::boolean THEN r.submitted_at END AS queue_at,
      CASE WHEN k.active AND k.cash_irr>0 AND o.state<>'archived' THEN k.cash_irr::text END AS "currentCashIrr",
      ${latest} AS latest,r.submitted_at AS "reviewSubmittedAt",v.decision AS "reviewDecision",v.reason AS "reviewReason",v.decided_at AS "reviewDecidedAt"
@@ -65,9 +67,11 @@ export function sellerInstallmentDrafts(pool,scope,onlyWaiting=false,exerciseEna
    ORDER BY chosen.queue_at ASC,chosen.placed_at DESC,chosen.id`,[...args,onlyWaiting]);
   const rows=sample.filter(row=>row.id!==null).map(({waiting,placed_at,queue_at,...row})=>row);
   return {skus,waitingCount:sample[0].waiting,drafts:rows.map(row=>{
-   const priceState=row.currentCashIrr===null?'unavailable':row.currentCashIrr===row.cashIrr?'matches':'changed';
+   const {price_untracked,price_revision_changed,...visible}=row;
+   const priceState=row.currentCashIrr===null?'unavailable':row.currentCashIrr!==row.cashIrr?'changed':
+    price_untracked?'untracked':price_revision_changed?'revision_changed':'matches';
    const current=row.latest&&priceState==='matches';
-   const item=draft({...row,priceState,canSubmitReview:current&&!row.reviewSubmittedAt,
+   const item=draft({...visible,priceState,canSubmitReview:current&&!row.reviewSubmittedAt,
     canDecideReview:Boolean(store.is_owner&&current&&row.reviewSubmittedAt&&!row.reviewDecision),
     reviewState:row.reviewSubmittedAt?(!row.latest?'superseded':current?'submitted':'needs_update'):'not_submitted'});
    return {...item,canExercise:exerciseEnabled&&current&&row.reviewDecision==='checked'&&item.exampleConditionsComplete};
@@ -77,31 +81,32 @@ export function sellerInstallmentDrafts(pool,scope,onlyWaiting=false,exerciseEna
 
 export function saveInstallmentDraft(pool,scope,input){
  return withStore(pool,scope,async(c,args)=>{
-  const {skuId,requestId,expectedCashIrr,expectedVersion,totalIrr,downIrr,count}=input;
+  const {skuId,requestId,expectedCashIrr,expectedVersion,expectedPriceRevision,totalIrr,downIrr,count}=input;
   const stepMonths=Object.hasOwn(input,'stepMonths')?input.stepMonths:1;
   const conditions=readConditions(input);
-  if(!Object.keys(input).every(k=>['skuId','requestId','expectedCashIrr','expectedVersion','totalIrr','downIrr','count','stepMonths','conditions'].includes(k))||
+  if(!Object.keys(input).every(k=>['skuId','requestId','expectedCashIrr','expectedVersion','expectedPriceRevision','totalIrr','downIrr','count','stepMonths','conditions'].includes(k))||
    !validSellerInterval(stepMonths)||
-   !uuid(skuId)||!uuid(requestId)||!Number.isInteger(expectedVersion)||expectedVersion<0||expectedVersion>=1000000||
+   !uuid(skuId)||!uuid(requestId)||(Object.hasOwn(input,'expectedPriceRevision')&&!uuid(expectedPriceRevision))||!Number.isInteger(expectedVersion)||expectedVersion<0||expectedVersion>=1000000||
    !validPrice(expectedCashIrr)||!validPrice(totalIrr)||!validPrice(downIrr)||!Number.isInteger(count))
    stop(422,'installment_preview_invalid');
   const sku=skuId.toLowerCase(),key=requestId.toLowerCase();
   // Serialize revisions for a store. The immutable request ID handles network retries separately.
   await c.query("SELECT pg_advisory_xact_lock(hashtext('local-installment-draft'),hashtext($1::text))",[scope.store]);
-  const {rows:[prior]}=await c.query(`SELECT ${exposed} FROM commerce.local_installment_drafts
+  const {rows:[prior]}=await c.query(`SELECT ${exposed},cash_price_revision AS bound_revision FROM commerce.local_installment_drafts
    WHERE tenant_id=$1 AND store_id=$2 AND request_id=$3`,[...args,key]);
   if(prior){
-   if(prior.skuId!==sku||prior.version!==expectedVersion+1||prior.cashIrr!==expectedCashIrr||
+   const {bound_revision,...stored}=prior;
+   if((expectedPriceRevision&&bound_revision!==expectedPriceRevision.toLowerCase())||prior.skuId!==sku||prior.version!==expectedVersion+1||prior.cashIrr!==expectedCashIrr||
       prior.totalIrr!==totalIrr||prior.downIrr!==downIrr||prior.count!==count||prior.stepMonths!==stepMonths||conditionKeys.some(k=>prior.conditions[k]!==conditions[k]))stop(409,'installment_draft_changed');
-   return {item:draft(prior),replayed:true};
+   return {item:draft(stored),replayed:true};
   }
-  const {rows:[catalog]}=await c.query(`SELECT k.cash_irr::text AS cash,
+  const {rows:[catalog]}=await c.query(`SELECT k.cash_irr::text AS cash,k.price_revision,
    COALESCE((SELECT max(d.version) FROM commerce.local_installment_drafts d
     WHERE d.tenant_id=k.tenant_id AND d.store_id=k.store_id AND d.sku_id=k.id),0) AS version
    FROM commerce.skus k JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
    WHERE k.tenant_id=$1 AND k.store_id=$2 AND k.id=$3 AND k.active AND k.cash_irr>0 AND o.state<>'archived'`,[...args,sku]);
   if(!catalog)stop(404,'missing');
-  if(catalog.cash!==expectedCashIrr||catalog.version!==expectedVersion)stop(409,'installment_draft_changed');
+  if(catalog.cash!==expectedCashIrr||catalog.version!==expectedVersion||(expectedPriceRevision&&catalog.price_revision!==expectedPriceRevision.toLowerCase()))stop(409,'installment_draft_changed');
   const referenceAt=new Date().toISOString();
   let plan;
   try{plan=createSchedule({cashIrr:catalog.cash,totalIrr,downIrr,count,stepMonths,approvedAt:referenceAt});}
@@ -110,13 +115,13 @@ export function saveInstallmentDraft(pool,scope,input){
    (id,tenant_id,store_id,sku_id,actor_id,request_id,version,cash_irr,total_irr,down_irr,installment_count,schedule,reference_at,step_months,conditions)
    SELECT $1,k.tenant_id,k.store_id,k.id,$5,$6,$7,k.cash_irr,$9,$10,$11,$12,$13,$14,$15
    FROM commerce.skus k JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
-   WHERE k.tenant_id=$2 AND k.store_id=$3 AND k.id=$4 AND k.cash_irr=$8 AND k.active AND o.state<>'archived'
-   RETURNING ${exposed}`,[randomUUID(),...args,sku,scope.actor,key,expectedVersion+1,catalog.cash,totalIrr,downIrr,count,JSON.stringify(plan.lines),referenceAt,stepMonths,JSON.stringify(conditions)]);
+   WHERE k.tenant_id=$2 AND k.store_id=$3 AND k.id=$4 AND k.cash_irr=$8 AND k.price_revision=$16 AND k.active AND o.state<>'archived'
+   RETURNING ${exposed}`,[randomUUID(),...args,sku,scope.actor,key,expectedVersion+1,catalog.cash,totalIrr,downIrr,count,JSON.stringify(plan.lines),referenceAt,stepMonths,JSON.stringify(conditions),catalog.price_revision]);
   if(!saved)stop(409,'installment_draft_changed');
   await c.query(`INSERT INTO commerce.audit_events(id,tenant_id,store_id,actor_id,kind,target_id)
    VALUES($1,$2,$3,$4,'installment.draft.created',$5)`,[randomUUID(),...args,scope.actor,saved.id]);
   return {item:draft(saved),replayed:false};
- });
+ }).catch(e=>{if(e.code==='PC047')stop(409,'installment_draft_changed');throw e;});
 }
 
 
@@ -176,7 +181,7 @@ export async function decideInstallmentReview(pool,scope,draftId,input){
 function withExerciseVersion(pool,scope,draftId,fn){
  return withStore(pool,scope,async(c,args)=>{
   const {rows:[row]}=await c.query(`SELECT d.id,d.version,d.conditions,d.schedule,v.decision,
-   k.active AND k.cash_irr=d.cash_irr AND o.state<>'archived' AND NOT EXISTS (
+   k.active AND k.cash_irr=d.cash_irr AND k.price_revision=d.cash_price_revision AND o.state<>'archived' AND NOT EXISTS (
     SELECT 1 FROM commerce.local_installment_drafts n WHERE n.tenant_id=d.tenant_id
      AND n.store_id=d.store_id AND n.sku_id=d.sku_id AND n.version>d.version
    ) AS current
