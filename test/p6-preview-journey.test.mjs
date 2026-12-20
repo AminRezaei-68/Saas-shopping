@@ -162,6 +162,49 @@ test('P6 local preview takes one plan from manager draft to owner review without
   await version.getByText('مبلغ به عدد قبلی برگشته، اما قیمت در این فاصله تغییر کرده است. برای بازبینی، نسخهٔ تازه بسازید.',{exact:true}).waitFor();
   assert.equal(await version.getByText('تمرین درخواست اقساط',{exact:true}).count(),0);
   await checkStorefront();
+  const draftPath=addr+'/api/tenants/'+tenant+'/stores/'+store+'/installment-drafts';
+  const staleDraft=await managerPage.request.post(draftPath,options({skuId:sku,expectedVersion:1,
+   expectedCashIrr:'10000',expectedPriceRevision:oldSku.priceRevision,requestId:randomUUID(),
+   totalIrr:'13000',downIrr:'3000',count:3}));
+  assert.equal(staleDraft.status(),409);
+  const updated=await ownerPage.request.post(sellerPricePath,options({cashIrr:'11000',expected:(await back.json()).priceRevision}));
+  assert.equal(updated.status(),200);
+  await managerPage.reload();
+  await managerPanel.locator(':scope > summary').click();
+  await managerVersion.locator(':scope > summary').click();
+  await managerVersion.getByRole('button',{name:'استفاده از شرایط این نسخه',exact:true}).click();
+  await managerPanel.getByText('شرایط در فرم کپی شد؛ هنوز نسخهٔ تازه ذخیره نشده است.',{exact:true}).waitFor();
+  await managerPanel.getByText('قیمت نقدی کالا: ۱٬۱۰۰ تومان',{exact:true}).waitFor();
+  assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.local_installment_drafts WHERE sku_id=$1',[sku])).rows[0].n,1);
+  const [createdAgain]=await Promise.all([
+   managerPage.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/installment-drafts')),
+   managerPanel.getByRole('button',{name:'ذخیرهٔ پیش‌نویس طرح',exact:true}).click()
+  ]);
+  assert.equal(createdAgain.status(),201);
+  const second=await createdAgain.json();assert.equal(second.version,2);assert.equal(second.cashIrr,'11000');assert.equal(second.totalIrr,'13000');
+  const nextVersion=managerPanel.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۲'});
+  await nextVersion.locator(':scope > summary').click();
+  await nextVersion.getByRole('button',{name:'ارسال برای بازبینی داخلی',exact:true}).click();
+  await managerPanel.locator('#installmentDraftStatus').getByText('برای بازبینی داخلی ثبت شد؛ منتشر نشده است.',{exact:true}).waitFor();
+  await ownerPage.reload();
+  await ownerPanel.locator(':scope > summary').click();
+  await ownerPanel.getByLabel('نمای نسخه‌ها',{exact:true}).selectOption('waiting');
+  const pending=ownerPanel.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۲'});
+  await pending.locator(':scope > summary').click();
+  await pending.getByRole('button',{name:'بررسی شد',exact:true}).click();
+  await ownerPanel.getByText('طرح معتبری در انتظار بازبینی نیست.',{exact:true}).waitFor();
+  const both=(await admin.query(`SELECT d.version,d.cash_irr::text,d.schedule,v.decision
+   FROM commerce.local_installment_drafts d JOIN commerce.local_installment_review_decisions v ON v.draft_id=d.id
+   WHERE d.sku_id=$1 ORDER BY d.version`,[sku])).rows;
+  assert.deepEqual(both.map(x=>[x.version,x.cash_irr,x.decision]),[[1,'10000','checked'],[2,'11000','checked']]);
+  assert.deepEqual(both[0].schedule,draft.schedule);
+  await guest.reload();
+  await guest.getByText('۱٬۱۰۰ تومان',{exact:true}).waitFor();
+  assert.doesNotMatch(await guest.locator('main').textContent(),/پیش‌نویس|بازبینی داخلی|درخواست اعتبار|طرح اقساط/);
+  const finalCounters=(await admin.query(`SELECT
+   (SELECT count(*)::int FROM commerce.local_orders WHERE store_id=$1) AS orders,
+   (SELECT reserved FROM commerce.stock_balances WHERE store_id=$1 AND sku_id=$2) AS reserved`,[store,sku])).rows[0];
+  assert.deepEqual(finalCounters,{orders:0,reserved:0});
   assert.deepEqual(remote,[]);
  }finally{await browser.close();}
 });
