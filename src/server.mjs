@@ -11,7 +11,7 @@ import { css,themeCss,createOffer,listOffers,slugOk,storefront,CatalogError } fr
 
 import { adjust, InventoryError } from './inventory.mjs';
 
-import { makeDraft, expirationWorker, CheckoutError } from './checkout.mjs';
+import { makeDraft, makeCart, expirationWorker, CheckoutError } from './checkout.mjs';
 
 import { overview,ReportError } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
@@ -115,6 +115,13 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
      });
      setSession(res,raw,8*3600,expected.protocol==='https:');return reply(res,201,{status:'signed-in'});
     }finally{loginSlots--;}
+   }
+   const cart=/^\/api\/local-checkout\/([^/]+)\/cart$/.exec(path);
+   if(req.method==='POST' && cart && localCheckout){
+    if(!slugOk(cart[1]))stop(404,'missing');
+    if(!buyerBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
+    const result=await makeCart(pool,cart[1],req.headers['x-guest-token'],req.headers['idempotency-key'],await body(req));
+    return reply(res,result.replayed?200:201,result);
    }
    const draft=/^\/api\/local-checkout\/([^/]+)\/products\/([^/]+)$/.exec(path);
    if(req.method==='POST' && draft && localCheckout){

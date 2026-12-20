@@ -1,5 +1,5 @@
 import { digest,tokenFormat,uuid } from './security.mjs';
-import { validPrice } from './catalog.mjs';
+import { slugOk,validPrice } from './catalog.mjs';
 export class CheckoutError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(s,c)=>{throw new CheckoutError(s,c);};
 export async function makeDraft(pool,shop,product,token,key,v){
@@ -9,6 +9,22 @@ export async function makeDraft(pool,shop,product,token,key,v){
  if(['unavailable','conflict','price_changed'].includes(result.code))stop(409,'checkout_'+result.code);
  if(!['created','replayed'].includes(result.code))stop(422,'invalid');
  return {id:result.draft_id,status:result.state,cashIrr:result.cash_irr,totalIrr:String(BigInt(result.cash_irr)*BigInt(result.quantity)),quantity:result.quantity,expiresAt:result.expires_at,replayed:result.code==='replayed',paymentEnabled:false};
+}
+export async function makeCart(pool,shop,guest,key,input){
+ if(!tokenFormat(guest)||!uuid(key)||!Array.isArray(input.items)||input.items.length<1||input.items.length>8)stop(422,'invalid');
+ const items=input.items.map(x=>{
+  if(x===null||typeof x!=='object'||Array.isArray(x)||!slugOk(x.product)||
+     !Number.isInteger(x.quantity)||x.quantity<1||x.quantity>10||!validPrice(x.expectedCashIrr))stop(422,'invalid');
+  return {product:x.product,quantity:x.quantity,expectedCashIrr:x.expectedCashIrr};
+ });
+ if(new Set(items.map(x=>x.product)).size!==items.length)stop(422,'invalid');
+ const {rows:[{result}]}=await pool.query('SELECT commerce.reserve_local_cart($1,$2,$3,$4) AS result',
+  [shop,digest(guest),key,JSON.stringify(items)]);
+ const {code,...receipt}=result;
+ if(code==='missing')stop(404,'missing');
+ if(['unavailable','conflict','price_changed'].includes(code))stop(409,'checkout_'+code);
+ if(!['created','replayed'].includes(code))stop(422,'invalid');
+ return {...receipt,replayed:code==='replayed'};
 }
 export function expirationWorker(pool,warn=console.error){
  let pending=false;
