@@ -50,7 +50,37 @@ function shell(store,body,checkout=false){
  const preset=isTheme(store.preset)?store.preset:'general';
  return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(store.label)+'</title><link href="/assets/store.css" rel="stylesheet">'+(checkout?'<script defer src="/assets/checkout.js"></script>':'')+'<body class="theme-'+preset+'"><header><a href="/shop/'+esc(store.slug)+'">'+esc(store.label)+'</a></header><main>'+body+(checkout?cartPanel(store.slug):'')+'</main><footer>نسخهٔ محلی فروشگاه‌ساز • خرید و پرداخت فعال نیست</footer></body></html>';
 }
-export async function storefront(pool,key,product,q='',localCheckout=false,media=false){
+const sorts={recent:'تازه‌ترین',low:'کمترین قیمت',high:'بیشترین قیمت'};
+function filterPrice(text){
+ if(!text.trim())return null;
+ const n=searchText(text).replace('٫','.');
+ if(!/^\d{1,18}(?:\.\d)?$/.test(n))fail(422,'filters_invalid');
+ const [whole,decimal='0']=n.split('.');
+ const irr=String(BigInt(whole)*10n+BigInt(decimal));
+ if(!validPrice(irr))fail(422,'filters_invalid');
+ return irr;
+}
+export function catalogFilters(params){
+ const q=params.get('q')??'', sort=params.get('sort')||'recent';
+ const lower=params.get('min')??'', upper=params.get('max')??'', pageText=params.get('p')??'1';
+ if(q.length>80||lower.length>20||upper.length>20||!Object.hasOwn(sorts,sort)||!/^\d{1,3}$/.test(pageText)||
+    Number(pageText)<1||Number(pageText)>250)fail(422,'filters_invalid');
+ const min=filterPrice(lower),max=filterPrice(upper);
+ if(min!==null&&max!==null&&BigInt(min)>BigInt(max))fail(422,'filters_invalid');
+ return {q,sort,page:Number(pageText),lower,upper,min,max};
+}
+function catalogNav(key,f,more){
+ const base='/shop/'+encodeURIComponent(key);
+ const href=page=>{
+  const params=new URLSearchParams({q:f.q,sort:f.sort,min:f.lower,max:f.upper,p:String(page)});
+  return esc(base+'?'+params.toString());
+ };
+ return '<nav class="catalog-pages" aria-label="صفحه‌های کالاها">'+
+  (f.page>1?'<a rel="prev" href="'+href(f.page-1)+'">صفحهٔ قبل</a>':'')+
+  '<span>صفحهٔ '+fmt.format(f.page)+'</span>'+
+  (more&&f.page<250?'<a rel="next" href="'+href(f.page+1)+'">صفحهٔ بعد</a>':'')+'</nav>';
+}
+export async function storefront(pool,key,product,filters=catalogFilters(new URLSearchParams()),localCheckout=false,media=false){
  const store=(await pool.query('SELECT * FROM commerce.public_store($1)',[key])).rows[0];
  if(!store)return null;
  Object.assign(store,(await pool.query('SELECT * FROM commerce.public_store_theme($1)',[key])).rows[0]??{});
@@ -61,10 +91,23 @@ export async function storefront(pool,key,product,q='',localCheckout=false,media
   const local=item&&localCheckout?'<form data-local-checkout data-shop="'+esc(key)+'" data-product="'+esc(item.slug)+'" data-cash="'+esc(item.cash_irr)+'" data-title="'+esc(item.title)+'"><label for="draft-qty">تعداد</label><div><input id="draft-qty" name="qty" type="number" min="1" max="10" value="1" required><button>رزرو آزمایشی</button></div><button id="cart-add" type="button">افزودن / تغییر تعداد در سبد</button><p id="local-result" role="status" aria-live="polite"></p></form>':'';
   return item?shell(store,'<nav><a href="/shop/'+esc(key)+'">همه کالاها</a></nav><article><h1>'+esc(item.title)+'</h1><p class="price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p>'+gallery+local+'</article>',localCheckout):null;
  }
- const list=(await pool.query('SELECT * FROM commerce.public_list($1,$2)',[key,searchText(q)])).rows;
- return shell(store,'<section class="intro"><h1>'+esc(store.label)+'</h1><p>'+esc(store.headline||'کالاهای منتشرشدهٔ این فروشگاه')+'</p><form method="get"><label for="q">جست‌وجوی کالا</label><div><input id="q" name="q" maxlength="80" value="'+esc(q)+'"><button>جست‌وجو</button></div></form></section>'+
- (list.length?'<section class="grid" aria-label="کالاها">'+list.map(x=>'<article><h2><a href="/shop/'+esc(key)+'/products/'+esc(x.slug)+'">'+esc(x.title)+'</a></h2><p class="price">'+toman(x.cash_irr)+'</p><p>'+esc(x.description).slice(0,200).replace(/&[^;]*$/,'')+'</p></article>').join('')+'</section>':'<p role="status">کالایی برای نمایش پیدا نشد.</p>'),localCheckout);
+ const f=filters;
+ const results=(await pool.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6)',
+  [key,searchText(f.q),f.sort,f.min,f.max,f.page])).rows;
+ const list=results.slice(0,24);
+ const form='<form method="get" class="catalog-filters">'+
+  '<label for="q">جست‌وجوی کالا<input id="q" name="q" maxlength="80" value="'+esc(f.q)+'"></label>'+
+  '<label for="price-min">کمترین قیمت (تومان)<input id="price-min" name="min" inputmode="decimal" maxlength="20" value="'+esc(f.lower)+'"></label>'+
+  '<label for="price-max">بیشترین قیمت (تومان)<input id="price-max" name="max" inputmode="decimal" maxlength="20" value="'+esc(f.upper)+'"></label>'+
+  '<label for="catalog-sort">مرتب‌سازی<select id="catalog-sort" name="sort">'+Object.entries(sorts).map(([k,v])=>'<option value="'+k+'"'+(k===f.sort?' selected':'')+'>'+v+'</option>').join('')+'</select></label>'+
+  '<button>جست‌وجو</button><a href="/shop/'+esc(key)+'">پاک‌کردن فیلترها</a></form>';
+ return shell(store,'<section class="intro"><h1>'+esc(store.label)+'</h1><p>'+esc(store.headline||'کالاهای منتشرشدهٔ این فروشگاه')+'</p>'+form+'</section>'+
+  (list.length?'<section class="grid" aria-label="کالاها">'+list.map(x=>'<article><h2><a href="/shop/'+esc(key)+'/products/'+esc(x.slug)+'">'+esc(x.title)+'</a></h2><p class="price">'+toman(x.cash_irr)+'</p><p>'+esc([...x.description].slice(0,200).join(''))+'</p></article>').join('')+'</section>':'<p role="status">کالایی برای نمایش پیدا نشد.</p>')+
+  catalogNav(key,f,results.length>24),localCheckout);
+
 }
 export const css='*{box-sizing:border-box}body{margin:0;background:#f8f2e9;color:#292b26;font:16px/1.8 Tahoma,sans-serif}header,footer{padding:1rem clamp(1rem,6vw,5rem);background:#253b34;color:#fff}header a{color:inherit;font-weight:bold;text-decoration:none}main{max-width:70rem;margin:auto;padding:clamp(1rem,5vw,3rem);min-height:70vh}.intro{background:#e8e4d7;border-radius:1rem;padding:clamp(1rem,4vw,2rem);margin-bottom:1.5rem}h1{font-size:clamp(1.7rem,5vw,3rem);line-height:1.3;margin:0 0 .4rem}form div{display:flex;gap:.5rem}input,button{font:inherit;border:1px solid #6b7165;border-radius:.5rem;padding:.45rem .7rem}input{width:min(25rem,100%);min-width:0}button{background:#8c402c;color:white;text-wrap:nowrap}a{color:#67331c}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #295143;outline-offset:3px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem}article{padding:1.2rem;border-radius:.8rem;background:#fffefa;border:1px solid #d6cec0;overflow-wrap:anywhere}article h2{margin:0;font-size:1.2rem}.price{color:#315747;font-weight:bold}nav{margin-bottom:1rem}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.75rem}.gallery img{display:block;width:100%;height:auto;border-radius:.6rem}';
 
 export const themeCss='.local-cart{margin-top:2rem;padding:1rem;border:1px solid #6f766a;border-radius:.75rem}.local-cart li{margin-block:.5rem}.local-cart li button,#cart-add{margin-inline-start:.5rem;margin-block-start:.5rem}.local-cart button:disabled{opacity:.55} .theme-electronics{background:#edf4fa;color:#17283d}.theme-electronics .intro{background:#dbeafe;border-inline-start:5px solid #1d4ed8}.theme-electronics header,.theme-electronics footer{background:#142d4d;color:#fff}.theme-electronics button{background:#174399}.theme-electronics a:not(header a),.theme-electronics .price{color:#143f77}.theme-electronics article{border-color:#a8bed5;border-radius:.35rem}.theme-minimal{background:#faf9f6;color:#262324}.theme-minimal .intro{background:#f2eee9;border-radius:0;border-bottom:1px solid #65575a}.theme-minimal .grid{gap:1.75rem}.theme-minimal header,.theme-minimal footer{background:#392e31;color:#fff}.theme-minimal button{background:#5b3444}.theme-minimal a:not(header a),.theme-minimal .price{color:#652f48}.theme-minimal article{border-color:#cfc2bc;border-radius:.1rem}';
+
+export const catalogCss='.catalog-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.65rem;align-items:end}.catalog-filters input,.catalog-filters select{display:block;width:100%;font:inherit;border:1px solid #6b7165;border-radius:.5rem;padding:.45rem;background:#fff}.catalog-pages{display:flex;gap:1rem;flex-wrap:wrap;margin-block:1.5rem}';

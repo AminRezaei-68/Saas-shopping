@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { application } from '../src/server.mjs';
+
+test('public price filters and pagination show only published shop offers', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
+ const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'});
+ t.after(async()=>{await pool.end();await admin.end()});
+ const a=randomUUID(),b=randomUUID(),one=randomUUID(),two=randomUUID();
+ await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Search One','active'),($2,'Search Two','active')",[a,b]);
+ await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label,published) VALUES($1,$2,'filter-shop-a','فروشگاه فیلتر',true),($3,$4,'filter-shop-b','فروشگاه دیگر',true)",[one,a,two,b]);
+ for(let i=1;i<=28;i++){
+  const id=randomUUID(), tenant=i===28?b:a, store=i===28?two:one;
+  await admin.query('INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state) VALUES($1,$2,$3,$4,$5,$6,$7)',
+   [id,tenant,store,'filter-item-'+i,'کتری '+i,'کتری '+i,i===27?'draft':'published']);
+  await admin.query('INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr) VALUES($1,$2,$3,$4,$5,$6,$7)',
+   [randomUUID(),tenant,store,id,'FILTER-'+i,'نمونه',i*1000+5]);
+ }
+ const server=application(pool,{warn:e=>t.diagnostic(e)});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const addr='http://127.0.0.1:'+server.address().port;
+ const path=addr+'/shop/filter-shop-a';
+ const list=x=>Array.from(x.matchAll(/href="\/shop\/filter-shop-a\/products\/filter-item-(\d+)"/g),m=>Number(m[1]));
+ const low=await(await fetch(path+'?sort=low')).text();
+ assert.deepEqual(list(low),Array.from({length:24},(_,i)=>i+1));assert.match(low,/rel="next"/);
+ const second=await(await fetch(path+'?sort=low&p=2')).text();
+ assert.deepEqual(list(second),[25,26]);assert.match(second,/rel="prev"/);assert.doesNotMatch(second,/rel="next"/);
+ const exact=await(await fetch(path+'?'+new URLSearchParams({min:'۲۶۰۰٫۵',max:'۲۶۰۰٫۵'}))).text();
+ assert.deepEqual(list(exact),[26]);assert.match(exact,/۲٬۶۰۰٫۵ تومان/);
+ const reverse=await(await fetch(path+'?sort=high')).text();assert.equal(list(reverse)[0],26);
+ assert.equal((await fetch(path+'?min=30&max=20')).status,422);
+ assert.equal((await fetch(path+'?sort=bad')).status,422);
+ assert.equal((await fetch(path+'?p=251')).status,422);
+ if(process.env.COMMERCE_BROWSER_TEST==='1'){
+  const {chromium}=await import('playwright-core');
+  const browser=await chromium.launch();
+  try{
+   const page=await browser.newPage({viewport:{width:390,height:844}});
+   await page.goto(path);
+   await page.getByLabel('مرتب‌سازی').selectOption('low');
+   await page.getByRole('button',{name:'جست‌وجو',exact:true}).click();
+   await page.getByRole('link',{name:'صفحهٔ بعد'}).click();
+   assert.match(page.url(),/sort=low/);assert.match(page.url(),/p=2/);
+   assert.equal(await page.locator('section[aria-label="کالاها"] article').count(),2);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }finally{await browser.close();}
+ }
+});
