@@ -9,11 +9,23 @@ import { token } from '../src/security.mjs';
 assert.equal(process.env.COMMERCE_PG_TEST,'1','Run only through the disposable database script');
 assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
 assert.equal(process.env.PGDATABASE,'commerce');
-const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:5});
-const server=application(runtime,{localCheckout:true});
+const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
+const reserveConnections=Number(process.env.COMMERCE_CHECKOUT_RESERVED_CONNECTIONS??0);
+assert.ok([0,1,2].includes(reserveConnections),'Select shared five, split one/four or split two/three');
+const split=reserveConnections>0;
+assert.ok(!split||searchPressure,'Use the same search workload when comparing pools');
+const runtimeLimit=split?reserveConnections:5,readLimit=split?5-reserveConnections:0;
+const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:runtimeLimit});
+const reader=split?new pg.Pool({user:'commerce_runtime',max:readLimit}):null;
+const allowedRead=new Set(['public_store','public_shop_categories','public_catalog_page']);
+const routed={query:(sql,args)=>{
+ const name=typeof sql==='string'?sql.match(/commerce[.]([a-z_]+)\(/)?.[1]:null;
+ if(reader&&args?.[0]==='read-pressure'&&allowedRead.has(name))return reader.query(sql,args);
+ return runtime.query(sql,args);
+},connect:()=>runtime.connect()};
+const server=application(split?routed:runtime,{localCheckout:true});
 const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const concurrency=25,stock=12;
-const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
 const percentile=(values,p)=>Number([...values].sort((a,b)=>a-b)[Math.ceil(values.length*p)-1].toFixed(1));
 const balance=async()=> (await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0];
 try{
@@ -78,7 +90,12 @@ try{
   assert.equal(r.status,200);assert.deepEqual(await r.json(),{status:'ready'});
   return performance.now()-start;
  }
- if(searchPressure)await search();
+ if(searchPressure){
+  const sockets=await Promise.all([...Array.from({length:runtimeLimit},()=>runtime.connect()),
+   ...(reader?Array.from({length:readLimit},()=>reader.connect()):[])]);
+  for(const socket of sockets)socket.release();
+  await search();
+ }
  const reads=searchPressure?Promise.all(Array.from({length:25},async()=>{
   const results=[];
   for(let i=0;i<8;i++)results.push(await search());
@@ -115,10 +132,11 @@ try{
  assert.equal(readsMs.length,searchPressure?200:0);
  const timings=attempts.map(x=>x.ms);
  console.log(JSON.stringify({concurrency,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:true,
-  orders:0,paymentEnabled:false,searchPressure,searches:readsMs.length,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
+  orders:0,paymentEnabled:false,searchPressure,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},searches:readsMs.length,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
   readinessProbes:readiness.length,readinessMaxMs:percentile(readiness,1),
   p50Ms:percentile(timings,.5),p95Ms:percentile(timings,.95),maxMs:percentile(timings,1),targetP95Ms:500}));
 }finally{
  if(server.listening)await new Promise(resolve=>server.close(resolve));
+ if(reader)await reader.end();
  await runtime.end();await admin.end();
 }
