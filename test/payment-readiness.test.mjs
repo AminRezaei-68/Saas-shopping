@@ -73,7 +73,7 @@ test('seller payment readiness is store scoped, read-only and never reports live
    await panel.locator('summary').click();
    await panel.getByText('درگاه متصل نیست. هیچ پرداخت واقعی انجام نمی‌شود.',{exact:true}).waitFor();
    await panel.getByText('ویترین این فروشگاه منتشر شده است.',{exact:true}).waitFor();
-   assert.equal(await panel.locator('form,input,button').count(),0);
+   assert.equal(await panel.locator('form:visible,input:visible,button:visible').count(),0);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.locator('#stores').selectOption({label:'فروشگاه پیش‌نویس'});
    await panel.locator('summary').click();

@@ -27,6 +27,20 @@ export function storedPaymentExercise(pool,{verifyFixture=async()=>null,timeoutM
    cancelled_at IS NULL AND hold_expires_at>clock_timestamp() AS is_open
   FROM commerce.local_orders WHERE tenant_id=$1 AND store_id=$2 AND id=$3`,[s.tenant,s.store,orderId]).then(r=>r.rows[0]);
  return Object.freeze({
+  async eligibleOrders(scope){
+   return scopeTransaction(scope,async(c,s)=>{
+    const {rows}=await c.query(`
+     SELECT o.id,o.exercise_total_irr::text AS "amountIrr",o.created_at AS "createdAt"
+     FROM commerce.local_orders o
+     WHERE o.tenant_id=$1 AND o.store_id=$2 AND o.payment_state='disabled'
+      AND o.cancelled_at IS NULL AND o.hold_expires_at>clock_timestamp()
+      AND o.exercise_total_irr BETWEEN 1 AND 9000000000000000000
+      AND NOT EXISTS(SELECT 1 FROM commerce.local_payment_exercise_attempts e
+       WHERE e.tenant_id=o.tenant_id AND e.store_id=o.store_id AND e.order_id=o.id)
+     ORDER BY o.created_at DESC,o.id DESC LIMIT 20`,[s.tenant,s.store]);
+    return rows;
+   });
+  },
   async list(scope){
    return scopeTransaction(scope,async(c,s)=>{
     const {rows}=await c.query(`SELECT ${fields},updated_at FROM commerce.local_payment_exercise_attempts

@@ -63,6 +63,44 @@ async function loadPaymentExercises(prefix,view){
   rows.replaceChildren();status.textContent='سوابق تمرین پرداخت فعلاً در دسترس نیست.';box.hidden=false;
  }
 }
+async function loadPaymentRunner(prefix,view,{preserveStatus=false}={}){
+ const box=by('paymentRunner'),form=by('paymentRunnerForm'),status=by('paymentRunnerState'),select=by('paymentRunnerOrder');
+ if(!preserveStatus){status.textContent='';form.hidden=true;}
+ try{
+  const path=prefix+'/payment-exercise-runner',orders=await request(path);
+  if(view!==viewCounter||by('workspace').hidden)return;
+  if(!Array.isArray(orders))throw new Error('unknown exercise orders');
+  const date=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'short',timeStyle:'short'});
+  const amount=new Intl.NumberFormat('fa-IR');
+  select.replaceChildren(new Option('انتخاب سفارش',''));
+  for(const x of orders){
+   const irr=BigInt(x.amountIrr), rem=irr%10n;
+   const preview=amount.format(irr/10n)+(rem?'٫'+amount.format(rem):'')+' تومان';
+   select.add(new Option(date.format(new Date(x.createdAt))+' • '+preview+' • '+x.id.slice(0,8),x.id));
+  }
+  form.hidden=!orders.length;box.hidden=false;
+  if(!orders.length&&!preserveStatus)status.textContent='فعلاً سفارش آزمایشیِ دارای رزرو فعال برای تمرین وجود ندارد.';
+  form.onsubmit=async e=>{
+   e.preventDefault();
+   const button=form.querySelector('button');
+   if(button.disabled||!select.value||view!==viewCounter)return;
+   button.disabled=true;select.disabled=true;status.textContent='در حال اجرای تمرین بدون دریافت وجه…';
+   try{
+    const reply=await request(path,'POST',{orderId:select.value});
+    if(view!==viewCounter||by('workspace').hidden)return;
+    if(reply.simulation!==true||reply.moneyReceived!==false)throw new Error('نتیجهٔ معتبر نرسید.');
+    status.textContent=reply.state==='simulated_verified'?'تمرین ثبت شد. هیچ وجهی دریافت نشد.':
+     'نتیجهٔ تمرین ثبت شد؛ جزئیات را در سوابق ببینید.';
+    await Promise.all([loadPaymentExercises(prefix,view),loadPaymentRunner(prefix,view,{preserveStatus:true})]);
+   }catch(error){if(view===viewCounter)status.textContent=error.message;}
+   finally{if(view===viewCounter){button.disabled=false;select.disabled=false;}}
+  };
+ }catch(e){
+  if(e.status===401||e.status===404||view!==viewCounter||by('workspace').hidden)return;
+  form.hidden=true;box.hidden=false;
+  if(!preserveStatus)status.textContent='فهرست سفارش‌های قابل تمرین فعلاً در دسترس نیست.';
+ }
+}
 async function loadPaymentReadiness(prefix,view){
  const box=by('paymentReadiness'),headline=by('paymentHeadline'), checks=by('paymentChecks');
  try{
@@ -86,7 +124,7 @@ async function loadPaymentReadiness(prefix,view){
    'فعال‌سازی پرداخت واقعی در این نسخه امکان‌پذیر نیست.'
   ],x=>x);
   checks.hidden=false;box.hidden=false;
-  if(local.checkoutEnabled)await loadPaymentExercises(prefix,view);
+  if(local.checkoutEnabled)await Promise.all([loadPaymentExercises(prefix,view),loadPaymentRunner(prefix,view)]);
  }catch(e){
   if(e.status===401||e.status===404||view!==viewCounter||by('workspace').hidden)return;
   headline.textContent='وضعیت درگاه فعلاً در دسترس نیست.';
@@ -98,6 +136,8 @@ async function loadOffers(){
  by('paymentReadiness').hidden=true;by('paymentReadiness').open=false;by('paymentChecks').hidden=true;
  by('paymentHeadline').textContent='';by('paymentLocalChecks').replaceChildren();by('paymentLiveChecks').replaceChildren();
  by('paymentExerciseHistory').hidden=true;by('paymentExerciseRows').replaceChildren();by('paymentExerciseStatus').textContent='';
+ by('paymentRunner').hidden=true;by('paymentRunnerForm').hidden=true;by('paymentRunnerForm').onsubmit=null;
+ by('paymentRunnerOrder').disabled=false;by('paymentRunnerForm').querySelector('button').disabled=false;
  by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();

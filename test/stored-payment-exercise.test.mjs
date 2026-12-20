@@ -99,6 +99,7 @@ test('payment exercises persist across DB connections and reconcile independentl
    assert.ok(history.every(r=>r.simulation===true&&r.moneyReceived===false&&r.amountIrr==='570000'));
    assert.deepEqual(Object.keys(history[0]).sort(),['amountIrr','id','moneyReceived','orderId','providerUnit','reason','simulation','state','updatedAt']);
    assert.equal((await fetch(addr+path(),{method:'POST',headers:{...headers,Cookie:ownerCookie},body:'{}'})).status,404);
+   assert.equal((await read(ownerCookie,path().replace('payment-exercises','payment-exercise-runner'))).status,404);
    if(process.env.COMMERCE_BROWSER_TEST==='1'){
     const {chromium}=await import('playwright-core');
     const browser=await chromium.launch();
@@ -114,10 +115,66 @@ test('payment exercises persist across DB connections and reconcile independentl
      assert.equal(await panel.locator('#paymentExerciseRows li').count(),2);
      await panel.getByText(/تأیید آزمایشی، بدون دریافت وجه/).waitFor();
      await panel.getByText(/نیازمند بررسی.*مهلت رزرو تمام شده بود/).waitFor();
-     assert.equal(await panel.locator('form,input,button').count(),0);
+     assert.equal(await panel.locator('form:visible,input:visible,button:visible').count(),0);
      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     }finally{await browser.close();}
    }
+  }finally{await new Promise(resolve=>server.close(resolve));}
+ });
+
+ await t.test('preview-only run completes one exercise and never charges or dispatches',async()=>{
+  await admin.query("UPDATE commerce.local_shipping_methods SET enabled=true WHERE store_id=$1",[store]);
+  const apiOrder=await draftOrder(),browserOrder=await draftOrder();
+  const stock=async()=>((await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0]);
+  const stockBefore=await stock();
+  const server=application(pool,{localCheckout:true,paymentExerciseEnabled:true,warn:e=>t.diagnostic(e)});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+   const addr='http://127.0.0.1:'+server.address().port;
+   const path='/api/tenants/'+tenant+'/stores/'+store+'/payment-exercise-runner';
+   const headers={Origin:addr,'Content-Type':'application/json'};
+   const login=async email=>{
+    const r=await fetch(addr+'/api/session',{method:'POST',headers,body:JSON.stringify({email,password})});
+    assert.equal(r.status,201);return r.headers.get('set-cookie').split(';')[0];
+   };
+   const ownerCookie=await login('db-exercise-owner@example.test');
+   const salesCookie=await login('db-exercise-sales@example.test'),outsideCookie=await login('db-exercise-other@example.test');
+   const options=Cookie=>fetch(addr+path,{headers:Cookie?{Cookie}:{}});
+   const send=(Cookie,payload)=>fetch(addr+path,{method:'POST',
+    headers:{...headers,...(Cookie?{Cookie}:{})},body:JSON.stringify(payload)});
+   assert.equal((await options()).status,401);
+   assert.equal((await options(salesCookie)).status,404);
+   assert.equal((await send(outsideCookie,{orderId:apiOrder.id})).status,404);
+   assert.equal((await send(ownerCookie,{orderId:apiOrder.id,amountIrr:'1'})).status,422);
+   const before=await (await options(ownerCookie)).json();
+   assert.deepEqual(new Set(before.map(x=>x.id)),new Set([apiOrder.id,browserOrder.id]));
+   const result=await Promise.all([send(ownerCookie,{orderId:apiOrder.id}),send(ownerCookie,{orderId:apiOrder.id})]);
+   assert.deepEqual(result.map(x=>x.status),[200,200]);
+   const rows=await Promise.all(result.map(x=>x.json()));
+   assert.deepEqual(rows[0],rows[1]);assert.equal(rows[0].state,'simulated_verified');assert.equal(rows[0].moneyReceived,false);
+   const after=await (await options(ownerCookie)).json();
+   assert.deepEqual(after.map(x=>x.id),[browserOrder.id]);
+   if(process.env.COMMERCE_BROWSER_TEST==='1'){
+    const {chromium}=await import('playwright-core');
+    const browser=await chromium.launch();
+    try{
+     const page=await browser.newPage({viewport:{width:390,height:844}});
+     page.setDefaultTimeout(10000);await page.goto(addr+'/seller');
+     await page.locator('#email').fill('db-exercise-owner@example.test');
+     await page.locator('#password').fill(password);
+     await page.locator('#login button').click();
+     const panel=page.locator('#paymentReadiness');
+     await panel.locator('summary').click();
+     await panel.getByLabel('سفارش آزمایشی',{exact:true}).selectOption(browserOrder.id);
+     await panel.getByRole('button',{name:'اجرای تمرین پرداخت',exact:true}).click();
+     await panel.getByText('تمرین ثبت شد. هیچ وجهی دریافت نشد.',{exact:true}).waitFor();
+     await panel.locator('#paymentExerciseRows').getByText(browserOrder.id,{exact:true}).waitFor();
+     await panel.getByRole('button',{name:'اجرای تمرین پرداخت',exact:true}).waitFor({state:'hidden'});
+    }finally{await browser.close();}
+   }
+   assert.deepEqual(await stock(),stockBefore);
+   const payments=await admin.query('SELECT DISTINCT payment_state FROM commerce.local_orders WHERE store_id=$1',[store]);
+   assert.deepEqual(payments.rows,[{payment_state:'disabled'}]);
   }finally{await new Promise(resolve=>server.close(resolve));}
  });
 

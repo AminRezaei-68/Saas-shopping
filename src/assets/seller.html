@@ -39,11 +39,19 @@
 <div id="paymentChecks" hidden>
 <h4>امکانات همین نسخه</h4><ul id="paymentLocalChecks"></ul>
 <h4>کارهای باقی‌مانده برای اتصال درگاه</h4><ul id="paymentLiveChecks"></ul>
-<p>این بخش فقط وضعیت را نشان می‌دهد. اطلاعات بانکی یا کلید درگاه را اینجا وارد نکنید.</p>
+<p>برای اتصال واقعی، اطلاعات بانکی یا کلید درگاه را اینجا وارد نکنید.</p>
 <section id="paymentExerciseHistory" hidden aria-labelledby="payment-history-title">
 <h4 id="payment-history-title">سوابق تمرین پرداخت</h4>
 <p>این نتیجه‌ها آزمایشی‌اند و هیچ واریزی ثبت نمی‌کنند.</p>
 <p id="paymentExerciseStatus" role="status"></p><ul id="paymentExerciseRows"></ul>
+<div id="paymentRunner" hidden>
+<p id="paymentRunnerHelp">فقط برای تمرین محلی: سفارش آزمایشیِ دارای رزرو فعال را انتخاب کنید. هیچ پولی دریافت نمی‌شود.</p>
+<form id="paymentRunnerForm" hidden>
+<label for="paymentRunnerOrder">سفارش آزمایشی</label><select id="paymentRunnerOrder" required aria-describedby="paymentRunnerHelp"></select>
+<button type="submit">اجرای تمرین پرداخت</button>
+</form>
+<p id="paymentRunnerState" role="status"></p>
+</div>
 </section>
 </div></details>
 <details id="shippingBox" hidden><summary>تنظیم روش‌های تحویل</summary>

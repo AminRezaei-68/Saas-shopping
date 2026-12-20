@@ -40,7 +40,7 @@ const sellerAssets=new Map([
 ].map(([path,[type,file]])=>[path,[type,readFileSync(new URL('./assets/'+file,import.meta.url))]]));
 const cookieName='commerce_sid';
 const templateWorkbook=new URL('./assets/catalog-template.xlsx',import.meta.url);
-const messages={shipping_weight_unavailable:'هزینهٔ ارسال این سبد مشخص نیست. در صورت امکان، تحویل حضوری را انتخاب کنید.',package_weight_changed:'وزن بسته‌بندی تغییر کرده است. فهرست را دوباره بارگیری و بررسی کنید.',shipping_settings_changed:'تنظیمات تحویل تغییر کرده است. قبل از ذخیره دوباره بارگیری کنید.',shipping_required:'یک روش تحویل انتخاب کنید.',shipping_changed:'روش یا هزینهٔ تحویل تغییر کرده است. به سبد خرید برگردید و دوباره بررسی کنید.',return_ineligible:'درخواست فقط پس از تحویل آزمایشی قابل ثبت است.',return_delivered:'سفارش تحویل‌شده را نمی‌توان لغو کرد. از سوابق سفارش درخواست مرجوعی ثبت کن.',return_decided:'برای این درخواست قبلاً تصمیم دیگری ثبت شده است.',xlsx_invalid:'فایل Excel خوانده نشد. از فایل XLSX معمولی، بدون پیوند بیرونی یا ماکرو استفاده کن.',variant_limit:'برای هر کالا حداکثر ۲۰ گونه می‌توان ثبت کرد.',offer_changed:'پیش‌نویس تغییر کرده یا دیگر قابل ویرایش نیست. نسخهٔ تازه را دوباره بررسی کن.',export_limit:'این فروشگاه بیش از ۲۰۰۰ گونه دارد؛ خروجی ناقص ساخته نشد.',category_invalid:"این دسته در دسترس نیست. از فهرست دسته‌ها انتخاب کن.",filters_invalid:"فیلتر معتبر نیست. قیمت را به تومان، بدون جداکننده و تا یک رقم اعشار وارد کن.",support_exists:'برای این سفارش قبلاً یک درخواست ثبت شده است.',simulation_conflict:'رزرو بسته شده یا مرحله تغییر کرده است. فهرست را دوباره بررسی کن.',checkout_expired:'مهلت رزرو تمام شده است. ابتدا سبد را دوباره رزرو کن.',theme_changed:'قالب را شخص دیگری تغییر داده است. نسخهٔ تازه را دوباره بررسی کن.',invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
+const messages={hold_invalid:'این سفارش مهلت رزرو فعال ندارد. سفارش آزمایشی تازه‌ای انتخاب کنید.',total_unknown:'جمع سفارش مشخص نیست و برای تمرین قابل استفاده نیست.',order_already_attempted:'برای این سفارش قبلاً تمرین ثبت شده است.',idempotency_conflict:'این تمرین از قبل با تنظیمات دیگری ثبت شده است.',shipping_weight_unavailable:'هزینهٔ ارسال این سبد مشخص نیست. در صورت امکان، تحویل حضوری را انتخاب کنید.',package_weight_changed:'وزن بسته‌بندی تغییر کرده است. فهرست را دوباره بارگیری و بررسی کنید.',shipping_settings_changed:'تنظیمات تحویل تغییر کرده است. قبل از ذخیره دوباره بارگیری کنید.',shipping_required:'یک روش تحویل انتخاب کنید.',shipping_changed:'روش یا هزینهٔ تحویل تغییر کرده است. به سبد خرید برگردید و دوباره بررسی کنید.',return_ineligible:'درخواست فقط پس از تحویل آزمایشی قابل ثبت است.',return_delivered:'سفارش تحویل‌شده را نمی‌توان لغو کرد. از سوابق سفارش درخواست مرجوعی ثبت کن.',return_decided:'برای این درخواست قبلاً تصمیم دیگری ثبت شده است.',xlsx_invalid:'فایل Excel خوانده نشد. از فایل XLSX معمولی، بدون پیوند بیرونی یا ماکرو استفاده کن.',variant_limit:'برای هر کالا حداکثر ۲۰ گونه می‌توان ثبت کرد.',offer_changed:'پیش‌نویس تغییر کرده یا دیگر قابل ویرایش نیست. نسخهٔ تازه را دوباره بررسی کن.',export_limit:'این فروشگاه بیش از ۲۰۰۰ گونه دارد؛ خروجی ناقص ساخته نشد.',category_invalid:"این دسته در دسترس نیست. از فهرست دسته‌ها انتخاب کن.",filters_invalid:"فیلتر معتبر نیست. قیمت را به تومان، بدون جداکننده و تا یک رقم اعشار وارد کن.",support_exists:'برای این سفارش قبلاً یک درخواست ثبت شده است.',simulation_conflict:'رزرو بسته شده یا مرحله تغییر کرده است. فهرست را دوباره بررسی کن.',checkout_expired:'مهلت رزرو تمام شده است. ابتدا سبد را دوباره رزرو کن.',theme_changed:'قالب را شخص دیگری تغییر داده است. نسخهٔ تازه را دوباره بررسی کن.',invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
 class HttpError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(status,code)=>{throw new HttpError(status,code);};
 function reply(res,status,data){
@@ -71,10 +71,13 @@ function scopedPath(path){
  if(!m)return null;if(!uuid(m[1])||(m[2]&&!uuid(m[2])))stop(404,'missing');
  return {tenant:m[1],store:m[2]??null};
 }
-export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null}={}){
+export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null,paymentExerciseEnabled=false}={}){
  const configured=origin?new URL(origin):null;
  const shippingProvider=localShippingProvider(pool,{enabled:localCheckout});
  const paymentExercises=localCheckout===true?storedPaymentExercise(pool):null;
+ const paymentExerciseRunner=localCheckout===true&&paymentExerciseEnabled===true?storedPaymentExercise(pool,{
+  verifyFixture:async x=>({status:'verified',attemptId:x.id,fixtureMerchant:x.fixtureMerchant,amountUnits:x.amountUnits,unit:x.unit})
+ }):null;
  const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
  const quoteBudget=new LoginBudget({limit:90,window:10*60_000});
  const buyerBudget=new LoginBudget({limit:30,window:10*60_000});
@@ -283,6 +286,31 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
      throw error;
     }
    }
+   const runExercise=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/payment-exercise-runner$/.exec(path);
+   if(runExercise&&paymentExerciseRunner&&['GET','POST'].includes(req.method)){
+    if(!runExercise.slice(1).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    if(req.method==='POST'&&!supportBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const scope={actor,tenant:runExercise[1],store:runExercise[2]};
+    try{
+     if(req.method==='GET')return reply(res,200,await paymentExerciseRunner.eligibleOrders(scope));
+     const input=await body(req);
+     if(Object.keys(input).length!==1||!uuid(input.orderId))stop(422,'invalid');
+     const attempt=await paymentExerciseRunner.start(scope,{
+      orderId:input.orderId,requestId:input.orderId,unit:'IRR',fixtureMerchant:'fixture-seller-panel'
+     });
+     return reply(res,200,await paymentExerciseRunner.verify(scope,attempt.id));
+    }catch(error){
+     if(error instanceof PaymentExerciseError){
+      if(error.code==='missing')stop(404,'missing');
+      if(['hold_invalid','total_unknown','order_already_attempted','idempotency_conflict'].includes(error.code))stop(409,error.code);
+      if(['invalid','invalid_amount','amount_not_exact'].includes(error.code))stop(422,'invalid');
+     }
+     throw error;
+    }
+   }
    const shippingSettings=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/local-shipping(?:\/(pickup|seller_delivery))?$/.exec(path);
    if(shippingSettings && localCheckout && ((req.method==='GET'&&!shippingSettings[3])||(req.method==='POST'&&shippingSettings[3]))){
     if(!shippingSettings.slice(1,3).every(uuid))stop(404,'missing');
@@ -480,7 +508,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
  const port=Number(process.env.PORT??8778);
  if(!Number.isInteger(port)||port<1024||port>65535)throw new Error('Invalid local port');
  const localCheckout=process.env.COMMERCE_ENABLE_LOCAL_CHECKOUT==='1';
- const pool=poolFromEnv(),server=application(pool,{origin:'http://127.0.0.1:'+port,localCheckout,mediaRoot:process.env.COMMERCE_MEDIA_ROOT??null});
+ const paymentExerciseEnabled=process.env.COMMERCE_ENABLE_LOCAL_PAYMENT_EXERCISE==='1'&&process.env.PGDATABASE==='commerce_preview';
+ const pool=poolFromEnv(),server=application(pool,{paymentExerciseEnabled,origin:'http://127.0.0.1:'+port,localCheckout,mediaRoot:process.env.COMMERCE_MEDIA_ROOT??null});
  const stopWorker=localCheckout?expirationWorker(pool):()=>{};
  server.requestTimeout=10000;
  server.headersTimeout=5000;
