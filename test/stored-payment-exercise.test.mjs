@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { application } from '../src/server.mjs';
 import pg from 'pg';
 import { makeCart } from '../src/checkout.mjs';
 import { registerLocalOrder } from '../src/local-orders.mjs';
-import { token } from '../src/security.mjs';
+import { hashPassword, token } from '../src/security.mjs';
 import { storedPaymentExercise } from '../src/stored-payment-exercise.mjs';
 
 test('payment exercises persist across DB connections and reconcile independently of orders and money',
@@ -12,7 +14,7 @@ test('payment exercises persist across DB connections and reconcile independentl
  const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'}), reopened=new pg.Pool({user:'commerce_runtime'});
  t.after(async()=>{await pool.end();await reopened.end();await admin.end();});
  const [tenant,store,offer,sku,actor,sales,otherTenant,otherStore,outsider]=Array.from({length:9},()=>randomUUID());
- const slug='test-payment-exercise-db',product='sample-exercise-item';
+ const slug='test-payment-exercise-db',product='sample-exercise-item',password='Local exercise history fixture 9284';
  await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Exercise A','active'),($2,'Exercise B','active')",[tenant,otherTenant]);
  await admin.query(`INSERT INTO commerce.stores(id,tenant_id,slug,label,published)
   VALUES($1,$2,$3,'تمرین پرداخت',true),($4,$5,'test-payment-exercise-other','Other',true)`,[store,tenant,slug,otherStore,otherTenant]);
@@ -23,7 +25,7 @@ test('payment exercises persist across DB connections and reconcile independentl
  await admin.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand) VALUES($1,$2,$3,6)',[tenant,store,sku]);
  await admin.query("INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr) VALUES($1,$2,'seller_delivery',450000)",[tenant,store]);
  await admin.query(`INSERT INTO commerce.identities(id,email,password_hash) VALUES
-  ($1,'db-exercise-owner@example.test','fixture'),($2,'db-exercise-sales@example.test','fixture'),($3,'db-exercise-other@example.test','fixture')`,[actor,sales,outsider]);
+  ($1,'db-exercise-owner@example.test',$4),($2,'db-exercise-sales@example.test',$4),($3,'db-exercise-other@example.test',$4)`,[actor,sales,outsider,await hashPassword(password)]);
  await admin.query(`INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES
   (gen_random_uuid(),$1,$2,NULL,'owner'),(gen_random_uuid(),$3,$2,$4,'sales'),(gen_random_uuid(),$5,$6,NULL,'owner')`,[actor,tenant,sales,store,outsider,otherTenant]);
  const scope={actor,tenant,store};
@@ -72,4 +74,51 @@ test('payment exercises persist across DB connections and reconcile independentl
  const unknown=await draftOrder(null);
  await assert.rejects(worker.start(scope,args(unknown.id)),{code:'total_unknown'});
  assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.local_payment_exercise_attempts WHERE store_id=$1',[store])).rows[0].n,2);
+ await t.test('only authorized sellers can read payment exercise history, which never presents revenue',async()=>{
+  const server=application(pool,{localCheckout:true,warn:e=>t.diagnostic(e)});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+   const addr='http://127.0.0.1:'+server.address().port;
+   const path=(tenantId=tenant,storeId=store)=>'/api/tenants/'+tenantId+'/stores/'+storeId+'/payment-exercises';
+   const headers={Origin:addr,'Content-Type':'application/json'};
+   const login=async email=>{
+    const r=await fetch(addr+'/api/session',{method:'POST',headers,body:JSON.stringify({email,password})});
+    assert.equal(r.status,201);return r.headers.get('set-cookie').split(';')[0];
+   };
+   const ownerCookie=await login('db-exercise-owner@example.test');
+   const salesCookie=await login('db-exercise-sales@example.test'),outsideCookie=await login('db-exercise-other@example.test');
+   const read=(Cookie,relative=path())=>fetch(addr+relative,{headers:Cookie?{Cookie}:{}});
+   assert.equal((await read()).status,401);
+   assert.equal((await read(salesCookie)).status,404);
+   assert.equal((await read(outsideCookie)).status,404);
+   assert.deepEqual(await (await read(outsideCookie,path(otherTenant,otherStore))).json(),[]);
+   const response=await read(ownerCookie);
+   assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');
+   const history=await response.json();
+   assert.deepEqual(history.map(r=>r.state),['needs_reconciliation','simulated_verified']);
+   assert.ok(history.every(r=>r.simulation===true&&r.moneyReceived===false&&r.amountIrr==='570000'));
+   assert.deepEqual(Object.keys(history[0]).sort(),['amountIrr','id','moneyReceived','orderId','providerUnit','reason','simulation','state','updatedAt']);
+   assert.equal((await fetch(addr+path(),{method:'POST',headers:{...headers,Cookie:ownerCookie},body:'{}'})).status,404);
+   if(process.env.COMMERCE_BROWSER_TEST==='1'){
+    const {chromium}=await import('playwright-core');
+    const browser=await chromium.launch();
+    try{
+     const page=await browser.newPage({viewport:{width:390,height:844}});
+     page.setDefaultTimeout(10000);await page.goto(addr+'/seller');
+     await page.locator('#email').fill('db-exercise-owner@example.test');
+     await page.locator('#password').fill(password);
+     await page.locator('#login button').click();
+     const panel=page.locator('#paymentReadiness');
+     await panel.locator('summary').click();
+     await panel.getByRole('heading',{name:'سوابق تمرین پرداخت',exact:true}).waitFor();
+     assert.equal(await panel.locator('#paymentExerciseRows li').count(),2);
+     await panel.getByText(/تأیید آزمایشی، بدون دریافت وجه/).waitFor();
+     await panel.getByText(/نیازمند بررسی.*مهلت رزرو تمام شده بود/).waitFor();
+     assert.equal(await panel.locator('form,input,button').count(),0);
+     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    }finally{await browser.close();}
+   }
+  }finally{await new Promise(resolve=>server.close(resolve));}
+ });
+
 });

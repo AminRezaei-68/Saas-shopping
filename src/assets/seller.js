@@ -34,6 +34,35 @@ async function loadBilling(chosen){
   by('billing').hidden=false;
  }
 }
+async function loadPaymentExercises(prefix,view){
+ const box=by('paymentExerciseHistory'),status=by('paymentExerciseStatus'),rows=by('paymentExerciseRows');
+ const states={awaiting_verification:'در انتظار بررسی آزمایشی',needs_reconciliation:'نیازمند بررسی',
+  simulated_verified:'تأیید آزمایشی، بدون دریافت وجه',simulated_declined:'رد آزمایشی'};
+ const reasons={provider_unavailable:'شبیه‌ساز پاسخ نداد',provider_status_unknown:'نتیجه قطعی نبود',
+  evidence_mismatch:'اطلاعات تأیید همخوان نبود',hold_expired:'مهلت رزرو تمام شده بود'};
+ try{
+  const data=await request(prefix+'/payment-exercises');
+  if(view!==viewCounter||by('workspace').hidden)return;
+  if(!Array.isArray(data)||data.some(r=>r?.simulation!==true||r.moneyReceived!==false||!Object.hasOwn(states,r.state)))throw new Error('unknown exercise');
+  const date=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'short',timeStyle:'short'});
+  const amount=new Intl.NumberFormat('fa-IR');
+  rows.replaceChildren();
+  for(const entry of data){
+   const li=document.createElement('li'), ref=document.createElement('bdi');
+   const irr=BigInt(entry.amountIrr), rem=irr%10n;
+   const toman=amount.format(irr/10n)+(rem?'٫'+amount.format(rem):'')+' تومان';
+   ref.dir='ltr';ref.textContent=entry.orderId;
+   li.append(states[entry.state]+' • '+toman+' (مبلغ سفارش، نه واریزی) • '+date.format(new Date(entry.updatedAt)));
+   if(Object.hasOwn(reasons,entry.reason))li.append(' • '+reasons[entry.reason]);
+   li.append(document.createElement('br'),'شمارهٔ سفارش: ',ref);rows.append(li);
+  }
+  status.textContent=data.length?'':'هنوز تمرین پرداختی برای این فروشگاه ثبت نشده است.';
+  box.hidden=false;
+ }catch(e){
+  if(e.status===401||e.status===404||view!==viewCounter||by('workspace').hidden)return;
+  rows.replaceChildren();status.textContent='سوابق تمرین پرداخت فعلاً در دسترس نیست.';box.hidden=false;
+ }
+}
 async function loadPaymentReadiness(prefix,view){
  const box=by('paymentReadiness'),headline=by('paymentHeadline'), checks=by('paymentChecks');
  try{
@@ -57,6 +86,7 @@ async function loadPaymentReadiness(prefix,view){
    'فعال‌سازی پرداخت واقعی در این نسخه امکان‌پذیر نیست.'
   ],x=>x);
   checks.hidden=false;box.hidden=false;
+  if(local.checkoutEnabled)await loadPaymentExercises(prefix,view);
  }catch(e){
   if(e.status===401||e.status===404||view!==viewCounter||by('workspace').hidden)return;
   headline.textContent='وضعیت درگاه فعلاً در دسترس نیست.';
@@ -67,6 +97,7 @@ async function loadOffers(){
  const view=++viewCounter;
  by('paymentReadiness').hidden=true;by('paymentReadiness').open=false;by('paymentChecks').hidden=true;
  by('paymentHeadline').textContent='';by('paymentLocalChecks').replaceChildren();by('paymentLiveChecks').replaceChildren();
+ by('paymentExerciseHistory').hidden=true;by('paymentExerciseRows').replaceChildren();by('paymentExerciseStatus').textContent='';
  by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();

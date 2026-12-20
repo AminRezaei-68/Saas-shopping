@@ -27,6 +27,13 @@ export function storedPaymentExercise(pool,{verifyFixture=async()=>null,timeoutM
    cancelled_at IS NULL AND hold_expires_at>clock_timestamp() AS is_open
   FROM commerce.local_orders WHERE tenant_id=$1 AND store_id=$2 AND id=$3`,[s.tenant,s.store,orderId]).then(r=>r.rows[0]);
  return Object.freeze({
+  async list(scope){
+   return scopeTransaction(scope,async(c,s)=>{
+    const {rows}=await c.query(`SELECT ${fields},updated_at FROM commerce.local_payment_exercise_attempts
+     WHERE tenant_id=$1 AND store_id=$2 ORDER BY updated_at DESC,id DESC LIMIT 25`,[s.tenant,s.store]);
+    return rows.map(row=>({...visible(row),updatedAt:row.updated_at}));
+   });
+  },
   async start(scope,input){
    const orderId=id(input?.orderId),requestId=id(input?.requestId),{fixtureMerchant,unit}=input;
    if(!syntheticMerchant(fixtureMerchant)||!['IRR','IRT'].includes(unit))stop('invalid');

@@ -6,3 +6,5 @@ section:not(.intro){margin:1rem 0}#workspace>section,#sign-in{border:1px solid #
 
 #themeSample{padding:1rem;border-radius:.5rem}.theme-general .intro{background:#e8e4d7}
 #localOrders bdi{overflow-wrap:anywhere}#localOrders li{margin-block:.4rem}
+
+#paymentExerciseRows bdi{overflow-wrap:anywhere}

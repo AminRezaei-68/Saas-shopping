@@ -17,6 +17,8 @@ import { makeDraft, makeCart, expirationWorker, CheckoutError } from './checkout
 import { overview,operationsHtml,ReportError } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
 import { paymentReadiness } from './payment-readiness.mjs';
+import { PaymentExerciseError } from './payment-exercise.mjs';
+import { storedPaymentExercise } from './stored-payment-exercise.mjs';
 import { guestSupport,localSupportQueue } from './local-support.mjs';
 import { saveLocalPackageWeight } from './local-package-weight.mjs';
 import { localShippingSettings,saveLocalShipping } from './local-shipping.mjs';
@@ -72,6 +74,7 @@ function scopedPath(path){
 export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null}={}){
  const configured=origin?new URL(origin):null;
  const shippingProvider=localShippingProvider(pool,{enabled:localCheckout});
+ const paymentExercises=localCheckout===true?storedPaymentExercise(pool):null;
  const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
  const quoteBudget=new LoginBudget({limit:90,window:10*60_000});
  const buyerBudget=new LoginBudget({limit:30,window:10*60_000});
@@ -266,6 +269,19 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     const status=await paymentReadiness(pool,{actor,tenant:payments[1],store:payments[2]},{localCheckout});
     if(!status)stop(404,'missing');
     return reply(res,200,status);
+   }
+   const exercises=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/payment-exercises$/.exec(path);
+   if(req.method==='GET' && exercises && paymentExercises){
+    if(!exercises.slice(1).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    try{
+     return reply(res,200,await paymentExercises.list({actor,tenant:exercises[1],store:exercises[2]}));
+    }catch(error){
+     if(error instanceof PaymentExerciseError&&error.code==='missing')stop(404,'missing');
+     throw error;
+    }
    }
    const shippingSettings=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/local-shipping(?:\/(pickup|seller_delivery))?$/.exec(path);
    if(shippingSettings && localCheckout && ((req.method==='GET'&&!shippingSettings[3])||(req.method==='POST'&&shippingSettings[3]))){
