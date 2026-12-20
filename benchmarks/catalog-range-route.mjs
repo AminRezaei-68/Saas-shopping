@@ -21,6 +21,7 @@ const tieSql='SELECT * FROM commerce.benchmark_range_price_ties($1,$2,$3,$4,$5,$
 const narrowSql='SELECT * FROM commerce.benchmark_narrow_price_ties($1,$2,$3,$4,$5,$6,$7)';
 const sparseSql='SELECT * FROM commerce.benchmark_sparse_text_price($1,$2,$3,$4,$5,$6,$7)';
 const combinedSql='SELECT * FROM commerce.benchmark_sparse_tie_combined($1,$2,$3,$4,$5,$6,$7)';
+const proofSql='SELECT * FROM commerce.benchmark_price_page_proof($1,$2,$3,$4,$5,$6,$7)';
 
 async function installSingleScan(admin){
  const raw=await readFile(new URL('../db/053_public_catalog_bounded_price.sql',import.meta.url),'utf8');
@@ -113,6 +114,8 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  const clustered=process.env.COMMERCE_LOAD_RANGE_NARROW_CLUSTERED==='1';
  const sparseText=process.env.COMMERCE_LOAD_RANGE_SPARSE_TEXT==='1';
  const combined=process.env.COMMERCE_LOAD_RANGE_COMBINED_TEXT==='1';
+ const proof=process.env.COMMERCE_LOAD_RANGE_PAGE_PROOF==='1';
+ assert.ok(!proof||combined);
  assert.ok(!combined||sparseText);
  const smallHead=process.env.COMMERCE_LOAD_RANGE_NARROW_SMALL_HEAD==='1';
  assert.ok(!smallHead||clustered&&narrow);
@@ -131,10 +134,10 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
   assert.equal(check('low','9223372036854775806','9223372036854775807',1),false);
  }
  const control=ties?'basePrefix':'bounded';
- const alternative=combined?'combinedText':sparseText?'sparseText':narrow?'narrowTies':ties?'priceTies':prefix?'pricePrefix':prototype?'singleScan':'generic';
- const alternateSql=combined?combinedSql:sparseText?sparseSql:narrow?narrowSql:ties?tieSql:prefix?pricePrefix:prototype?singleScan:generic;
+ const alternative=proof?'pageProof':combined?'combinedText':sparseText?'sparseText':narrow?'narrowTies':ties?'priceTies':prefix?'pricePrefix':prototype?'singleScan':'generic';
+ const alternateSql=proof?proofSql:combined?combinedSql:sparseText?sparseSql:narrow?narrowSql:ties?tieSql:prefix?pricePrefix:prototype?singleScan:generic;
  if(prototype)await installSingleScan(admin);
- if(sparseText)await admin.query(await readFile(new URL(combined?'./catalog-sparse-tie-combined.sql':'./catalog-sparse-text-price.sql',import.meta.url),'utf8'));
+ if(sparseText)await admin.query(await readFile(new URL(proof?'./catalog-price-page-proof.sql':combined?'./catalog-sparse-tie-combined.sql':'./catalog-sparse-text-price.sql',import.meta.url),'utf8'));
  if(narrow){
   let candidate=await readFile(new URL('./catalog-narrow-ties.sql',import.meta.url),'utf8');
   if(smallHead){
