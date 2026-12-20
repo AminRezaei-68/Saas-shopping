@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { performance } from 'node:perf_hooks';
+import { loadavg } from 'node:os';
+import { application } from '../src/server.mjs';
+import { catalogAdmission } from '../src/catalog-admission.mjs';
+
+const general='SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)';
+const bounded='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
+const shapes=[
+ {name:'high-with-text',sort:'high',q:'کتری',p:1,bounds:true},
+ {name:'high-without-text',sort:'high',q:'',p:1,bounds:true},
+ {name:'high-deep-with-text',sort:'high',q:'کتری',p:20,bounds:true},
+ {name:'low-without-text',sort:'low',q:'',p:1,bounds:true},
+ {name:'low-deep-without-text',sort:'low',q:'',p:150,bounds:true},
+ {name:'recent-deep-without-filters',sort:'recent',q:'',p:150,bounds:false},
+];
+
+function p95(samples){
+ const sorted=[...samples].sort((a,b)=>a-b);
+ return sorted.length?Number(sorted[Math.ceil(sorted.length*.95)-1].toFixed(1)):null;
+}
+
+export async function measureCatalogSortMatrix({admin,runtime,tenant}){
+ assert.equal(process.env.COMMERCE_PG_TEST,'1');
+ assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
+ await admin.query(`UPDATE commerce.skus k SET cash_irr=
+  CASE WHEN k.code LIKE '%-blue' THEN CASE WHEN n.product%11=0 THEN n.base-200000 ELSE 2400000 END
+   ELSE n.base END
+  FROM commerce.offers o CROSS JOIN LATERAL (
+   SELECT substring(o.slug FROM '[0-9]+$')::int AS product,
+    800000+(substring(o.slug FROM '[0-9]+$')::int%251)*10000 AS base
+  ) n
+  WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
+   AND k.tenant_id=$1 AND k.active`,[tenant]);
+ await admin.query('ANALYZE commerce.skus');
+ const server=application(runtime,{broadPricePreview:true,narrowPricePreview:true,
+  listingAdmission:catalogAdmission({activeLimit:5,waitingLimit:28,waitMs:1000})});
+ try{
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const origin='http://127.0.0.1:'+server.address().port;
+  const cases=new Map();
+  for(const {name,sort,q,p,bounds} of shapes){
+   const args=['benchmark-shop',q,sort,bounds?'800000':null,bounds?'3000000':null,p,null];
+   const expected=(await runtime.query(general,args)).rows;
+   assert.equal(expected.length,25);
+   if(bounds)assert.deepEqual((await runtime.query(bounded,args)).rows,expected);
+   else assert.deepEqual((await runtime.query("SELECT * FROM commerce.public_catalog_recent_page('benchmark-shop',$1)",[p])).rows,expected);
+   const options=new URLSearchParams({sort,q,p:String(p),...(bounds?{min:'80000',max:'300000'}:{})});
+   cases.set(name,{url:origin+'/shop/benchmark-shop?'+options,expected:expected.slice(0,24).map(x=>x.slug)});
+  }
+  async function get(name){
+   const {url,expected}=cases.get(name), start=performance.now();
+   const res=await fetch(url,{signal:AbortSignal.timeout(8000),redirect:'error'});
+   const html=await res.text(), ms=performance.now()-start;
+   if(res.status===503){
+    assert.equal(res.headers.get('retry-after'),'15');
+    assert.match(html,/تلاش دوباره/);
+    assert.doesNotMatch(html,/\/products\//);
+    return {pass:false,ms};
+   }
+   assert.equal(res.status,200);
+   assert.doesNotMatch(html,/کتری مخفی|\/products\/other-only-/);
+   const listed=[...html.matchAll(/href="\/shop\/benchmark-shop\/products\/(own-\d+)"/g)].map(x=>x[1]);
+   assert.deepEqual(listed,expected);
+   assert.match(html,/rel="next"/);
+   return {pass:true,ms};
+  }
+  const names=[...cases.keys()];
+  for(const name of names)assert.equal((await get(name)).pass,true);
+  for(const name of [...names,...names.toReversed()]){
+   const all=[], loadStart=loadavg()[0];
+   for(let wave=0;wave<2;wave++)all.push(...await Promise.all(Array.from({length:25},()=>get(name))));
+   const successful=all.filter(x=>x.pass);
+   assert.ok(successful.length);
+   assert.equal((await get(name)).pass,true);
+   console.log(JSON.stringify({name,concurrency:25,requested:all.length,successful:successful.length,
+    temporary:all.length-successful.length,p95Ms:p95(successful.map(x=>x.ms)),loadStart,loadEnd:loadavg()[0]}));
+  }
+ }finally{
+  if(server.listening)await new Promise(resolve=>server.close(resolve));
+ }
+}
