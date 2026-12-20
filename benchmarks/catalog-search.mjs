@@ -124,6 +124,12 @@ try{
   const before=await counts();
   console.log(JSON.stringify({offersPerStore,paging:await inspectCatalogPaging(admin)},null,2));
   assert.deepEqual(await counts(),before);
+ }else if(process.env.COMMERCE_LOAD_RECENT_ANCHOR==='1'){
+  assert.ok(scale&&mixed&&offersPerStore===5000);
+  const {compareRecentAnchors}=await import('./catalog-recent-anchor.mjs');
+  const before=await counts();
+  await compareRecentAnchors({admin,runtime,tenant});
+  assert.deepEqual(await counts(),before);
  }else if(process.env.COMMERCE_LOAD_SORT_MATRIX==='1'){
   assert.ok(scale&&mixed&&offersPerStore===5000);
   const {measureCatalogSortMatrix}=await import('./catalog-sort-matrix.mjs');
