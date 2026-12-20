@@ -15,6 +15,10 @@ import { makeDraft, expirationWorker, CheckoutError } from './checkout.mjs';
 
 import { overview,ReportError } from './reporting.mjs';
 
+import { attachImage,listImages,removeImage,publicImage,binaryImageBody,MediaError } from './media.mjs';
+
+import { applyBatch,stage,sample,ImportError } from './catalog-import.mjs';
+
 const publicHome='<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>فروشگاه‌ساز ایران</title><body><main><h1>فروشگاه‌ساز ایران</h1><p>محیط توسعهٔ محلی</p><p>در این نسخه هنوز فروشگاه عمومی یا پرداخت فعال نیست.</p></main></body></html>';
 const sellerAssets=new Map([
  ['/seller',['text/html','seller.html']],
@@ -23,18 +27,18 @@ const sellerAssets=new Map([
  ['/assets/checkout.js',['text/javascript','checkout.js']]
 ].map(([path,[type,file]])=>[path,[type,readFileSync(new URL('./assets/'+file,import.meta.url))]]));
 const cookieName='commerce_sid';
-const messages={invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.'};
+const messages={invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
 class HttpError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(status,code)=>{throw new HttpError(status,code);};
 function reply(res,status,data){
  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"});
  res.end(JSON.stringify(data));
 }
-async function body(req){
+async function body(req,limit=8192){
  if(req.headers['content-type']?.split(';')[0]!=='application/json')stop(415,'type');
- if(Number(req.headers['content-length'])>8192)stop(413,'size');
+ if(Number(req.headers['content-length'])>limit)stop(413,'size');
  const chunks=[];let n=0;
- for await(const b of req){n+=b.length;if(n>8192)stop(413,'size');chunks.push(b);}
+ for await(const b of req){n+=b.length;if(n>limit)stop(413,'size');chunks.push(b);}
  let x;try{x=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{stop(400,'invalid');}
  if(!x||typeof x!=='object'||Array.isArray(x))stop(400,'invalid');return x;
 }
@@ -51,7 +55,7 @@ function scopedPath(path){
  if(!m)return null;if(!uuid(m[1])||(m[2]&&!uuid(m[2])))stop(404,'missing');
  return {tenant:m[1],store:m[2]??null};
 }
-export function application(pool,{origin, warn=console.error,localCheckout=false}={}){
+export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null}={}){
  const configured=origin?new URL(origin):null;
  const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
  const buyerBudget=new LoginBudget({limit:30,window:10*60_000});
@@ -75,13 +79,20 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
    if(req.method==='GET' && path==='/assets/store.css'){
     res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(css);
    }
+   const picture=/^\/shop\/([^/]+)\/products\/([^/]+)\/media\/([^/]+)$/.exec(path);
+   if(req.method==='GET' && picture && mediaRoot){
+    if(!slugOk(picture[1])||!slugOk(picture[2])||!uuid(picture[3]))stop(404,'missing');
+    const raw=await publicImage(pool,mediaRoot,picture[1],picture[2],picture[3]);
+    res.writeHead(200,{'Content-Type':'image/webp','Content-Length':raw.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+    return res.end(raw);
+   }
    const shop=/^\/shop\/([^/]+)(?:\/products\/([^/]+))?$/.exec(path);
    if(req.method==='GET' && shop){
     const q=url.searchParams.get('q')??'';
     if(!slugOk(shop[1])||(shop[2]&&!slugOk(shop[2]))||q.length>80)stop(404,'missing');
-    const page=await storefront(pool,shop[1],shop[2],q,localCheckout);
+    const page=await storefront(pool,shop[1],shop[2],q,localCheckout,Boolean(mediaRoot));
     if(!page)stop(404,'missing');
-    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(page);
    }
    if(req.method==='GET' && path==='/health/live')return reply(res,200,{status:'ok'});
@@ -138,6 +149,20 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     }
     return reply(res,200,stores.slice(0,50));
    }
+   const media=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/offers\/([^/]+)\/media(?:\/([^/]+))?$/.exec(path);
+   if(mediaRoot && media && ((['POST','GET'].includes(req.method)&&!media[4])||(req.method==='DELETE'&&media[4]))){
+    if(!media.slice(1).filter(Boolean).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const s={actor,tenant:media[1],store:media[2],offer:media[3],id:media[4]};
+    if(req.method==='GET')return reply(res,200,await listImages(pool,s));
+    if(req.method==='POST'){
+     const b=await binaryImageBody(req);
+     return reply(res,201,await attachImage(pool,mediaRoot,s,b.bytes,b.kind,url.searchParams.get('caption')??''));
+    }
+    await removeImage(pool,s);return reply(res,200,{status:'removed'});
+   }
    const report=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/overview$/.exec(path);
    if(req.method==='GET' && report){
     if(!report.slice(1).every(uuid))stop(404,'missing');
@@ -154,6 +179,21 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     if(!actor)stop(401,'required');
     const result=await adjust(pool,{actor,tenant:stock[1],store:stock[2],sku:stock[3]},await body(req),req.headers['idempotency-key']);
     return reply(res,result.replayed?200:201,result);
+   }
+   if(req.method==='GET' && path==='/assets/catalog-template.csv'){
+    res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename=catalog-template.csv','X-Content-Type-Options':'nosniff'});return res.end(sample);
+   }
+   const importer=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/catalog-imports(?:\/([^/]+)\/apply)?$/.exec(path);
+   if(req.method==='POST' && importer){
+    if(!importer.slice(1).filter(Boolean).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const scope={actor,tenant:importer[1],store:importer[2]};
+    if(importer[3]){
+     const x=await applyBatch(pool,scope,importer[3]);return reply(res,x.replayed?200:201,x);
+    }
+    const x=await stage(pool,scope,(await body(req,160*1024)).csv);return reply(res,x.batch?201:200,x);
    }
    const catalog=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/offers$/.exec(path);
    if(catalog && ['GET','POST'].includes(req.method)){
@@ -198,7 +238,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
    });
    return reply(res,200,data);
   }catch(e){
-   if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError || e instanceof CheckoutError || e instanceof ReportError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
+   if(e instanceof HttpError || e instanceof OnboardingError || e instanceof CatalogError || e instanceof InventoryError || e instanceof CheckoutError || e instanceof ReportError || e instanceof MediaError || e instanceof ImportError)return reply(res,e.status,{code:e.code,message:messages[e.code],requestId});
    warn(JSON.stringify({event:'request_failed',requestId}));
    if(!res.headersSent)reply(res,503,{code:'unavailable',message:messages.unavailable,requestId});
    else res.end();
@@ -209,7 +249,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
  const port=Number(process.env.PORT??8778);
  if(!Number.isInteger(port)||port<1024||port>65535)throw new Error('Invalid local port');
  const localCheckout=process.env.COMMERCE_ENABLE_LOCAL_CHECKOUT==='1';
- const pool=poolFromEnv(),server=application(pool,{origin:'http://127.0.0.1:'+port,localCheckout});
+ const pool=poolFromEnv(),server=application(pool,{origin:'http://127.0.0.1:'+port,localCheckout,mediaRoot:process.env.COMMERCE_MEDIA_ROOT??null});
  const stopWorker=localCheckout?expirationWorker(pool):()=>{};
  server.requestTimeout=10000;
  server.headersTimeout=5000;

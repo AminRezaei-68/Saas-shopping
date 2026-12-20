@@ -130,6 +130,23 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByText('هیچ مبلغی پرداخت نشده است.',{exact:false}).waitFor();
   }finally{await browser.close();}
  }
+ const imp='/api/tenants/'+a+'/stores/'+store+'/catalog-imports';
+ const hdr='slug,title,description,sku,variant,cash_irr';
+ assert.equal((await r('/assets/catalog-template.csv')).headers.get('Content-Type'),'text/csv; charset=utf-8');
+ const bad=await r(imp,'POST',cookie,{csv:hdr+'\nimport-bad,نمونه,,BAD-01,عادی,1.4'});
+ assert.equal((await bad.json()).batch,null);
+ const pending=await r(imp,'POST',cookie,{csv:hdr+'\nimport-ok,نمونه,,GOOD-01,عادی,1500'});
+ assert.equal(pending.status,201);const {batch}=await pending.json();
+ assert.equal((await admin.query("SELECT id FROM commerce.offers WHERE slug='import-ok'")).rowCount,0);
+ assert.equal((await r(imp+'/'+batch+'/apply','POST',foreignCookie,{})).status,404);
+ assert.equal((await r(imp+'/'+batch+'/apply','POST',cookie,{})).status,201);
+ const repeatedImport=await r(imp+'/'+batch+'/apply','POST',cookie,{});
+ assert.deepEqual(await repeatedImport.json(),{created:1,replayed:true});
+ assert.equal((await admin.query("SELECT state FROM commerce.offers WHERE slug='import-ok'")).rows[0].state,'draft');
+ const colliding=await r(imp,'POST',cookie,{csv:hdr+'\nimport-atomic,نمونه,,ATOMIC-1,عادی,1000\nimport-ok,تکراری,,GOOD-02,عادی,500'});
+ const second=(await colliding.json()).batch;
+ assert.equal((await r(imp+'/'+second+'/apply','POST',cookie,{})).status,409);
+ assert.equal((await admin.query("SELECT id FROM commerce.offers WHERE slug='import-atomic'")).rowCount,0);
  await admin.query("UPDATE commerce.tenants SET state='suspended' WHERE id=$1",[a]);
  assert.equal((await r('/shop/test-catalog')).status,404);
 });

@@ -19,21 +19,23 @@ export async function listOffers(pool,scope){
   return (await c.query('SELECT id,slug,title,description,state FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2 ORDER BY created_at DESC,id LIMIT 100',[scope.tenant,scope.store])).rows;
  });
 }
-export async function createOffer(pool,scope,v){
- if(!slugOk(v.slug)||!validLabel(v.title,160)||typeof v.description!=='string'||[...v.description].length>3000||
+export function validateOffer(v){
+ if(!v||typeof v!=='object'||!slugOk(v.slug)||!validLabel(v.title,160)||typeof v.description!=='string'||[...v.description].length>3000||
    !validLabel(v.sku,40)||!validLabel(v.variant,100)||!validPrice(v.cashIrr))fail(422,'invalid');
- const offer=randomUUID(), sku=randomUUID();
- return transaction(pool,scope,async(c)=>{
-  try{
-   await c.query('INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,description) VALUES($1,$2,$3,$4,$5,$6,$7)',
-    [offer,scope.tenant,scope.store,v.slug,v.title.trim(),searchText(v.title),v.description.trim()]);
-   await c.query('INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr) VALUES($1,$2,$3,$4,$5,$6,$7)',
-    [sku,scope.tenant,scope.store,offer,v.sku.trim(),v.variant.trim(),v.cashIrr]);
-   await c.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id) VALUES($1,$2,$3)',[scope.tenant,scope.store,sku]);
-   return {id:offer,sku,state:'draft'};
-  }catch(e){if(e.code==='42501'||e.code==='23503')fail(404,'missing');if(e.code==='23505')fail(409,'catalog_conflict');throw e;}
- });
 }
+export async function insertDraft(c,scope,v){
+ validateOffer(v);
+ const offer=randomUUID(), sku=randomUUID();
+ try{
+  await c.query('INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,description) VALUES($1,$2,$3,$4,$5,$6,$7)',
+   [offer,scope.tenant,scope.store,v.slug,v.title.trim(),searchText(v.title),v.description.trim()]);
+  await c.query('INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr) VALUES($1,$2,$3,$4,$5,$6,$7)',
+   [sku,scope.tenant,scope.store,offer,v.sku.trim(),v.variant.trim(),v.cashIrr]);
+  await c.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id) VALUES($1,$2,$3)',[scope.tenant,scope.store,sku]);
+  return {id:offer,sku,state:'draft'};
+ }catch(e){if(e.code==='42501'||e.code==='23503')fail(404,'missing');if(e.code==='23505')fail(409,'catalog_conflict');throw e;}
+}
+export async function createOffer(pool,scope,v){return transaction(pool,scope,c=>insertDraft(c,scope,v));}
 const esc=(x)=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const fmt=new Intl.NumberFormat('fa-IR');
 export function toman(irr){
@@ -43,16 +45,18 @@ export function toman(irr){
 function shell(store,body,checkout=false){
  return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(store.label)+'</title><link href="/assets/store.css" rel="stylesheet">'+(checkout?'<script defer src="/assets/checkout.js"></script>':'')+'<body><header><a href="/shop/'+esc(store.slug)+'">'+esc(store.label)+'</a></header><main>'+body+'</main><footer>نسخهٔ محلی فروشگاه‌ساز • خرید و پرداخت فعال نیست</footer></body></html>';
 }
-export async function storefront(pool,key,product,q='',localCheckout=false){
+export async function storefront(pool,key,product,q='',localCheckout=false,media=false){
  const store=(await pool.query('SELECT * FROM commerce.public_store($1)',[key])).rows[0];
  if(!store)return null;
  if(product){
   const item=(await pool.query('SELECT * FROM commerce.public_offer($1,$2)',[key,product])).rows[0];
+  const images=item&&media?(await pool.query('SELECT * FROM commerce.public_images($1,$2)',[key,product])).rows:[];
+  const gallery=images.length?'<div class="gallery">'+images.map(x=>'<img loading="lazy" alt="'+esc(x.caption||item.title)+'" src="/shop/'+esc(key)+'/products/'+esc(item.slug)+'/media/'+esc(x.id)+'">').join('')+'</div>':'';
   const local=item&&localCheckout?'<form data-local-checkout data-shop="'+esc(key)+'" data-product="'+esc(item.slug)+'" data-cash="'+esc(item.cash_irr)+'"><label for="draft-qty">تعداد</label><div><input id="draft-qty" name="qty" type="number" min="1" max="10" value="1" required><button>رزرو آزمایشی</button></div><p id="local-result" role="status" aria-live="polite"></p></form>':'';
-  return item?shell(store,'<nav><a href="/shop/'+esc(key)+'">همه کالاها</a></nav><article><h1>'+esc(item.title)+'</h1><p class="price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p>'+local+'</article>',localCheckout):null;
+  return item?shell(store,'<nav><a href="/shop/'+esc(key)+'">همه کالاها</a></nav><article><h1>'+esc(item.title)+'</h1><p class="price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p>'+gallery+local+'</article>',localCheckout):null;
  }
  const list=(await pool.query('SELECT * FROM commerce.public_list($1,$2)',[key,searchText(q)])).rows;
  return shell(store,'<section class="intro"><h1>'+esc(store.label)+'</h1><p>کالاهای منتشرشدهٔ این فروشگاه</p><form method="get"><label for="q">جست‌وجوی کالا</label><div><input id="q" name="q" maxlength="80" value="'+esc(q)+'"><button>جست‌وجو</button></div></form></section>'+
  (list.length?'<section class="grid" aria-label="کالاها">'+list.map(x=>'<article><h2><a href="/shop/'+esc(key)+'/products/'+esc(x.slug)+'">'+esc(x.title)+'</a></h2><p class="price">'+toman(x.cash_irr)+'</p><p>'+esc(x.description).slice(0,200).replace(/&[^;]*$/,'')+'</p></article>').join('')+'</section>':'<p role="status">کالایی برای نمایش پیدا نشد.</p>'));
 }
-export const css='*{box-sizing:border-box}body{margin:0;background:#f8f2e9;color:#292b26;font:16px/1.8 Tahoma,sans-serif}header,footer{padding:1rem clamp(1rem,6vw,5rem);background:#253b34;color:#fff}header a{color:inherit;font-weight:bold;text-decoration:none}main{max-width:70rem;margin:auto;padding:clamp(1rem,5vw,3rem);min-height:70vh}.intro{background:#e8e4d7;border-radius:1rem;padding:clamp(1rem,4vw,2rem);margin-bottom:1.5rem}h1{font-size:clamp(1.7rem,5vw,3rem);line-height:1.3;margin:0 0 .4rem}form div{display:flex;gap:.5rem}input,button{font:inherit;border:1px solid #6b7165;border-radius:.5rem;padding:.45rem .7rem}input{width:min(25rem,100%);min-width:0}button{background:#8c402c;color:white;text-wrap:nowrap}a{color:#67331c}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #295143;outline-offset:3px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem}article{padding:1.2rem;border-radius:.8rem;background:#fffefa;border:1px solid #d6cec0;overflow-wrap:anywhere}article h2{margin:0;font-size:1.2rem}.price{color:#315747;font-weight:bold}nav{margin-bottom:1rem}';
+export const css='*{box-sizing:border-box}body{margin:0;background:#f8f2e9;color:#292b26;font:16px/1.8 Tahoma,sans-serif}header,footer{padding:1rem clamp(1rem,6vw,5rem);background:#253b34;color:#fff}header a{color:inherit;font-weight:bold;text-decoration:none}main{max-width:70rem;margin:auto;padding:clamp(1rem,5vw,3rem);min-height:70vh}.intro{background:#e8e4d7;border-radius:1rem;padding:clamp(1rem,4vw,2rem);margin-bottom:1.5rem}h1{font-size:clamp(1.7rem,5vw,3rem);line-height:1.3;margin:0 0 .4rem}form div{display:flex;gap:.5rem}input,button{font:inherit;border:1px solid #6b7165;border-radius:.5rem;padding:.45rem .7rem}input{width:min(25rem,100%);min-width:0}button{background:#8c402c;color:white;text-wrap:nowrap}a{color:#67331c}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #295143;outline-offset:3px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:1rem}article{padding:1.2rem;border-radius:.8rem;background:#fffefa;border:1px solid #d6cec0;overflow-wrap:anywhere}article h2{margin:0;font-size:1.2rem}.price{color:#315747;font-weight:bold}nav{margin-bottom:1rem}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:.75rem}.gallery img{display:block;width:100%;height:auto;border-radius:.6rem}';

@@ -47,6 +47,6 @@ done
 if [[ "${COMMERCE_PREVIEW_DEMO:-0}" == 1 && ! -e "$base/demo-login.json" ]]; then
  node tools/seed-preview.mjs "$base/demo-login.json"
 fi
-export PGUSER=commerce_runtime
+export PGUSER=commerce_runtime COMMERCE_MEDIA_ROOT="$base/media"
 node src/server.mjs & child=$!
 wait "$child"

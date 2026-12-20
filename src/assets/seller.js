@@ -1,7 +1,7 @@
 'use strict';
 const by=(id)=>document.getElementById(id);
 const show=(message)=>{by('status').textContent=message??'';};
-let selected=undefined, agreement=undefined, shops=[];
+let selected=undefined, agreement=undefined, shops=[], candidate=null;
 const label={draft:'پیش‌نویس',published:'منتشرشده',archived:'بایگانی',submitted:'در صف بازبینی',needs_changes:'نیاز به اصلاح',approved:'تأییدشده',rejected:'ردشده'};
 async function request(path,method='GET',value){
  const r=await fetch(path,{method,headers:value?{'Content-Type':'application/json'}:{},body:value?JSON.stringify(value):undefined});
@@ -13,7 +13,7 @@ function list(el,items,render){
 }
 function openWorkspace(signedIn){by('sign-in').hidden=signedIn;by('workspace').hidden=!signedIn;}
 async function loadOffers(){
- const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;
+ const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
  if(!selected){by('dashboard').hidden=true;return;}
  const chosen=selected;
  if(chosen.published){const a=document.createElement('a');a.textContent='مشاهدهٔ ویترین عمومی فروشگاه';a.href='/shop/'+encodeURIComponent(chosen.slug);goTo.append(a);}
@@ -22,7 +22,7 @@ async function loadOffers(){
  const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
  const [offers,stats]=await Promise.all([request(prefix+'/offers'),report]);
  if(selected?.id!==chosen.id)return;
- list(by('offers'),offers,x=>x.title+' • '+(label[x.state]??x.state));
+ renderOffers(offers,prefix);
  by('dashboard').hidden=!stats;
  if(!stats)return;
  const fa=new Intl.NumberFormat('fa-IR');
@@ -39,6 +39,42 @@ async function loadOffers(){
   const li=document.createElement('li'),m=document.createElement('meter'),title=document.createElement('span');
   title.textContent=localDay.format(new Date(x.day+'T12:00:00Z'))+': '+fa.format(BigInt(x.reservations));
   m.min=0;m.max=max;m.value=Number(x.reservations);m.setAttribute('aria-label',title.textContent);li.append(title,m);by('draftTrend').append(li);
+ }
+}
+function renderOffers(items,prefix){
+ const el=by('offers');el.replaceChildren();
+ for(const x of items){
+  const li=document.createElement('li'),details=document.createElement('details'),summary=document.createElement('summary');
+  summary.textContent=x.title+' • '+(label[x.state]??x.state);
+  details.append(summary);li.append(details);el.append(li);
+  const api=prefix+'/offers/'+x.id+'/media';
+  const display=document.createElement('ul'),form=document.createElement('form'),file=document.createElement('input'),cap=document.createElement('input'),save=document.createElement('button');
+  const labelFile=document.createElement('label'),labelCaption=document.createElement('label');
+  labelFile.textContent='عکس محصول (JPG، PNG یا WebP)';
+  file.type='file';file.accept='image/jpeg,image/png,image/webp';file.required=true;labelFile.append(file);
+  labelCaption.textContent='توضیح عکس برای دسترس‌پذیری';cap.maxLength=160;labelCaption.append(cap);
+  save.textContent='افزودن عکس';form.append(labelFile,labelCaption,save);details.append(form,display);
+  async function refresh(){
+   const rows=await request(api);display.replaceChildren();
+   for(const a of rows){
+    const row=document.createElement('li'), text=document.createTextNode(a.caption||'عکس بدون توضیح'), button=document.createElement('button');
+    button.type='button';button.className='secondary';button.textContent='حذف مرجع';
+    button.addEventListener('click',async()=>{if(!window.confirm('این عکس از این کالا برداشته شود؟'))return;
+     try{await request(api+'/'+a.id,'DELETE');await refresh();show('مرجع عکس برداشته شد.');}catch(e){show(e.message);}});
+    row.append(text,' ',button);display.append(row);
+   }
+  }
+  details.addEventListener('toggle',()=>{if(details.open)refresh().catch(e=>show(e.message));});
+  form.addEventListener('submit',async e=>{
+   e.preventDefault();const image=file.files[0];if(!image)return;
+   if(image.size>2*1024*1024){show('حجم عکس باید حداکثر دو مگابایت باشد.');return;}
+   save.disabled=true;
+   try{
+    const r=await fetch(api+'?caption='+encodeURIComponent(cap.value),{method:'POST',headers:{'Content-Type':image.type},body:image});
+    const v=await r.json();if(!r.ok)throw new Error(v.message??'عکس ذخیره نشد.');
+    form.reset();await refresh();show('عکس محصول ثبت شد.');
+   }catch(e){show(e.message);}finally{save.disabled=false;}
+  });
  }
 }
 async function load(){
@@ -79,6 +115,29 @@ onForm('newOffer',async(form,x)=>{
  const {toman,...payload}=x;
  await request('/api/tenants/'+chosen.tenant+'/stores/'+chosen.id+'/offers','POST',{...payload,cashIrr:String(BigInt(digits)*10n)});
  form.reset();await loadOffers();show('کالا به صورت پیش‌نویس ذخیره شد.');
+});
+function clearImport(){
+ candidate=null;by('applyImport').hidden=true;by('importRows').replaceChildren();by('importResult').textContent='';
+}
+onForm('importForm',async()=>{
+ clearImport();const source=by('importFile').files[0],shop=selected;
+ if(!source||!shop)return;
+ if(source.size>128*1024)throw new Error('فایل CSV حداکثر ۱۲۸ کیلوبایت است.');
+ const base='/api/tenants/'+shop.tenant+'/stores/'+shop.id+'/catalog-imports';
+ const result=await request(base,'POST',{csv:await source.text()});
+ if(selected?.id!==shop.id)return;
+ const errors={invalid_fields:'فیلدهای کالا معتبر نیستند.',duplicate_in_file:'کد کالا یا نشانی در فایل تکراری است.',column_count:'تعداد ستون‌های ردیف درست نیست.'};
+ by('importResult').textContent=result.errors.length?'فایل ثبت نشد. ردیف‌های خطا را اصلاح کن.':('پیش‌نمایش '+result.total+' کالا؛ هیچ کالایی هنوز ثبت نشده است.');
+ list(by('importRows'),result.errors.length?result.errors:result.items,result.errors.length?(x=>'ردیف '+x.row+': '+(errors[x.code]??x.code)):(x=>x.title+' • '+x.sku));
+ if(result.batch){candidate={base,batch:result.batch,shopId:shop.id};by('applyImport').hidden=false;}
+});
+by('applyImport').addEventListener('click',async e=>{
+ const c=candidate;if(!c||selected?.id!==c.shopId)return;
+ const button=e.currentTarget;button.disabled=true;
+ try{
+  const v=await request(c.base+'/'+c.batch+'/apply','POST',{});
+  await loadOffers();show(v.created+' کالا به‌صورت پیش‌نویس ثبت شد.');
+ }catch(error){show(error.message);}finally{button.disabled=false;}
 });
 by('stores').addEventListener('change',()=>{selected=shops.find(x=>x.id===by('stores').value);loadOffers().catch(e=>show(e.message));});
 by('logout').addEventListener('click',async()=>{
