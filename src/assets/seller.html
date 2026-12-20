@@ -158,6 +158,9 @@
 
 <label for="desc">توضیحات</label><textarea id="desc" name="description" rows="3" maxlength="3000"></textarea>
 <label for="sku">کد کالا</label><input id="sku" name="sku" maxlength="40" required>
+<details id="offerBarcodeDetails"><summary>بارکد (اختیاری)</summary>
+<label for="offerBarcode">بارکد کالا</label><input id="offerBarcode" name="barcode" inputmode="numeric" autocomplete="off" dir="ltr" maxlength="24" aria-describedby="offerBarcodeHelp">
+<small id="offerBarcodeHelp">رقم‌های بارکد، از جمله صفرهای اول، ذخیره می‌شوند.</small></details>
 <label for="variant">رنگ یا مدل</label><input id="variant" name="variant" maxlength="100" value="معمولی" required>
 <label for="price">قیمت نقدی (تومان)</label><input id="price" name="toman" inputmode="numeric" required aria-describedby="price-help"><small id="price-help">رقم فارسی یا انگلیسی قابل قبول است.</small>
 <details id="offerWebAddress"><summary>نشانی دلخواه کالا (اختیاری)</summary>

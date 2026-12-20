@@ -582,7 +582,7 @@ async function loadOffers(){
   const hasPublished=offers.some(o=>o.state==='published'),hasDraft=offers.some(o=>o.state==='draft');
   if(!offers.length)nextStep.textContent='برای شروع «افزودن کالا» را بزنید. کالا ابتدا به‌صورت پیش‌نویس می‌ماند.';
   else if(!hasPublished&&hasDraft&&offers.length<100)nextStep.textContent='پیش‌نویس کالا ثبت شده است. از «فهرست کالاها» مشخصاتش را تکمیل کنید. پیش‌نویس در ویترین نیست.';
-  else if(hasPublished&&!chosen.published)nextStep.textContent='کالا برای نمایش آماده است، اما ویترین این فروشگاه هنوز منتشر نشده است.';
+  else if(hasPublished&&!chosen.published)nextStep.textContent='کالای تأییدشده در فهرست هست، اما ویترین این فروشگاه هنوز منتشر نشده است.';
   nextStep.hidden=!nextStep.textContent;
  }
  by('dashboard').hidden=!stats;
@@ -1022,6 +1022,10 @@ function addVariantPanel(parent,api,offer,prefix){
     description.textContent=x.label+' • '+x.code+' • '+fa.format(price/10n)+(remainder?'٫'+fa.format(remainder):'')+' تومان • '+'فیزیکی '+fa.format(x.stock)+'، رزروشده '+fa.format(x.reservedStock)+'، قابل فروش '+fa.format(x.availableStock)+' • '+(x.active?'فعال':'غیرفعال در ویترین');
    }
    describe();row.append(description);
+   if(x.barcode){
+    const identifier=document.createElement('bdi');identifier.dir='ltr';identifier.textContent=x.barcode;
+    const barcodeLine=document.createElement('p');barcodeLine.append('بارکد: ',identifier);row.append(barcodeLine);
+   }
    if(x.canAdjustStock)addStockControls(row,prefix+'/skus/'+x.id+'/adjustments',x,describe);
    if(x.canSetPackageWeight)addPackageWeight(row,prefix+'/skus/'+x.id+'/package-weight',x,refresh);
    let refreshPriceHistory;
@@ -1058,23 +1062,24 @@ function addVariantPanel(parent,api,offer,prefix){
  if(!offer.revision)return;
  const note=document.createElement('p');note.textContent='گونهٔ تازه با موجودی صفر و بدون نمایش در ویترین ثبت می‌شود.';
  form.append(note);
- for(const [key,name,max] of [['sku','کد گونهٔ جدید',40],['variant','نام گونهٔ جدید',100],['amount','قیمت گونهٔ جدید (تومان)',24]]){
+ for(const [key,name,max] of [['sku','کد گونهٔ جدید',40],['variant','نام گونهٔ جدید',100],['amount','قیمت گونهٔ جدید (تومان)',24],['barcode','بارکد گونهٔ جدید (اختیاری)',24]]){
   const label=document.createElement('label'),input=document.createElement('input');
   input.id=key+'-new-'+offer.id;label.htmlFor=input.id;label.textContent=name;
-  input.required=true;input.maxLength=max;
+  input.required=key!=='barcode';input.maxLength=max;
+  if(key==='barcode'){input.inputMode='numeric';input.dir='ltr';input.autocomplete='off';}
   if(key==='amount')input.inputMode='decimal';if(key==='sku')input.dir='ltr';
   form.append(label,input);fields.push(input);
  }
  save.disabled=true;form.append(save);panel.append(form);
  form.addEventListener('submit',async e=>{
   e.preventDefault();if(!loaded||pending||save.disabled)return;
-  const [sku,variant,amount]=fields.map(x=>x.value.trim());
+  const [sku,variant,amount,barcode]=fields.map(x=>x.value.trim());
   const normalized=amount.replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'');
   const match=/^(\d{1,18})(?:[٫.](\d))?$/.exec(normalized);
   if(!match){status.textContent='قیمت را به تومان و با حداکثر یک رقم اعشار وارد کن.';return;}
   pending=true;for(const x of [...fields,save])x.disabled=true;
   try{
-   const saved=await request(api,'POST',{sku,variant,cashIrr:String(BigInt(match[1])*10n+BigInt(match[2]??'0'))});
+   const saved=await request(api,'POST',{sku,variant,barcode,cashIrr:String(BigInt(match[1])*10n+BigInt(match[2]??'0'))});
    variants.push(saved);render();form.reset();status.textContent='گونهٔ غیرفعال ذخیره شد.';
   }catch(e){status.textContent=e.message;}
   finally{pending=false;for(const x of fields)x.disabled=false;save.disabled=variants.length>=20;}
@@ -1259,7 +1264,7 @@ onForm('newOffer',async(form,x)=>{
  const {toman,...payload}=x;
  await request('/api/tenants/'+chosen.tenant+'/stores/'+chosen.id+'/offers','POST',{...payload,cashIrr:String(BigInt(digits)*10n)});
  if(view!==viewCounter||selected?.id!==chosen.id||by('workspace').hidden)return;
- form.reset();by('offerWebAddress').open=false;await loadOffers();
+ form.reset();by('offerWebAddress').open=false;by('offerBarcodeDetails').open=false;await loadOffers();
  if(selected?.id===chosen.id&&!by('workspace').hidden)show('کالا به صورت پیش‌نویس ذخیره شد.');
 });
 function clearImport(){
@@ -1297,7 +1302,7 @@ by('importShortcut').addEventListener('click',()=>{
  box.open=true;box.querySelector('summary').focus();
 });
 function resetCatalogForms(){
- by('newOffer').reset();by('offerWebAddress').open=false;by('importForm').reset();by('importBox').open=false;
+ by('newOffer').reset();by('offerWebAddress').open=false;by('offerBarcodeDetails').open=false;by('importForm').reset();by('importBox').open=false;
 }
 by('stores').addEventListener('change',()=>{
  const next=shops.find(x=>x.id===by('stores').value);

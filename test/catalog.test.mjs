@@ -44,13 +44,27 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  assert.deepEqual(permissions.map(x=>[x.id,x.can_manage_catalog]),[[store,false],[contentShop,true]]);
  assert.equal((await (await r('/api/me/stores','GET',editorCookie)).json())[0].can_manage_catalog,true);
  const api='/api/tenants/'+a+'/stores/'+store+'/offers';
- const product={slug:'tea-maker',title:'چاي‌ساز ۱۲ <نمونه>',description:'شرح <em>آزمایشی</em>',sku:'TEA-001',variant:'استاندارد',cashIrr:'17000005'};
+ const product={slug:'tea-maker',title:'چاي‌ساز ۱۲ <نمونه>',description:'شرح <em>آزمایشی</em>',sku:'TEA-001',variant:'استاندارد',cashIrr:'17000005',barcode:'۰۰۰۱۲۳۴۵۶'};
  assert.equal((await r('/shop/test-catalog')).status,404);
  assert.equal((await r(api,'POST',foreignCookie,product)).status,404);
  assert.equal((await r(api,'POST',cookie,{...product,cashIrr:'1.2'})).status,422);
  assert.equal((await r(api,'POST',cookie,{...product,slug:'نامعتبر'})).status,422);
+ const badBarcode=await r(api,'POST',cookie,{...product,barcode:'not-a-barcode'});
+ assert.equal(badBarcode.status,422);assert.equal((await badBarcode.json()).code,'barcode_invalid');
  const created=await r(api,'POST',cookie,product);assert.equal(created.status,201);
  const {id,sku}=await created.json();
+ const variantsPath=api+'/'+id+'/variants';
+ assert.equal((await (await r(variantsPath,'GET',cookie)).json())[0].barcode,'000123456');
+ assert.equal((await r(variantsPath,'GET',foreignCookie)).status,404);
+ const duplicateBarcode=await r(api,'POST',cookie,{...product,slug:'another-sku',sku:'TEA-TWO',barcode:'000123456'});
+ assert.equal(duplicateBarcode.status,409);assert.equal((await duplicateBarcode.json()).code,'barcode_conflict');
+ assert.equal((await (await r(api,'GET',cookie)).json()).some(x=>x.slug==='another-sku'),false);
+ const publicRole=await admin.connect();
+ try{
+  await publicRole.query('BEGIN');await publicRole.query('SET LOCAL ROLE commerce_public_reader');
+  await assert.rejects(publicRole.query('SELECT barcode FROM commerce.skus'),{code:'42501'});
+ }finally{await publicRole.query('ROLLBACK');publicRole.release();}
+
  const stock='/api/tenants/'+a+'/stores/'+store+'/skus/'+sku+'/adjustments', key=randomUUID();
  const update=(delta,reason,code=key,actor=cookie)=>r(stock,'POST',actor,{delta,reason},code);
  assert.equal((await update(1,'موجودی اول',key,foreignCookie)).status,404);
@@ -106,7 +120,8 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const source=await list.text();
  assert.match(source,/lang="fa"/);assert.match(source,/۱٬۷۰۰٬۰۰۰٫۵ تومان/);assert.match(source,/tea-maker/);assert.doesNotMatch(source,/<نمونه>|<em>/);
  assert.equal((await r('/shop/test-catalog-b/products/tea-maker')).status,404);
- assert.equal((await r('/shop/test-catalog/products/tea-maker')).status,200);
+ const publicView=await r('/shop/test-catalog/products/tea-maker');
+ assert.equal(publicView.status,200);assert.doesNotMatch(await publicView.text(),/000123456/);
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
@@ -158,8 +173,10 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByLabel('کد گونهٔ جدید',{exact:true}).fill('BR-002');
    await page.getByLabel('نام گونهٔ جدید',{exact:true}).fill('رنگ دوم');
    await page.getByLabel('قیمت گونهٔ جدید (تومان)',{exact:true}).fill('۳٬۰۰۰٫۵');
+   await page.getByLabel('بارکد گونهٔ جدید (اختیاری)',{exact:true}).fill('۰۰۰۹۹');
    await page.getByRole('button',{name:'افزودن گونهٔ غیرفعال',exact:true}).click();
    await page.getByText('گونهٔ غیرفعال ذخیره شد.',{exact:true}).waitFor();
+   await page.locator('bdi').filter({hasText:/^00099$/}).waitFor();
    await page.getByText(/رنگ دوم.*BR-002.*۳٬۰۰۰٫۵ تومان.*غیرفعال در ویترین/).waitFor();
    const stockButton=page.getByText('مدیریت موجودی رنگ دوم',{exact:true}),stockPanel=stockButton.locator('..');
    await stockButton.click();
@@ -253,6 +270,8 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await scoped.getByLabel('نام کالا',{exact:true}).fill('اولین کالای فروشگاه محتوا');
    await scoped.getByLabel('کد کالا',{exact:true}).fill('FIRST-OWNER-GUIDE');
    await scoped.getByLabel('قیمت نقدی (تومان)',{exact:true}).fill('۴۰۰٬۰۰۰');
+   await scoped.getByText('بارکد (اختیاری)',{exact:true}).click();
+   await scoped.getByLabel('بارکد کالا',{exact:true}).fill('000123456');
    await scoped.getByRole('button',{name:'ذخیرهٔ پیش‌نویس',exact:true}).click();
    await scoped.getByText('پیش‌نویس کالا ثبت شده است. از «فهرست کالاها» مشخصاتش را تکمیل کنید. پیش‌نویس در ویترین نیست.',{exact:true}).waitFor();
    assert.equal((await r('/shop/test-catalog-zz-permission')).status,404);

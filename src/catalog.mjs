@@ -15,6 +15,17 @@ export function searchText(s){
 export const validPrice=(x)=>typeof x==='string' && /^(?:0|[1-9][0-9]{0,18})$/.test(x) && BigInt(x)<=9000000000000000000n;
 export class CatalogError extends Error{constructor(status,code){super(code);this.status=status;this.code=code;}}
 function validLabel(text,max){return typeof text==='string'&&text.trim()&&[...text.trim()].length<=max;}
+export function productBarcode(value){
+ if(value===undefined||value===null||value==='')return null;
+ if(typeof value!=='string')fail(422,'barcode_invalid');
+ const digits=value.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632)));
+ if(!digits)return null;
+ if(!/^[0-9]{3,24}$/.test(digits))fail(422,'barcode_invalid');
+ return digits;
+}
+function catalogConflict(error){
+ return error.constraint==='sku_barcode_store_unique'?'barcode_conflict':'catalog_conflict';
+}
 const fail=(s,c)=>{throw new CatalogError(s,c);};
 export async function catalogCategories(pool){
  return (await pool.query(`
@@ -40,7 +51,7 @@ export function validateOffer(v){
 }
 export async function insertDraft(c,scope,v){
  validateOffer(v);
- const offer=randomUUID(), sku=randomUUID();
+ const offer=randomUUID(),sku=randomUUID(),barcode=productBarcode(v.barcode);
  let category=null;
  if(v.categorySlug!==undefined&&v.categorySlug!==''){
   if(!slugOk(v.categorySlug))fail(422,'category_invalid');
@@ -51,11 +62,11 @@ export async function insertDraft(c,scope,v){
  try{
   await c.query('INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,description,category_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
    [offer,scope.tenant,scope.store,v.slug,v.title.trim(),searchText(v.title),v.description.trim(),category]);
-  await c.query('INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr) VALUES($1,$2,$3,$4,$5,$6,$7)',
-   [sku,scope.tenant,scope.store,offer,v.sku.trim(),v.variant.trim(),v.cashIrr]);
+  await c.query('INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr,barcode) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+   [sku,scope.tenant,scope.store,offer,v.sku.trim(),v.variant.trim(),v.cashIrr,barcode]);
   await c.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id) VALUES($1,$2,$3)',[scope.tenant,scope.store,sku]);
   return {id:offer,sku,state:'draft'};
- }catch(e){if(e.code==='42501'||e.code==='23503')fail(404,'missing');if(e.code==='23505')fail(409,'catalog_conflict');throw e;}
+ }catch(e){if(e.code==='42501'||e.code==='23503')fail(404,'missing');if(e.code==='23505')fail(409,catalogConflict(e));throw e;}
 }
 export async function createOffer(pool,scope,v){
  // The single-product editor can generate a stable URL. CSV/XLSX still uses explicit template slugs.
@@ -68,7 +79,7 @@ export async function listVariants(pool,scope,id){
   const offer=await c.query('SELECT id FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2 AND id=$3',keys);
   if(!offer.rowCount)fail(404,'missing');
   return (await c.query(`
-   SELECT k.id,k.code,k.label,k.cash_irr,k.active,b.on_hand,b.on_hand AS "stock",b.reserved AS "reservedStock",b.on_hand-b.reserved AS "availableStock",
+   SELECT k.id,k.code,k.label,k.cash_irr,k.active,k.barcode,b.on_hand,b.on_hand AS "stock",b.reserved AS "reservedStock",b.on_hand-b.reserved AS "availableStock",
     commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager','inventory']) AS "canAdjustStock",
     commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager']) AS "canSetPackageWeight",
     w.weight_g AS "packageWeightGrams",w.revision AS "packageWeightRevision",
@@ -107,7 +118,9 @@ export function saveSkuPrice(pool,scope,input){
  });
 }
 export async function addDraftVariant(pool,scope,id,v){
- if(!v||Object.keys(v).length!==3||!validLabel(v.sku,40)||!validLabel(v.variant,100)||!validPrice(v.cashIrr))fail(422,'invalid');
+ if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!['sku','variant','cashIrr','barcode'].includes(k))||
+    !validLabel(v.sku,40)||!validLabel(v.variant,100)||!validPrice(v.cashIrr))fail(422,'invalid');
+ const barcode=productBarcode(v.barcode);
  return transaction(pool,scope,async(c)=>{
   const keys=[scope.tenant,scope.store,id];
   const visible=await c.query(`
@@ -123,13 +136,13 @@ export async function addDraftVariant(pool,scope,id,v){
   const sku=randomUUID();
   try{
    const row=(await c.query(`
-    INSERT INTO commerce.skus(tenant_id,store_id,offer_id,id,code,label,cash_irr,active) VALUES($1,$2,$3,$4,$5,$6,$7,false)
-    RETURNING id,code,label,cash_irr,active
-   `,[...keys,sku,v.sku.trim(),v.variant.trim(),v.cashIrr])).rows[0];
+    INSERT INTO commerce.skus(tenant_id,store_id,offer_id,id,code,label,cash_irr,barcode,active) VALUES($1,$2,$3,$4,$5,$6,$7,$8,false)
+    RETURNING id,code,label,cash_irr,barcode,active
+   `,[...keys,sku,v.sku.trim(),v.variant.trim(),v.cashIrr,barcode])).rows[0];
    await c.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id) VALUES($1,$2,$3)',[scope.tenant,scope.store,sku]);
    const {stock,weight}=(await c.query("SELECT commerce.can_access($1,$2,ARRAY['owner','manager','inventory']) AS stock,commerce.can_access($1,$2,ARRAY['owner','manager']) AS weight",[scope.tenant,scope.store])).rows[0];
    return {...row,on_hand:0,stock:0,reservedStock:0,availableStock:0,canAdjustStock:stock,canSetPackageWeight:weight,packageWeightGrams:null,packageWeightRevision:null};
-  }catch(e){if(e.code==='23505')fail(409,'catalog_conflict');if(e.code==='42501'||e.code==='23503')fail(404,'missing');throw e;}
+  }catch(e){if(e.code==='23505')fail(409,catalogConflict(e));if(e.code==='42501'||e.code==='23503')fail(404,'missing');throw e;}
  });
 }
 export async function activateDraftVariant(pool,scope,offer,sku){
