@@ -227,12 +227,14 @@ try{
    console.log(JSON.stringify({firstPageComparison:t,identicalSqlCases:stores.length,identicalHttpCases:paths.length,concurrency,queued:Boolean(listingAdmission)}));
   }finally{if(comparison.listening)await new Promise(resolve=>comparison.close(resolve));}
  }
- if(process.env.COMMERCE_LOAD_CATEGORY_OPTIONS==='1'){
+ const scopedWitness=process.env.COMMERCE_LOAD_SCOPED_WITNESS==='1';
+ if(scopedWitness||process.env.COMMERCE_LOAD_CATEGORY_OPTIONS==='1'){
   assert.ok(mixed,'Use the multi-variant fixture');
   const raw=await readFile(new URL('../db/018_catalog_categories.sql',import.meta.url),'utf8');
-  const old=raw.slice(raw.indexOf('CREATE FUNCTION commerce.public_shop_categories'),raw.indexOf('CREATE FUNCTION commerce.public_catalog_page'))
-   .replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION');
-  const candidate=await readFile(new URL('../db/049_public_catalog_category_options.sql',import.meta.url),'utf8');
+  const previous=await readFile(new URL('../db/049_public_catalog_category_options.sql',import.meta.url),'utf8');
+  const old=scopedWitness?previous:raw.slice(raw.indexOf('CREATE FUNCTION commerce.public_shop_categories'),
+   raw.indexOf('CREATE FUNCTION commerce.public_catalog_page')).replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION');
+  const candidate=scopedWitness?await readFile(new URL('../db/051_public_catalog_category_witness.sql',import.meta.url),'utf8'):previous;
   await admin.query(`INSERT INTO commerce.categories(id,slug,label)
    SELECT gen_random_uuid(),'empty-'||i,'دستهٔ خالی '||i FROM generate_series(1,128) n(i)`);
   await admin.query(`UPDATE commerce.offers SET category_id=(SELECT id FROM commerce.categories WHERE slug=
@@ -260,11 +262,12 @@ try{
    await search();
    const t=[];
    for(let wave=0;wave<rounds;wave++)t.push(...await Promise.all(Array.from({length:concurrency},()=>search())));
-   t.sort((a,b)=>a-b);
-   pair.push({name,requests:t.length,p95Ms:roundMs(t[Math.ceil(t.length*.95)-1])});
+   const ready=t.filter(Number.isFinite).sort((a,b)=>a-b);
+   pair.push({name,requests:t.length,successes:ready.length,temporaryRejections:t.length-ready.length,
+    p95Ms:ready.length?roundMs(ready[Math.ceil(ready.length*.95)-1]):null});
   }
   assert.deepEqual(await counts(),before);
-  console.log(JSON.stringify({categoryOptions:pair,identicalSqlCases:want.length,identicalHttpCases:html.length}));
+  console.log(JSON.stringify({categoryOptions:pair,scopedWitness,offersPerStore,identicalSqlCases:want.length,identicalHttpCases:html.length}));
  }
  if(process.env.COMMERCE_LOAD_METADATA_COMPARE==='1'){
   measuring=false;
