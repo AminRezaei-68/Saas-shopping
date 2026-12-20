@@ -278,15 +278,17 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
   const images=item&&media?(await pool.query('SELECT * FROM commerce.public_images($1,$2)',[key,product])).rows:[];
   const gallery=images.length?'<div class="gallery">'+images.map(x=>'<img loading="lazy" alt="'+esc(x.caption||item.title)+'" src="/shop/'+esc(key)+'/products/'+esc(item.slug)+'/media/'+esc(x.id)+'">').join('')+'</div>':'';
   const variants=item?(await pool.query('SELECT * FROM commerce.public_variants($1,$2)',[key,product])).rows:[];
-  const picker=variants.length>1?'<label for="choice-sku">انتخاب رنگ یا مدل</label><select id="choice-sku" name="variant" aria-describedby="variant-availability">'+variants.map(x=>
-   '<option value="'+esc(x.id)+'" data-label="'+esc(x.label)+'" data-cash="'+esc(x.cash_irr)+'" data-available="'+x.available+'">'+esc(x.label)+' • '+toman(x.cash_irr)+'</option>').join('')+
+  const picker=variants.length>1?'<label for="choice-sku">انتخاب رنگ یا مدل</label><select id="choice-sku" name="variant" aria-describedby="variant-availability" disabled>'+variants.map(x=>
+   '<option value="'+esc(x.id)+'" data-label="'+esc(x.label)+'" data-cash="'+esc(x.cash_irr)+'" data-available="'+x.available+'">'+esc(x.label)+' • '+toman(x.cash_irr)+(x.available?'':' • ناموجود')+'</option>').join('')+
    '</select>':'';
-  const single=variants.length===1?variants[0]:null;
-  const availability='<p id="variant-availability" role="status"></p><div id="variant-alternatives" hidden></div>';
-  const local=item&&localCheckout?'<form class="product-buy" data-local-checkout data-shop="'+esc(key)+'" data-product="'+esc(item.slug)+'" data-cash="'+esc(item.cash_irr)+'" data-title="'+esc(item.title)+'" data-stock="'+Boolean(single?.available||variants.length>1)+'"'+
-   (single?' data-sku="'+esc(single.id)+'"':'')+'>'+picker+availability+'<label for="draft-qty">تعداد</label><div><input id="draft-qty" name="qty" type="number" min="1" max="10" value="1" required><button id="cart-add" type="submit">افزودن به سبد خرید</button></div><p id="local-result" role="status"></p><a id="product-cart-link" href="/shop/'+esc(key)+'/cart" hidden>مشاهدهٔ سبد خرید</a></form>':'';
+  const single=variants.length===1?variants[0]:null,first=variants[0];
+  const shownPrice=localCheckout&&first?first.cash_irr:item?.cash_irr;
+  const initialStock=first?.available?'موجود':variants.length>1?'این گزینه فعلاً ناموجود است.':'این کالا فعلاً ناموجود است.';
+  const availability='<p id="variant-availability" role="status">'+initialStock+'</p><div id="variant-alternatives" hidden></div>';
+  const local=item&&localCheckout?'<form class="product-buy" data-local-checkout data-shop="'+esc(key)+'" data-product="'+esc(item.slug)+'" data-cash="'+esc(shownPrice)+'" data-title="'+esc(item.title)+'" data-stock="'+Boolean(first?.available)+'"'+
+   (single?' data-sku="'+esc(single.id)+'"':'')+'>'+picker+availability+'<label for="draft-qty">تعداد</label><div><input id="draft-qty" name="qty" type="number" min="1" max="10" value="1" required><button id="cart-add" type="submit" disabled>افزودن به سبد خرید</button></div><noscript><p>برای افزودن به سبد خرید، جاوااسکریپت مرورگر باید فعال باشد.</p></noscript><p id="local-result" role="status"></p><a id="product-cart-link" href="/shop/'+esc(key)+'/cart" hidden>مشاهدهٔ سبد خرید</a></form>':'';
   const publicChoices=variants.length>1&&!localCheckout?'<ul aria-label="گونه‌های کالا">'+variants.map(x=>'<li>'+esc(x.label)+' • '+toman(x.cash_irr)+'</li>').join('')+'</ul>':'';
-  return item?shell(store,'<nav class="shop-breadcrumb"><a href="/shop/'+esc(key)+'">فروشگاه</a> / کالا</nav><article class="product-detail"><h1>'+esc(item.title)+'</h1><p class="price" id="product-price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p>'+gallery+publicChoices+local+'</article>',localCheckout):null;
+  return item?shell(store,'<nav class="shop-breadcrumb"><a href="/shop/'+esc(key)+'">فروشگاه</a> / کالا</nav><article class="product-detail"><h1>'+esc(item.title)+'</h1><p class="price" id="product-price">'+toman(shownPrice)+'</p><p>'+esc(item.description)+'</p>'+gallery+publicChoices+local+'</article>',localCheckout):null;
  }
  const f=filters;
  const recentUnfiltered=!f.q&&f.sort==='recent'&&f.min===null&&f.max===null&&f.category===null;

@@ -27,6 +27,7 @@ function selection(){
 }
 function renderChoice(){
  if(!form)return;
+ if(choice)choice.disabled=false;
  document.querySelector('#product-price').textContent=price(selection().expectedCashIrr);
  stockNote.textContent=hasStock()?'موجود':choice?'این گزینه فعلاً ناموجود است.':'این کالا فعلاً ناموجود است.';
  alternatives.replaceChildren();

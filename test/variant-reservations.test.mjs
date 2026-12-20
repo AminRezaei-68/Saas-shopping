@@ -72,6 +72,8 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
  assert.equal((await activate(hidden.id)).status,409);
  const view=await request(productUrl);assert.equal(view.status,200);
  const html=await view.text();assert.match(html,/رنگ اول/);assert.match(html,/رنگ دوم/);assert.doesNotMatch(html,/رنگ پنهان/);
+ assert.match(html,/<p id="variant-availability" role="status">موجود<\/p>/);
+ assert.match(html,/<button id="cart-add" type="submit" disabled>/);
  const guest=token(),checkout='/api/local-checkout/test-variant-shop',product='demo-variant';
  const auth=(key)=>({'X-Guest-Token':guest,'Idempotency-Key':key});
  const one=(sku,amount,key=randomUUID())=>request(checkout+'/products/'+product,'POST',{skuId:sku,quantity:1,expectedCashIrr:amount},null,auth(key));
@@ -139,6 +141,8 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await page.goto(origin+productUrl);
   await page.getByLabel('انتخاب رنگ یا مدل',{exact:true}).selectOption(second.id);
   await page.getByText('این گزینه فعلاً ناموجود است.',{exact:true}).waitFor();
+  assert.match(await page.locator('#choice-sku option:checked').textContent(),/رنگ دوم.*ناموجود/);
+  assert.equal(await page.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).isDisabled(),true);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   // A second buyer adds both choices; another hold then takes the last second variant.
   const replenished=await request(prefix+'/skus/'+second.id+'/adjustments','POST',{delta:1,reason:'نمونهٔ تغییر موجودی پس از افزودن به سبد'},owner,{'Idempotency-Key':randomUUID()});
@@ -228,6 +232,13 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await admin.query('UPDATE commerce.skus SET active=false WHERE id=$1',[offer.sku]);
   assert.equal((await priceBuyer.goto(origin+firstUrl)).status(),200);
   assert.equal(await foundPrice.textContent(),'۱٬۵۵۰٫۵ تومان');
+  const noScript=await browser.newPage({javaScriptEnabled:false,viewport:{width:360,height:800}});
+  try{
+   assert.equal((await noScript.goto(origin+productUrl)).status(),200);
+   assert.equal(await noScript.locator('#product-price').textContent(),'۱٬۵۵۰٫۵ تومان');
+   assert.equal(await noScript.locator('#variant-availability').textContent(),'این کالا فعلاً ناموجود است.');
+   assert.equal(await noScript.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).isDisabled(),true);
+  }finally{await noScript.close();}
   await priceBuyer.goto(origin+filteredPath);
   await priceBuyer.getByText('کالایی برای نمایش پیدا نشد.',{exact:true}).waitFor();
   const afterDeactivation=(await admin.query('SELECT receipt FROM commerce.local_cart_receipts WHERE id=$1',[receipt.id])).rows[0].receipt;
