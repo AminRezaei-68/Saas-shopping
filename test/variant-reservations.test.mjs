@@ -149,7 +149,34 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await selectNext.selectOption(offer.sku);await addNext.click();
   await selectNext.selectOption(second.id);await addNext.click();
   assert.equal((await one(second.id,'15505')).status,201);
-  await admin.query('UPDATE commerce.skus SET cash_irr=11000 WHERE id=$1',[offer.sku]);
+
+  const pricePath=prefix+'/skus/'+offer.sku+'/price';
+  const originalPrice=(await (await request(base,'GET',undefined,owner)).json()).find(x=>x.id===offer.sku);
+  assert.equal(originalPrice.cash_irr,'10000');
+  const initialRevision=originalPrice.priceRevision;
+  assert.ok(initialRevision);
+  assert.equal((await (await request(base,'GET',undefined,sales)).json()).find(x=>x.id===offer.sku).priceRevision,null);
+  assert.equal((await request(pricePath,'POST',{cashIrr:'10900',expected:initialRevision},sales)).status,404);
+  assert.equal((await request(pricePath.replace(store,randomUUID()),'POST',{cashIrr:'10900',expected:initialRevision},owner)).status,404);
+  await assert.rejects(runtime.query('UPDATE commerce.skus SET cash_irr=1 WHERE id=$1',[offer.sku]),{code:'42501'});
+  const race=await Promise.all(['10500','10800'].map(cashIrr=>request(pricePath,'POST',{cashIrr,expected:initialRevision},owner)));
+  assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);
+  await page.goto(origin+'/seller');
+  const publishedPanel=page.locator('#offers > li > details > summary').filter({hasText:'کالای دونوعی'});
+  await publishedPanel.click({timeout:8000});
+  assert.match(await publishedPanel.textContent(),/منتشرشده/);
+  await publishedPanel.locator('..').getByText('گونه‌ها و قیمت‌ها',{exact:true}).click();
+  const editPrice=page.getByText('ویرایش قیمت رنگ اول',{exact:true});
+  await editPrice.click();
+  const editor=editPrice.locator('..');
+  await editor.getByLabel('قیمت جدید به تومان',{exact:true}).fill('۱٬۱۰۰');
+  await editor.getByRole('button',{name:'ذخیرهٔ قیمت',exact:true}).click();
+  await editor.getByText('قیمت جدید ذخیره شد.',{exact:true}).waitFor();
+  const originalCart=(await admin.query('SELECT receipt FROM commerce.local_cart_receipts WHERE id=$1',[receipt.id])).rows[0].receipt;
+  assert.equal(originalCart.totalIrr,'25505');assert.equal(originalCart.expiresAt,receipt.expiresAt);
+  const changes=(await admin.query('SELECT previous_cash_irr::text,cash_irr::text FROM commerce.sku_price_history WHERE sku_id=$1 ORDER BY created_at',[offer.sku])).rows;
+  assert.equal(changes.length,2);assert.equal(changes[0].previous_cash_irr,'10000');assert.equal(changes[1].cash_irr,'11000');
+
   await next.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
   const review=next.locator('#cart-review-lines'),payNext=next.getByRole('button',{name:'پرداخت',exact:true});
   await review.getByText('کالای دونوعی • رنگ دوم • برای تعداد انتخاب‌شده موجود نیست.',{exact:true}).waitFor();

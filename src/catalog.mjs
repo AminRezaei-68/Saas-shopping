@@ -1,4 +1,5 @@
 import { shippingCities } from './shipping-cities.mjs';
+import { uuid } from './security.mjs';
 import { randomUUID } from 'node:crypto';
 import { transaction } from './db.mjs';
 import { isTheme } from './themes.mjs';
@@ -65,12 +66,27 @@ export async function listVariants(pool,scope,id){
    SELECT k.id,k.code,k.label,k.cash_irr,k.active,b.on_hand,b.on_hand AS "stock",b.reserved AS "reservedStock",b.on_hand-b.reserved AS "availableStock",
     commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager','inventory']) AS "canAdjustStock",
     commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager']) AS "canSetPackageWeight",
-    w.weight_g AS "packageWeightGrams",w.revision AS "packageWeightRevision"
-   FROM commerce.skus k JOIN commerce.stock_balances b
+    w.weight_g AS "packageWeightGrams",w.revision AS "packageWeightRevision",
+    CASE WHEN k.active AND o.state='published' AND commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager'])
+     THEN k.price_revision END AS "priceRevision"
+   FROM commerce.skus k JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
+   JOIN commerce.stock_balances b
     ON b.tenant_id=k.tenant_id AND b.store_id=k.store_id AND b.sku_id=k.id
    LEFT JOIN commerce.local_sku_package_weights w ON w.tenant_id=k.tenant_id AND w.store_id=k.store_id AND w.sku_id=k.id
    WHERE k.tenant_id=$1 AND k.store_id=$2 AND k.offer_id=$3 ORDER BY k.active DESC,k.code,k.id LIMIT 20
   `,keys)).rows;
+ });
+}
+export function saveSkuPrice(pool,scope,input){
+ if(!input||Object.keys(input).length!==2||!uuid(input.expected)||!validPrice(input.cashIrr))fail(422,'invalid');
+ return transaction(pool,scope,async(c)=>{
+  const {rows:[{result}]}=await c.query('SELECT commerce.change_sku_price($1,$2,$3,$4,$5) AS result',
+   [scope.tenant,scope.store,scope.sku,input.expected,input.cashIrr]);
+  const {code,...saved}=result;
+  if(code==='missing')fail(404,'missing');
+  if(code==='price_revision_changed')fail(409,code);
+  if(code!=='ok')fail(422,'invalid');
+  return saved;
  });
 }
 export async function addDraftVariant(pool,scope,id,v){
