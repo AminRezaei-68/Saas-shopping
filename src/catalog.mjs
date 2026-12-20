@@ -153,14 +153,14 @@ function cartPanel(slug,stage,shipping,coverage){
  const cities=coverage?.length?`<label for="shipping-city">شهر تحویل</label><select id="shipping-city" data-covered="${esc(coverage.join(','))}"><option value="">انتخاب شهر</option>${Object.entries(shippingCities).map(([v,label])=>`<option value="${v}">${label}</option>`).join('')}<option value="other">سایر شهرها</option></select><p id="shipping-city-note" role="status"></p>`:'';
  const delivery=shipping.length?`<label for="shipping-method">روش تحویل</label><select id="shipping-method"><option value="">انتخاب روش تحویل</option>${shipping.map(x=>`<option value="${esc(x.method)}" data-cash="${esc(x.cash_irr)}" data-base="${esc(x.cash_irr)}" data-weighted="${x.weight_per_kg_irr?'yes':''}" data-eta-min="${esc(x.eta_min_days??'')}" data-eta-max="${esc(x.eta_max_days??'')}" data-free-above="${esc(x.free_above_irr??'')}" data-rates="${esc(JSON.stringify(x.city_rates))}">${names[x.method]}${x.coverage||x.weight_per_kg_irr?'':' • '+(x.cash_irr==='0'?'رایگان':toman(x.cash_irr))}</option>`).join('')}</select>`:'';
  return `<section class="local-cart" data-local-cart data-stage="${stage}" data-shop="${esc(slug)}"${pay||cart||orders?'':' hidden'}>
- ${pay||cart?'<h1 id="cart-heading">'+(pay?'پرداخت':'سبد خرید')+'</h1>':''}
+ ${pay||cart?'<h1 id="cart-heading" tabindex="-1">'+(pay?'پرداخت':'سبد خرید')+'</h1>':''}
  <div class="buy-layout"${pay||cart?'':' hidden'}>
   <section class="buy-card" aria-label="کالاهای سبد"><ul id="cart-lines"></ul><a href="${pay?base+'/cart':base}">${pay?'بازگشت به سبد خرید':'ادامهٔ خرید'}</a></section>
-  <aside class="buy-card buy-summary"><h2>خلاصهٔ سفارش</h2><p id="cart-total"></p>
+  <aside class="buy-card buy-summary"><h2>خلاصهٔ سفارش</h2><p id="cart-total" role="status" aria-atomic="true"></p>
    ${cart?cities+delivery:''}<p id="shipping-cost" role="status"></p><p id="shipping-free-note" role="status" hidden></p><p id="shipping-total"></p><p id="shipping-eta" role="status" hidden></p>
    ${cart?'<button id="cart-pay" type="button" disabled>پرداخت</button>':''}
    ${pay?'<p class="preview-note">پرداخت واقعی در نسخهٔ آزمایشی فعال نیست.</p>':''}
-   <p id="checkout-timer" hidden></p><p id="cart-result" role="status"></p>
+   <p id="checkout-timer" role="timer" aria-live="off" hidden></p><p id="cart-result" role="status"></p>
    <button id="cart-reserve" type="button" hidden disabled>تلاش دوباره</button>
    <section id="cart-recovery" hidden aria-labelledby="cart-recovery-title"><h3 id="cart-recovery-title">این کالاها در دسترس نیستند</h3>
     <ul id="cart-excluded"></ul><p id="cart-recovery-note"></p><button id="cart-available" type="button" hidden>پرداخت فقط برای اقلام موجود</button></section>

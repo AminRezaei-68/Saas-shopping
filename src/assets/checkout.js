@@ -365,38 +365,48 @@ if(cart){
  }
  function render(){
   if(stage==='cart'&&!state.hold){availability();refreshSelectedQuote();}
+  const focused=document.activeElement;
+  const previousAction=lines.contains(focused)?focused?.dataset.cartAction:null;
+  const previousLine=previousAction?focused.closest('li')?.dataset.cartLine:null;
   lines.replaceChildren();
   let sum=0n;
   for(const item of state.items){
    const li=document.createElement('li'), remove=document.createElement('button');
-   li.className='cart-item';
+   li.className='cart-item';li.dataset.cartLine=lineKey(item);
    const title=document.createElement('strong'), linePrice=document.createElement('span'), controls=document.createElement('div');
    title.textContent=item.title;linePrice.textContent='قیمت واحد: '+price(item.expectedCashIrr)+' • جمع: '+price(BigInt(item.expectedCashIrr)*BigInt(item.quantity));
    li.append(title,linePrice);controls.className='cart-quantity';
    const count=document.createElement('span');count.textContent=fmt.format(item.quantity);count.setAttribute('aria-label','تعداد: '+count.textContent);
    if(stage==='cart')for(const [delta,sign,label] of [[-1,'−','کاهش تعداد'],[1,'+','افزایش تعداد']]){
     const step=document.createElement('button');step.type='button';step.className='secondary';step.textContent=sign;
-    step.setAttribute('aria-label',label+' '+item.title);step.disabled=busy||!!state.hold||item.quantity+delta<1||item.quantity+delta>10;
+    step.dataset.cartAction=delta===-1?'decrease':'increase';step.setAttribute('aria-label',label+' '+item.title);step.disabled=busy||!!state.hold||item.quantity+delta<1||item.quantity+delta>10;
     step.addEventListener('click',()=>{
      if(step.disabled)return;
-     const index=[...lines.children].indexOf(li);
      item.quantity+=delta;state.key=null;resetOrder();clearRecovery();status.textContent='';render();persist();
-     const row=lines.children[index], target=row?.querySelector(delta===-1?'button:first-child':'button:nth-of-type(2)');
-     if(target&&!target.disabled)target.focus();else row?.querySelector('button:not(:disabled)')?.focus();
     });
     if(delta===-1)controls.append(step,count);else controls.append(step);
    }
    if(stage==='cart')li.append(controls);else li.append('تعداد: '+fmt.format(item.quantity));
-   remove.type='button';remove.textContent='حذف';remove.setAttribute('aria-label','حذف '+item.title+' از سبد');remove.disabled=busy||Boolean(state.hold);
+   remove.type='button';remove.dataset.cartAction='remove';remove.textContent='حذف';remove.setAttribute('aria-label','حذف '+item.title+' از سبد');remove.disabled=busy||Boolean(state.hold);
    remove.addEventListener('click',()=>{
     if(busy||state.hold)return;
-    state.items=state.items.filter(x=>lineKey(x)!==lineKey(item));state.key=null;resetOrder();clearRecovery();status.textContent='';render();persist();
+    const at=state.items.indexOf(item);
+    state.items=state.items.filter(x=>lineKey(x)!==lineKey(item));state.key=null;resetOrder();clearRecovery();
+    status.textContent=item.title+' از سبد خرید حذف شد.';render();persist();
+    const next=lines.children[Math.min(at,lines.children.length-1)]?.querySelector('button[data-cart-action="remove"]')??lines.parentElement.querySelector('a');
+    next?.focus();
    });
    if(stage==='cart'){remove.className='secondary';controls.append(remove);}lines.append(li);sum+=BigInt(item.expectedCashIrr)*BigInt(item.quantity);
   }
   const units=state.items.reduce((n,x)=>n+x.quantity,0);
   cartCount.hidden=!units;cartCount.textContent=fmt.format(units);
-  total.textContent=state.items.length?'جمع کالاها: '+price(sum):'سبد خرید خالی است.';
+  const totalText=state.items.length?'جمع کالاها: '+price(sum):'سبد خرید خالی است.';
+  if(total.textContent!==totalText)total.textContent=totalText;
+  if(previousLine&&previousAction){
+   const row=[...lines.children].find(x=>x.dataset.cartLine===previousLine);
+   const actions=[...(row?.querySelectorAll('button:not(:disabled)')??[])];
+   (actions.find(x=>x.dataset.cartAction===previousAction)??actions[0])?.focus({preventScroll:true});
+  }
   reserve.hidden=!inCheckout||!retryCheckout||Boolean(state.hold)||Boolean(subset);
   reserve.disabled=reserve.hidden||busy||!state.items.length;
   const shipping=state.hold?state.hold.shipping:state.shipping;
@@ -541,6 +551,8 @@ if(cart){
  if(inCheckout){
   let intent;
   try{intent=JSON.parse(sessionStorage.getItem(intentKey)??'null');sessionStorage.removeItem(intentKey);}catch{}
-  if(intent&&state.key&&intent.key===state.key&&intent.until>Date.now())void reserveCart();
+  if(intent&&state.key&&intent.key===state.key&&intent.until>Date.now()){
+   document.querySelector('#cart-heading')?.focus();void reserveCart();
+  }
  }
 }
