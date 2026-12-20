@@ -56,6 +56,22 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const variantsPath=api+'/'+id+'/variants';
  assert.equal((await (await r(variantsPath,'GET',cookie)).json())[0].barcode,'000123456');
  assert.equal((await r(variantsPath,'GET',foreignCookie)).status,404);
+ const barcodePath='/api/tenants/'+a+'/stores/'+store+'/skus/'+sku+'/barcode';
+ const patchBarcode=(expected,barcode,who=cookie)=>r(barcodePath,'POST',who,{expected,barcode});
+ assert.equal((await patchBarcode('000123456','000123457',null)).status,401);
+ assert.equal((await patchBarcode('000123456','000123457',foreignCookie)).status,404);
+ assert.equal((await patchBarcode('000123456','000123457',staffCookie)).status,404);
+ const changed=await patchBarcode('000123456','۰۰۰۱۲۳۴۵۷',editorCookie);
+ assert.equal(changed.status,200);
+ assert.deepEqual(await changed.json(),{barcode:'000123457',changed:true});
+ const staleBarcode=await patchBarcode('000123456','000123458');
+ assert.equal(staleBarcode.status,409);assert.equal((await staleBarcode.json()).code,'barcode_changed');
+ assert.deepEqual(await (await patchBarcode('000123457',null)).json(),{barcode:null,changed:true});
+ assert.equal((await patchBarcode(null,'000123456')).status,200);
+ const barcodeRace=await Promise.all([patchBarcode('000123456','000123460'),patchBarcode('000123456','000123461')]);
+ assert.deepEqual(barcodeRace.map(x=>x.status).sort(),[200,409]);
+ const currentBarcode=(await barcodeRace.find(x=>x.status===200).json()).barcode;
+ assert.equal((await patchBarcode(currentBarcode,'000123456')).status,200);
  const duplicateBarcode=await r(api,'POST',cookie,{...product,slug:'another-sku',sku:'TEA-TWO',barcode:'000123456'});
  assert.equal(duplicateBarcode.status,409);assert.equal((await duplicateBarcode.json()).code,'barcode_conflict');
  assert.equal((await (await r(api,'GET',cookie)).json()).some(x=>x.slug==='another-sku'),false);
@@ -120,6 +136,7 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const source=await list.text();
  assert.match(source,/lang="fa"/);assert.match(source,/۱٬۷۰۰٬۰۰۰٫۵ تومان/);assert.match(source,/tea-maker/);assert.doesNotMatch(source,/<نمونه>|<em>/);
  assert.equal((await r('/shop/test-catalog-b/products/tea-maker')).status,404);
+ assert.equal((await patchBarcode('000123456','000123459')).status,404);
  const publicView=await r('/shop/test-catalog/products/tea-maker');
  assert.equal(publicView.status,200);assert.doesNotMatch(await publicView.text(),/000123456/);
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
@@ -177,6 +194,13 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByRole('button',{name:'افزودن گونهٔ غیرفعال',exact:true}).click();
    await page.getByText('گونهٔ غیرفعال ذخیره شد.',{exact:true}).waitFor();
    await page.locator('bdi').filter({hasText:/^00099$/}).waitFor();
+   const barcodeEditor=page.getByText('ویرایش بارکد رنگ دوم',{exact:true});
+   await barcodeEditor.click();
+   const barcodeForm=barcodeEditor.locator('..');
+   await barcodeForm.getByLabel('بارکد مدل (اختیاری)',{exact:true}).fill('۰۰۰۹۸');
+   await barcodeForm.getByRole('button',{name:'ذخیرهٔ بارکد',exact:true}).click();
+   await barcodeForm.getByText('بارکد ذخیره شد.',{exact:true}).waitFor();
+   await page.locator('bdi').filter({hasText:/^00098$/}).waitFor();
    await page.getByText(/رنگ دوم.*BR-002.*۳٬۰۰۰٫۵ تومان.*غیرفعال در ویترین/).waitFor();
    const stockButton=page.getByText('مدیریت موجودی رنگ دوم',{exact:true}),stockPanel=stockButton.locator('..');
    await stockButton.click();

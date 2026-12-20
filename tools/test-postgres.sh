@@ -61,6 +61,8 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  barcode_before="$(psql -XAtqc "$barcode_query" commerce)"
  barcode_after="$(psql -XAtqc "$barcode_query" commerce_restore)"
  [[ "$barcode_before" == "$barcode_after" ]]
+ [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.change_draft_barcode(uuid,uuid,uuid,text,text)'::regprocedure" commerce_restore)" == commerce_barcode_editor ]]
+ [[ "$(psql -XAtqc "SELECT has_column_privilege('commerce_runtime','commerce.skus','barcode','UPDATE')" commerce_restore)" == f ]]
  [[ -n "${1:-}" || "$barcode_after" != '[]' ]]
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.revoke_disabled_identity_sessions()'::regprocedure" commerce_restore)" == commerce_session_revoker ]]
  [[ "$(psql -XAtqc "SELECT count(*) FROM pg_trigger WHERE tgrelid='commerce.identities'::regclass AND tgname='revoke_disabled_identity_sessions' AND tgenabled='O'" commerce_restore)" == 1 ]]

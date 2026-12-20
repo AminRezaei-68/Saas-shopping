@@ -1006,6 +1006,28 @@ function addSkuPrice(parent,path,sku,describe,onChanged){
  });
 }
 
+function addBarcodeEditor(row,path,sku,refreshLabel){
+ const group=document.createElement('details'),title=document.createElement('summary');
+ const form=document.createElement('form'),label=document.createElement('label'),input=document.createElement('input');
+ const save=document.createElement('button'),feedback=document.createElement('p');
+ title.textContent='ویرایش بارکد '+sku.label;
+ input.id='edit-barcode-'+sku.id;label.htmlFor=input.id;label.textContent='بارکد مدل (اختیاری)';
+ input.inputMode='numeric';input.dir='ltr';input.autocomplete='off';input.maxLength=24;input.value=sku.barcode??'';
+ save.type='submit';save.textContent='ذخیرهٔ بارکد';feedback.setAttribute('role','status');
+ form.append(label,input,save,feedback);group.append(title,form);row.append(group);
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();if(save.disabled)return;
+  input.readOnly=true;save.disabled=true;feedback.textContent='';
+  try{
+   const next=await request(path,'POST',{expected:sku.barcode??null,barcode:input.value});
+   if(!group.isConnected)return;
+   sku.barcode=next.barcode;input.value=sku.barcode??'';refreshLabel();
+   feedback.textContent=next.changed?'بارکد ذخیره شد.':'بارکد تغییری نکرد.';
+  }catch(e){if(group.isConnected)feedback.textContent=e.message;}
+  finally{input.readOnly=false;save.disabled=false;}
+ });
+}
+
 function addVariantPanel(parent,api,offer,prefix){
  const panel=document.createElement('details'),heading=document.createElement('summary'),rows=document.createElement('ul'),status=document.createElement('p');
  heading.textContent='گونه‌ها و قیمت‌ها';status.setAttribute('role','status');
@@ -1022,9 +1044,12 @@ function addVariantPanel(parent,api,offer,prefix){
     description.textContent=x.label+' • '+x.code+' • '+fa.format(price/10n)+(remainder?'٫'+fa.format(remainder):'')+' تومان • '+'فیزیکی '+fa.format(x.stock)+'، رزروشده '+fa.format(x.reservedStock)+'، قابل فروش '+fa.format(x.availableStock)+' • '+(x.active?'فعال':'غیرفعال در ویترین');
    }
    describe();row.append(description);
-   if(x.barcode){
-    const identifier=document.createElement('bdi');identifier.dir='ltr';identifier.textContent=x.barcode;
+   if(x.barcode||x.canEditBarcode){
+    const identifier=document.createElement('bdi');identifier.dir='ltr';
     const barcodeLine=document.createElement('p');barcodeLine.append('بارکد: ',identifier);row.append(barcodeLine);
+    const refreshBarcode=()=>{identifier.textContent=x.barcode??'';barcodeLine.hidden=!x.barcode;};
+    refreshBarcode();
+    if(x.canEditBarcode)addBarcodeEditor(row,prefix+'/skus/'+x.id+'/barcode',x,refreshBarcode);
    }
    if(x.canAdjustStock)addStockControls(row,prefix+'/skus/'+x.id+'/adjustments',x,describe);
    if(x.canSetPackageWeight)addPackageWeight(row,prefix+'/skus/'+x.id+'/package-weight',x,refresh);

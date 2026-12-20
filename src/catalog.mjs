@@ -81,6 +81,7 @@ export async function listVariants(pool,scope,id){
   return (await c.query(`
    SELECT k.id,k.code,k.label,k.cash_irr,k.active,k.barcode,b.on_hand,b.on_hand AS "stock",b.reserved AS "reservedStock",b.on_hand-b.reserved AS "availableStock",
     commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager','inventory']) AS "canAdjustStock",
+    (o.state='draft' AND commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager','content'])) AS "canEditBarcode",
     commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager']) AS "canSetPackageWeight",
     w.weight_g AS "packageWeightGrams",w.revision AS "packageWeightRevision",
     commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager']) AS "canViewPriceHistory",
@@ -141,8 +142,24 @@ export async function addDraftVariant(pool,scope,id,v){
    `,[...keys,sku,v.sku.trim(),v.variant.trim(),v.cashIrr,barcode])).rows[0];
    await c.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id) VALUES($1,$2,$3)',[scope.tenant,scope.store,sku]);
    const {stock,weight}=(await c.query("SELECT commerce.can_access($1,$2,ARRAY['owner','manager','inventory']) AS stock,commerce.can_access($1,$2,ARRAY['owner','manager']) AS weight",[scope.tenant,scope.store])).rows[0];
-   return {...row,on_hand:0,stock:0,reservedStock:0,availableStock:0,canAdjustStock:stock,canSetPackageWeight:weight,packageWeightGrams:null,packageWeightRevision:null};
+   return {...row,on_hand:0,stock:0,reservedStock:0,availableStock:0,canEditBarcode:true,canAdjustStock:stock,canSetPackageWeight:weight,packageWeightGrams:null,packageWeightRevision:null};
   }catch(e){if(e.code==='23505')fail(409,catalogConflict(e));if(e.code==='42501'||e.code==='23503')fail(404,'missing');throw e;}
+ });
+}
+export async function updateDraftBarcode(pool,scope,input){
+ if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==2||
+    !Object.hasOwn(input,'expected')||!Object.hasOwn(input,'barcode'))fail(422,'invalid');
+ const expected=productBarcode(input.expected),barcode=productBarcode(input.barcode);
+ return transaction(pool,scope,async(c)=>{
+  try{
+   const result=(await c.query('SELECT commerce.change_draft_barcode($1,$2,$3,$4,$5) AS value',
+    [scope.tenant,scope.store,scope.sku,expected,barcode])).rows[0].value;
+   const {code,...saved}=result;
+   if(code==='missing')fail(404,code);
+   if(code==='barcode_changed')fail(409,code);
+   if(code!=='ok')fail(422,'barcode_invalid');
+   return saved;
+  }catch(error){if(error.code==='23505')fail(409,catalogConflict(error));throw error;}
  });
 }
 export async function activateDraftVariant(pool,scope,offer,sku){
