@@ -248,11 +248,17 @@ if(cart){
  const receiptActions=document.createElement('div'), closeReceipt=document.createElement('button'), printReceipt=document.createElement('button');
  receiptDialog.id='local-order-receipt';receiptDialog.setAttribute('aria-labelledby','local-order-receipt-title');
  receiptHeading.id='local-order-receipt-title';receiptHeading.textContent='پیش‌فاکتور سفارش';
- closeReceipt.type=printReceipt.type='button';closeReceipt.textContent='بستن';printReceipt.textContent='چاپ پیش‌فاکتور';
+ closeReceipt.type=printReceipt.type='button';closeReceipt.autofocus=true;closeReceipt.textContent='بستن';printReceipt.textContent='چاپ پیش‌فاکتور';
  receiptActions.className='receipt-actions';receiptActions.append(printReceipt,closeReceipt);
  receiptDialog.append(receiptHeading,receiptBody,receiptActions);document.body.append(receiptDialog);
  closeReceipt.addEventListener('click',()=>receiptDialog.close());
- receiptDialog.addEventListener('close',()=>receiptBody.replaceChildren());
+ let receiptTrigger=null;
+ receiptDialog.addEventListener('close',()=>{
+  receiptBody.replaceChildren();
+  const target=receiptTrigger?.isConnected?receiptTrigger:refresh;
+  receiptTrigger=null;
+  if(target&&!target.disabled)target.focus();
+ });
  printReceipt.addEventListener('click',()=>{if(receiptDialog.open)window.print();});
  const ordersUrl='/api/local-checkout/'+encodeURIComponent(shop)+'/orders';
  async function readHistory(){
@@ -295,7 +301,7 @@ if(cart){
    const row=(await readHistory()).find(x=>x.id===id);
    if(!button.isConnected||receiptDialog.open)return;
    if(!row)throw new Error('receipt unavailable');
-   receiptBody.replaceChildren(...buildReceipt(row));receiptDialog.showModal();
+   receiptBody.replaceChildren(...buildReceipt(row));receiptTrigger=button;receiptDialog.showModal();
   }catch{feedback.textContent='رسید فعلاً در دسترس نیست. دوباره تلاش کن.';}
   finally{button.disabled=false;}
  }

@@ -119,13 +119,26 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
 
   await buyer.getByRole('link',{name:'مشاهدهٔ سفارش',exact:true}).click();
   await buyer.locator('#guest-history-list summary').first().click();
-  await buyer.getByRole('button',{name:'مشاهدهٔ پیش‌فاکتور',exact:true}).click();
+  const openReceipt=buyer.getByRole('button',{name:'مشاهدهٔ پیش‌فاکتور',exact:true});
+  await openReceipt.focus();
+  await buyer.keyboard.press('Enter');
   const receipt=buyer.getByRole('dialog',{name:'پیش‌فاکتور سفارش'});
   await receipt.waitFor();
+  assert.equal(await receipt.evaluate(x=>x.contains(document.activeElement)),true);
   assert.match(await receipt.textContent(),/هیچ مبلغی پرداخت نشده است/);
   assert.match(await receipt.textContent(),/۱٬۲۹۹٬۰۰۰ تومان/);
   assert.match(await receipt.textContent(),/آبی/);
   assert.doesNotMatch(await receipt.textContent(),/نیازمند بررسی|رد آزمایشی/);
+  await buyer.keyboard.press('Escape');
+  await receipt.waitFor({state:'hidden'});
+  await openReceipt.and(buyer.locator(':focus')).waitFor();
+  await buyer.keyboard.press('Enter');
+  await receipt.waitFor();
+  await receipt.getByRole('button',{name:'بستن',exact:true}).and(buyer.locator(':focus')).waitFor();
+  await buyer.keyboard.press('Enter');
+  await receipt.waitFor({state:'hidden'});
+  await openReceipt.and(buyer.locator(':focus')).waitFor();
+
 
   await stranger.goto(shop+'/orders');
   await stranger.getByText('هنوز سفارشی ثبت نکرده‌اید.',{exact:true}).waitFor();
