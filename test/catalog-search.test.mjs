@@ -97,4 +97,18 @@ test('public price filters and pagination show only published shop offers', {ski
 
   }finally{await browser.close();}
  }
+
+ // An offer without an active SKU cannot keep its leaf or parent visible.
+ await admin.query("UPDATE commerce.skus SET active=false WHERE store_id=$1 AND code IN ('FILTER-1','FILTER-2')",[one]);
+ const after=await(await fetch(path+'?cat=home')).text();
+ assert.deepEqual(list(after),[]);
+ assert.match(after,/دستهٔ در دسترس نیست/);
+ assert.doesNotMatch(after,/لوازم برقی آشپزخانه|لوازم جانبی دیجیتال/);
+ const foreign=await(await fetch(addr+'/shop/filter-shop-b')).text();
+ assert.match(foreign,/لوازم جانبی دیجیتال/);
+ await admin.query("UPDATE commerce.skus SET active=true WHERE store_id=$1 AND code='FILTER-2'",[one]);
+ const restored=await(await fetch(path+'?cat=home')).text();
+ assert.deepEqual(list(restored),[2]);
+ assert.match(restored,/لوازم برقی آشپزخانه/);
+ assert.doesNotMatch(restored,/دستهٔ در دسترس نیست/);
 });

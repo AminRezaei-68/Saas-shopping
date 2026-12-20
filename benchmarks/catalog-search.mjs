@@ -136,6 +136,45 @@ try{
  assert.deepEqual(after,before);
  console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:searchCategory,
   errors:0,p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300}));
+ if(process.env.COMMERCE_LOAD_CATEGORY_OPTIONS==='1'){
+  assert.ok(mixed,'Use the multi-variant fixture');
+  const raw=await readFile(new URL('../db/018_catalog_categories.sql',import.meta.url),'utf8');
+  const old=raw.slice(raw.indexOf('CREATE FUNCTION commerce.public_shop_categories'),raw.indexOf('CREATE FUNCTION commerce.public_catalog_page'))
+   .replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION');
+  const candidate=await readFile(new URL('../db/049_public_catalog_category_options.sql',import.meta.url),'utf8');
+  await admin.query(`INSERT INTO commerce.categories(id,slug,label)
+   SELECT gen_random_uuid(),'empty-'||i,'دستهٔ خالی '||i FROM generate_series(1,128) n(i)`);
+  await admin.query(`UPDATE commerce.offers SET category_id=(SELECT id FROM commerce.categories WHERE slug=
+   CASE slug WHEN 'own-20' THEN 'empty-1' WHEN 'own-1' THEN 'empty-2' ELSE 'empty-3' END)
+   WHERE slug IN ('own-20','own-1','other-only-1')`);
+  await admin.query(`UPDATE commerce.skus SET active=false
+   WHERE offer_id IN (SELECT id FROM commerce.offers WHERE slug='own-1')`);
+  const publicRows=()=>Promise.all(['benchmark-shop','benchmark-other','missing'].map(key=>
+   runtime.query('SELECT * FROM commerce.public_shop_categories($1)',[key]).then(x=>x.rows)));
+  const attrs=async()=> (await admin.query(`SELECT proowner,prosecdef,proacl::text,proconfig FROM pg_catalog.pg_proc
+   WHERE oid='commerce.public_shop_categories(text)'::regprocedure`)).rows[0];
+  const want=await publicRows(),auth=await attrs(),pair=[];
+  assert.ok(want[0].some(x=>x.slug==='home'));
+  assert.ok(want[0].every(x=>!x.slug.startsWith('empty-')));
+  assert.ok(want[1].some(x=>x.slug==='empty-3'));
+  assert.deepEqual(want[2],[]);
+  const urls=[url,url.replace(/\?.+$/,''),url.replace('benchmark-shop','benchmark-other'),url.replace('benchmark-shop','missing')];
+  const pages=()=>Promise.all(urls.map(async x=>{const r=await fetch(x);return [r.status,await r.text()];}));
+  const html=await pages();
+  for(const [name,sql] of [['original',old],['candidate',candidate],['candidate',candidate],['original',old]]){
+   await admin.query(sql);
+   assert.deepEqual(await attrs(),auth);
+   assert.deepEqual(await publicRows(),want);
+   assert.deepEqual(await pages(),html);
+   await search();
+   const t=[];
+   for(let wave=0;wave<rounds;wave++)t.push(...await Promise.all(Array.from({length:concurrency},()=>search())));
+   t.sort((a,b)=>a-b);
+   pair.push({name,requests:t.length,p95Ms:roundMs(t[Math.ceil(t.length*.95)-1])});
+  }
+  assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify({categoryOptions:pair,identicalSqlCases:want.length,identicalHttpCases:html.length}));
+ }
  if(process.env.COMMERCE_LOAD_METADATA_COMPARE==='1'){
   measuring=false;
   assert.ok(mixed,'Use the multi-variant fixture');
