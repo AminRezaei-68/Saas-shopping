@@ -153,6 +153,37 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
     });
     details.append(send);
    }
+   const decisionLabels={checked:'بررسی شد',changes_requested:'نیازمند اصلاح'};
+   if(Object.hasOwn(decisionLabels,x.reviewDecision)){
+    const result=document.createElement('p');
+    result.textContent='نتیجهٔ داخلی این نسخه: '+decisionLabels[x.reviewDecision]+'؛ مجوز انتشار نیست.';
+    details.append(result);
+   }
+   if(x.canDecideReview){
+    const actions=document.createElement('div');
+    for(const choice of ['checked','changes_requested']){
+     const action=document.createElement('button');action.type='button';action.className='secondary';action.textContent=decisionLabels[choice];
+     action.addEventListener('click',async()=>{
+      if(action.disabled||!current())return;
+      for(const button of actions.children)button.disabled=true;
+      try{
+       const result=await request(path+'/'+encodeURIComponent(x.id)+'/review-decision','POST',{decision:choice});
+       if(!current())return;
+       if(result.published!==false||result.contractCreated!==false||!Object.hasOwn(decisionLabels,result.decision))
+        throw new Error('نتیجهٔ معتبر نرسید.');
+       message.textContent='نتیجهٔ داخلی ثبت شد: '+decisionLabels[result.decision]+'؛ طرح منتشر نشده است.';
+       await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.skuId});
+      }catch(error){
+       if(!current())return;
+       message.textContent=error.message;
+       if(error.status===409)await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.skuId});
+       else for(const button of actions.children)button.disabled=false;
+      }
+     });
+     actions.append(action);
+    }
+    details.append(actions);
+   }
    const preview=document.createElement('button');preview.type='button';preview.className='secondary';
    preview.textContent='پیش‌نمایش کارت اقساط';
    preview.addEventListener('click',()=>{if(current())showInstallmentCard(x,title,toman,money);});

@@ -12,15 +12,16 @@ const exposed=fields();
 const draft=row=>({...row,status:'draft',published:false,contractCreated:false,moneyReceived:false});
 async function withStore(pool,scope,fn){
  return transaction(pool,scope,async(c)=>{
-  const {rows:[store]}=await c.query(`SELECT id FROM commerce.stores WHERE tenant_id=$1 AND id=$2
+  const {rows:[store]}=await c.query(`SELECT id,commerce.can_access(tenant_id,id,ARRAY['owner']) AS is_owner
+   FROM commerce.stores WHERE tenant_id=$1 AND id=$2
    AND commerce.can_access(tenant_id,id,ARRAY['owner','manager'])`,[scope.tenant,scope.store]);
   if(!store)stop(404,'missing');
-  return fn(c,[scope.tenant,scope.store]);
+  return fn(c,[scope.tenant,scope.store],store);
  });
 }
 
 export function sellerInstallmentDrafts(pool,scope){
- return withStore(pool,scope,async(c,args)=>{
+ return withStore(pool,scope,async(c,args,store)=>{
   const {rows:skus}=await c.query(`SELECT k.id,o.title,k.label,k.cash_irr::text AS "cashIrr",
    COALESCE((SELECT max(d.version) FROM commerce.local_installment_drafts d
      WHERE d.tenant_id=k.tenant_id AND d.store_id=k.store_id AND d.sku_id=k.id),0) AS version
@@ -31,16 +32,18 @@ export function sellerInstallmentDrafts(pool,scope){
    CASE WHEN k.active AND k.cash_irr>0 AND o.state<>'archived' THEN k.cash_irr::text END AS "currentCashIrr",
    NOT EXISTS(SELECT 1 FROM commerce.local_installment_drafts newer
     WHERE newer.tenant_id=d.tenant_id AND newer.store_id=d.store_id AND newer.sku_id=d.sku_id AND newer.version>d.version) AS latest,
-   r.submitted_at AS "reviewSubmittedAt"
+   r.submitted_at AS "reviewSubmittedAt",v.decision AS "reviewDecision",v.decided_at AS "reviewDecidedAt"
    FROM commerce.local_installment_drafts d
    LEFT JOIN commerce.skus k ON k.tenant_id=d.tenant_id AND k.store_id=d.store_id AND k.id=d.sku_id
    LEFT JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
    LEFT JOIN commerce.local_installment_review_submissions r ON r.tenant_id=d.tenant_id AND r.store_id=d.store_id AND r.draft_id=d.id
+   LEFT JOIN commerce.local_installment_review_decisions v ON v.tenant_id=d.tenant_id AND v.store_id=d.store_id AND v.draft_id=d.id
    WHERE d.tenant_id=$1 AND d.store_id=$2 ORDER BY d.created_at DESC,d.id LIMIT 25`,args);
   return {skus,drafts:rows.map(row=>{
    const priceState=row.currentCashIrr===null?'unavailable':row.currentCashIrr===row.cashIrr?'matches':'changed';
    const current=row.latest&&priceState==='matches';
    return draft({...row,priceState,canSubmitReview:current&&!row.reviewSubmittedAt,
+    canDecideReview:Boolean(store.is_owner&&current&&row.reviewSubmittedAt&&!row.reviewDecision),
     reviewState:row.reviewSubmittedAt?(!row.latest?'superseded':current?'submitted':'needs_update'):'not_submitted'});
   })};
  });
@@ -107,4 +110,31 @@ export async function submitInstallmentReview(pool,scope,draftId){
    return {id:key,reviewSubmittedAt:row.submitted_at,replayed:false,published:false,contractCreated:false};
   });
  }catch(e){if(e.code==='PC039')stop(409,'installment_review_stale');throw e;}
+}
+
+
+export async function decideInstallmentReview(pool,scope,draftId,input){
+ if(!uuid(draftId))stop(404,'missing');
+ try{
+  return await withStore(pool,scope,async(c,args,store)=>{
+   if(!store.is_owner)stop(404,'missing');
+   if(Object.keys(input).length!==1||!['checked','changes_requested'].includes(input.decision))stop(422,'invalid');
+   await c.query("SELECT pg_advisory_xact_lock(hashtext('local-installment-draft'),hashtext($1::text))",[scope.store]);
+   const id=draftId.toLowerCase(),all=[...args,id];
+   const {rows:[exists]}=await c.query(`SELECT draft_id FROM commerce.local_installment_review_submissions
+    WHERE tenant_id=$1 AND store_id=$2 AND draft_id=$3`,all);
+   if(!exists)stop(404,'missing');
+   const {rows:[previous]}=await c.query(`SELECT decision,decided_at FROM commerce.local_installment_review_decisions
+    WHERE tenant_id=$1 AND store_id=$2 AND draft_id=$3`,all);
+   if(previous){
+    if(previous.decision!==input.decision)stop(409,'installment_review_decided');
+    return {id,decision:previous.decision,reviewDecidedAt:previous.decided_at,published:false,contractCreated:false,replayed:true};
+   }
+   const {rows:[saved]}=await c.query(`INSERT INTO commerce.local_installment_review_decisions(tenant_id,store_id,draft_id,decision,decided_by)
+    VALUES($1,$2,$3,$4,$5) RETURNING decision,decided_at`,[...all,input.decision,scope.actor]);
+   await c.query(`INSERT INTO commerce.audit_events(id,tenant_id,store_id,actor_id,kind,target_id)
+    VALUES($1,$2,$3,$4,$5,$6)`,[randomUUID(),...args,scope.actor,'installment.review.'+saved.decision,id]);
+   return {id,decision:saved.decision,reviewDecidedAt:saved.decided_at,published:false,contractCreated:false,replayed:false};
+  });
+ }catch(e){if(e.code==='PC040')stop(409,'installment_review_stale');throw e;}
 }

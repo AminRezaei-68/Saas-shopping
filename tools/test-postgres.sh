@@ -82,5 +82,10 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  installment_review_after="$(psql -XAtqc "$installment_review_query" commerce_restore)"
  [[ "$installment_review_before" == "$installment_review_after" && "$installment_review_before" != '[]' ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(draft_id) FROM commerce.local_installment_review_submissions' commerce_restore)" == 0 ]]
+ installment_decision_query="SELECT coalesce(jsonb_agg(jsonb_build_array(draft_id,decision,decided_at) ORDER BY draft_id)::text,'[]') FROM commerce.local_installment_review_decisions"
+ installment_decision_before="$(psql -XAtqc "$installment_decision_query" commerce)"
+ installment_decision_after="$(psql -XAtqc "$installment_decision_query" commerce_restore)"
+ [[ "$installment_decision_before" == "$installment_decision_after" && "$installment_decision_before" != '[]' ]]
+ [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(draft_id) FROM commerce.local_installment_review_decisions' commerce_restore)" == 0 ]]
  echo "PASS: local restore preserved tenant/offer/draft/review/movement/subscription/theme/cart/order/fulfillment/return counts ($after), active public theme and RLS denial"
 fi
