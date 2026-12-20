@@ -149,10 +149,18 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await selectNext.selectOption(offer.sku);await addNext.click();
   await selectNext.selectOption(second.id);await addNext.click();
   assert.equal((await one(second.id,'15505')).status,201);
+  await admin.query('UPDATE commerce.skus SET cash_irr=11000 WHERE id=$1',[offer.sku]);
   await next.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
-  await next.locator('#cart-review-lines').getByText('کالای دونوعی • رنگ دوم • برای تعداد انتخاب‌شده موجود نیست.',{exact:true}).waitFor();
+  const review=next.locator('#cart-review-lines'),payNext=next.getByRole('button',{name:'پرداخت',exact:true});
+  await review.getByText('کالای دونوعی • رنگ دوم • برای تعداد انتخاب‌شده موجود نیست.',{exact:true}).waitFor();
+  await review.getByText(/رنگ اول.*قیمت قبلی: ۱٬۰۰۰ تومان.*قیمت جدید: ۱٬۱۰۰ تومان/).waitFor();
+  assert.equal(await payNext.isDisabled(),true);
   assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:4,[hidden.id]:0});
-  await next.getByRole('button',{name:'پرداخت',exact:true}).click();
+  await review.getByRole('button',{name:/پذیرش قیمت جدید.*رنگ اول/}).click();
+  await review.getByText('کالای دونوعی • رنگ دوم • برای تعداد انتخاب‌شده موجود نیست.',{exact:true}).waitFor();
+  assert.equal(await next.locator('#cart-lines li').count(),2);
+  assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:4,[hidden.id]:0});
+  await payNext.click();
   await next.locator('#cart-excluded').getByText('کالای دونوعی • رنگ دوم — برای تعداد انتخاب‌شده موجود نیست',{exact:true}).waitFor();
   assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:4,[hidden.id]:0});
   assert.equal(await next.locator('#cart-lines li').count(),2);
@@ -162,8 +170,9 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   assert.deepEqual(await balances(),{[offer.sku]:3,[second.id]:4,[hidden.id]:0});
   await next.getByRole('button',{name:'ثبت سفارش',exact:true}).click();
   await next.locator('#cart-order-result').getByText(/پرداخت و ارسال غیرفعال است/).waitFor();
-  const subset=(await admin.query('SELECT item_snapshot FROM commerce.local_orders WHERE store_id=$1 ORDER BY created_at DESC LIMIT 1',[store])).rows[0].item_snapshot;
-  assert.deepEqual(subset.map(x=>x.title),['کالای دونوعی • رنگ اول']);
+  const subset=(await admin.query('SELECT item_snapshot,goods_subtotal_irr::text,payment_state FROM commerce.local_orders WHERE store_id=$1 ORDER BY created_at DESC LIMIT 1',[store])).rows[0];
+  assert.deepEqual(subset.item_snapshot.map(x=>x.title),['کالای دونوعی • رنگ اول']);
+  assert.equal(subset.goods_subtotal_irr,'11000');assert.equal(subset.payment_state,'disabled');
   const inventory=(await (await request(base,'GET',undefined,owner)).json()).find(x=>x.id===second.id);
   assert.equal(inventory.stock,4);assert.equal(inventory.reservedStock,4);assert.equal(inventory.availableStock,0);
  }
