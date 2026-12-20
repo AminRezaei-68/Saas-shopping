@@ -911,6 +911,28 @@ function renderOffers(items,prefix,choices){
   });
  }
 }
+function addSkuPriceHistory(parent,path,variant){
+ const details=document.createElement('details'),summary=document.createElement('summary');
+ const rows=document.createElement('ul'),status=document.createElement('p');
+ summary.textContent='سابقهٔ قیمت '+variant;status.setAttribute('role','status');
+ details.append(summary,status,rows);parent.append(details);
+ const amount=new Intl.NumberFormat('fa-IR');
+ const when=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'medium',timeStyle:'short'});
+ const toToman=net=>{const n=BigInt(net);return amount.format(n/10n)+(n%10n?'٫'+amount.format(n%10n):'')+' تومان';};
+ let revision=0;
+ details.addEventListener('toggle',async()=>{
+  const current=++revision;
+  if(!details.open)return;
+  rows.replaceChildren();status.textContent='در حال خواندن سابقهٔ قیمت…';
+  try{
+   const records=await request(path);
+   if(revision!==current||!details.open||!details.isConnected)return;
+   list(rows,records,x=>'از '+toToman(x.previousCashIrr)+' به '+toToman(x.cashIrr)+' • '+when.format(new Date(x.createdAt)));
+   status.textContent=records.length?'تا ۲۰ تغییر اخیر همان گونه':'هنوز تغییری ثبت نشده است.';
+  }catch(error){if(revision===current&&details.open&&details.isConnected)status.textContent=error.message;}
+ });
+}
+
 function addSkuPrice(parent,path,sku,describe){
  const details=document.createElement('details'),summary=document.createElement('summary'),form=document.createElement('form');
  const label=document.createElement('label'),input=document.createElement('input'),save=document.createElement('button');
@@ -957,6 +979,8 @@ function addVariantPanel(parent,api,offer,prefix){
    if(x.canAdjustStock)addStockControls(row,prefix+'/skus/'+x.id+'/adjustments',x,describe);
    if(x.canSetPackageWeight)addPackageWeight(row,prefix+'/skus/'+x.id+'/package-weight',x,refresh);
    if(x.priceRevision)addSkuPrice(row,prefix+'/skus/'+x.id+'/price',x,describe);
+   if(x.canViewPriceHistory)addSkuPriceHistory(row,prefix+'/skus/'+x.id+'/price',x.label);
+
 
    if(offer.revision&&!x.active){
     const activate=document.createElement('button');activate.type='button';activate.className='secondary';

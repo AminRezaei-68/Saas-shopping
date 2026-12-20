@@ -8,7 +8,7 @@ import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, ve
 import { activeAgreement, applications, apply, OnboardingError } from './onboarding.mjs';
 
 import { exportCatalog } from './catalog-export.mjs';
-import { css,themeCss,catalogCss,receiptCss,shoppingCss,catalogFilters,invalidCatalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,saveSkuPrice,addDraftVariant,activateDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
+import { css,themeCss,catalogCss,receiptCss,shoppingCss,catalogFilters,invalidCatalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,listSkuPriceHistory,saveSkuPrice,addDraftVariant,activateDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
 
 import { adjust, stockHistory, InventoryError } from './inventory.mjs';
 
@@ -490,13 +490,15 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     return reply(res,200,await saveLocalPackageWeight(pool,{actor,tenant:packageWeight[1],store:packageWeight[2],sku:packageWeight[3]},await body(req)));
    }
    const skuPrice=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/skus\/([^/]+)\/price$/.exec(path);
-   if(req.method==='POST'&&skuPrice){
+   if(skuPrice&&['GET','POST'].includes(req.method)){
     if(!skuPrice.slice(1).every(uuid))stop(404,'missing');
     if(!session)stop(401,'required');
     if(!quoteBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
     const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
     if(!actor)stop(401,'required');
-    return reply(res,200,await saveSkuPrice(pool,{actor,tenant:skuPrice[1],store:skuPrice[2],sku:skuPrice[3]},await body(req)));
+    const scope={actor,tenant:skuPrice[1],store:skuPrice[2],sku:skuPrice[3]};
+    if(req.method==='GET')return reply(res,200,await listSkuPriceHistory(pool,scope));
+    return reply(res,200,await saveSkuPrice(pool,scope,await body(req)));
    }
    const stock=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/skus\/([^/]+)\/adjustments$/.exec(path);
    if(stock && ['GET','POST'].includes(req.method)){

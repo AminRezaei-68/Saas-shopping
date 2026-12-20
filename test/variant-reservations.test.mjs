@@ -172,6 +172,21 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await editor.getByLabel('قیمت جدید به تومان',{exact:true}).fill('۱٬۱۰۰');
   await editor.getByRole('button',{name:'ذخیرهٔ قیمت',exact:true}).click();
   await editor.getByText('قیمت جدید ذخیره شد.',{exact:true}).waitFor();
+  assert.equal((await request(pricePath,'GET',undefined,sales)).status,404);
+  assert.equal((await request(pricePath.replace(store,randomUUID()),'GET',undefined,owner)).status,404);
+  assert.equal((await request(pricePath)).status,401);
+  assert.equal((await runtime.query('SELECT cash_irr FROM commerce.sku_price_history')).rowCount,0);
+  await assert.rejects(runtime.query('SELECT actor_id FROM commerce.sku_price_history'),{code:'42501'});
+  const audit=(await (await request(pricePath,'GET',undefined,owner)).json());
+  assert.equal(audit.length,2);
+  assert.deepEqual(Object.keys(audit[0]).sort(),['cashIrr','createdAt','previousCashIrr']);
+  assert.equal(audit[0].cashIrr,'11000');assert.equal(audit[1].previousCashIrr,'10000');
+  const priceHistory=page.getByText('سابقهٔ قیمت رنگ اول',{exact:true});
+  await priceHistory.click();
+  const renderedHistory=priceHistory.locator('..');
+  await renderedHistory.getByText(/به ۱٬۱۰۰ تومان/).waitFor();
+  await renderedHistory.getByText(/از ۱٬۰۰۰ تومان/).waitFor();
+
   const originalCart=(await admin.query('SELECT receipt FROM commerce.local_cart_receipts WHERE id=$1',[receipt.id])).rows[0].receipt;
   assert.equal(originalCart.totalIrr,'25505');assert.equal(originalCart.expiresAt,receipt.expiresAt);
   const changes=(await admin.query('SELECT previous_cash_irr::text,cash_irr::text FROM commerce.sku_price_history WHERE sku_id=$1 ORDER BY created_at',[offer.sku])).rows;

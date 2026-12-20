@@ -67,6 +67,7 @@ export async function listVariants(pool,scope,id){
     commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager','inventory']) AS "canAdjustStock",
     commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager']) AS "canSetPackageWeight",
     w.weight_g AS "packageWeightGrams",w.revision AS "packageWeightRevision",
+    commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager']) AS "canViewPriceHistory",
     CASE WHEN k.active AND o.state='published' AND commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager'])
      THEN k.price_revision END AS "priceRevision"
    FROM commerce.skus k JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
@@ -75,6 +76,17 @@ export async function listVariants(pool,scope,id){
    LEFT JOIN commerce.local_sku_package_weights w ON w.tenant_id=k.tenant_id AND w.store_id=k.store_id AND w.sku_id=k.id
    WHERE k.tenant_id=$1 AND k.store_id=$2 AND k.offer_id=$3 ORDER BY k.active DESC,k.code,k.id LIMIT 20
   `,keys)).rows;
+ });
+}
+export function listSkuPriceHistory(pool,scope){
+ return transaction(pool,scope,async(c)=>{
+  const args=[scope.tenant,scope.store,scope.sku];
+  const visible=await c.query(`SELECT 1 FROM commerce.skus WHERE tenant_id=$1 AND store_id=$2 AND id=$3
+   AND commerce.can_access(tenant_id,store_id,ARRAY['owner','manager'])`,args);
+  if(!visible.rowCount)fail(404,'missing');
+  return (await c.query(`SELECT previous_cash_irr::text AS "previousCashIrr",cash_irr::text AS "cashIrr",created_at AS "createdAt"
+   FROM commerce.sku_price_history WHERE tenant_id=$1 AND store_id=$2 AND sku_id=$3
+   ORDER BY created_at DESC,revision DESC LIMIT 20`,args)).rows;
  });
 }
 export function saveSkuPrice(pool,scope,input){
