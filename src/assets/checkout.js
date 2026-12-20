@@ -198,7 +198,8 @@ if(cart){
     if(!r.ok)throw new Error('return unavailable');
     const result=await r.json();
     area.hidden=!result.eligible;send.hidden=!result.eligible||!!result.request;
-    if(result.eligible)status.textContent=result.request?labels[result.request.status]:'ثبت درخواست به‌تنهایی کالا یا وجهی برنمی‌گرداند.';
+    if(result.eligible)status.textContent=result.request?.receivedAt?'دریافت آزمایشی مرجوعی ثبت شد؛ موجودی تغییر نکرده و وجهی برنگشته است.':
+     result.request?labels[result.request.status]:'ثبت درخواست به‌تنهایی کالا یا وجهی برنمی‌گرداند.';
    }catch{area.hidden=false;status.textContent='وضعیت مرجوعی فعلاً در دسترس نیست.';}
    finally{send.disabled=false;}
   }

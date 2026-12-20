@@ -315,7 +315,19 @@ async function loadReturns(prefix,view){
   for(const x of rows){
    const li=document.createElement('li'), id=document.createElement('bdi');
    id.dir='ltr';id.textContent=x.order_id;
-   li.append(labels[x.decision]??'در انتظار تصمیم',' • ',id);
+   li.append(x.received_at?'دریافت آزمایشی ثبت شد؛ بدون تغییر موجودی یا بازپرداخت':(labels[x.decision]??'در انتظار تصمیم'),' • ',id);
+   if(x.decision==='approved'&&!x.received_at){
+    const receive=document.createElement('button');
+    receive.type='button';receive.textContent='ثبت دریافت آزمایشی';
+    receive.addEventListener('click',async()=>{
+     receive.disabled=true;
+     try{
+      await request(path+'/'+x.id+'/received','POST',{});
+      if(view===viewCounter)await loadReturns(prefix,view);
+     }catch(error){if(view===viewCounter){by('returnsStatus').textContent=error.message;receive.disabled=false;}}
+    });
+    li.append(receive);
+   }
    if(!x.decision){
     const actions=document.createElement('div');
     for(const [choice,label] of [['approved','تأیید درخواست مرجوعی'],['declined','رد درخواست مرجوعی']]){

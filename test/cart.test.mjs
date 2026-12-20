@@ -170,6 +170,8 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal(Object.hasOwn(entry,'decided_by'),false);
   const decide=(cookie,decision)=>fetch(addr+returnsPath+'/'+entry.id+'/decide',{method:'POST',
    headers:{Origin:addr,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({decision})});
+  const receive=cookie=>fetch(addr+returnsPath+'/'+entry.id+'/received',{method:'POST',headers:{Origin:addr,Cookie:cookie}});
+  assert.equal((await receive(ownerCookie)).status,409);
   assert.equal((await decide(outsiderCookie,'approved')).status,404);
   assert.equal((await decide(salesCookie,'approved')).status,404);
   const decisions=await Promise.all([decide(ownerCookie,'approved'),decide(ownerCookie,'declined')]);
@@ -177,6 +179,24 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   const saved=await decisions.find(x=>x.ok).json();
   assert.deepEqual(await (await decide(ownerCookie,saved.decision)).json(),saved);
   assert.equal((await (await returnAs()).json()).request.status,saved.decision);
+  await orderTest.test('return receipt requires prior approval, stays private and never restocks or refunds',async()=>{
+   assert.equal((await receive(salesCookie)).status,404);
+   assert.equal((await receive(outsiderCookie)).status,404);
+   if(saved.decision==='declined'){
+    assert.equal((await receive(ownerCookie)).status,409);
+   }else{
+    const received=await Promise.all([receive(ownerCookie),receive(ownerCookie)]);
+    assert.deepEqual(received.map(x=>x.status).sort(),[200,201]);
+    const records=await Promise.all(received.map(x=>x.json()));
+    assert.equal(records[0].receivedAt,records[1].receivedAt);
+    assert.ok(records.every(x=>x.simulation&&x.stockChanged===false&&x.moneyRefunded===false));
+    const guestView=await (await returnAs()).json();
+    assert.equal(guestView.request.receivedAt,records[0].receivedAt);
+    assert.equal((await returnAs(token())).status,404);
+   }
+   assert.equal((await pool.query('SELECT return_id FROM commerce.local_return_receipts')).rowCount,0);
+  });
+
   assert.deepEqual(await pool.query('SELECT id FROM commerce.local_returns').then(x=>x.rows),[]);
   await assert.rejects(pool.query('SELECT decided_by FROM commerce.local_returns'),{code:'42501'});
   assert.deepEqual((await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE tenant_id=$1 ORDER BY sku_id',[a])).rows,beforeReturn);
@@ -488,6 +508,13 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.locator('#guest-history-list summary').first().click();
    await page.locator('#guest-history-list summary').first().click();
    await page.getByText('درخواست تأیید شد؛ کالا دریافت نشده و وجهی برنگشته است.',{exact:true}).waitFor();
+   await seller.getByRole('button',{name:'ثبت دریافت آزمایشی',exact:true}).click();
+   await seller.getByRole('button',{name:'ثبت دریافت آزمایشی',exact:true}).waitFor({state:'hidden'});
+   await page.locator('#guest-history-list summary').first().click();
+   await page.locator('#guest-history-list summary').first().click();
+   await page.getByText('دریافت آزمایشی مرجوعی ثبت شد؛ موجودی تغییر نکرده و وجهی برنگشته است.',{exact:true}).waitFor();
+   assert.deepEqual(await balances(),beforePrint);
+
    await page.getByRole('button',{name:'ارسال درخواست',exact:true}).click();
    await page.locator('#guest-history-list').getByText('در انتظار بررسی',{exact:false}).waitFor();
 
