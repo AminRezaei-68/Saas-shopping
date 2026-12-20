@@ -9,6 +9,7 @@ import { catalogAdmission } from '../src/catalog-admission.mjs';
 const general='SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)';
 const bounded='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
 const highFloor='SELECT * FROM commerce.benchmark_high_floor($1,$2,$3,$4,$5,$6,$7)';
+const highProof='SELECT * FROM commerce.benchmark_high_page_proof($1,$2,$3,$4,$5,$6,$7)';
 const shapes=[
  {name:'high-with-text',sort:'high',q:'کتری',p:1,bounds:true},
  {name:'high-without-text',sort:'high',q:'',p:1,bounds:true},
@@ -27,7 +28,10 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
  const compareFloor=process.env.COMMERCE_LOAD_SORT_HIGH_FLOOR==='1';
- if(compareFloor)await admin.query(await readFile(new URL('./catalog-high-floor.sql',import.meta.url),'utf8'));
+ const compareProof=process.env.COMMERCE_LOAD_SORT_HIGH_PAGE_PROOF==='1';
+ assert.ok(!compareProof||compareFloor);
+ const candidateSql=compareProof?highProof:highFloor;
+ if(compareFloor)await admin.query(await readFile(new URL(compareProof?'./catalog-high-page-proof.sql':'./catalog-high-floor.sql',import.meta.url),'utf8'));
  await admin.query(`UPDATE commerce.skus k SET cash_irr=
   CASE WHEN k.code LIKE '%-blue' THEN CASE WHEN n.product%11=0 THEN n.base-200000 ELSE 2400000 END
    ELSE n.base END
@@ -39,7 +43,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    AND k.tenant_id=$1 AND k.active`,[tenant]);
  await admin.query('ANALYZE commerce.skus');
  let useFloor=false;
- const queryPool=compareFloor?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded&&args[2]==='high'?highFloor:sql,args)}:runtime;
+ const queryPool=compareFloor?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded&&args[2]==='high'?candidateSql:sql,args)}:runtime;
  const server=application(queryPool,{broadPricePreview:true,narrowPricePreview:true,
   listingAdmission:catalogAdmission({activeLimit:5,waitingLimit:28,waitMs:1000})});
  try{
@@ -55,7 +59,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    const expected=(await runtime.query(general,args)).rows;
    assert.equal(expected.length,25);
    if(bounds)assert.deepEqual((await runtime.query(bounded,args)).rows,expected);
-   if(compareFloor)assert.deepEqual((await runtime.query(highFloor,args)).rows,expected);
+   if(compareFloor)assert.deepEqual((await runtime.query(candidateSql,args)).rows,expected);
    if(!bounds)assert.deepEqual((await runtime.query("SELECT * FROM commerce.public_catalog_recent_page('benchmark-shop',$1)",[p])).rows,expected);
    const options=new URLSearchParams({sort,q,p:String(p),...(bounds?{min:'80000',max:'300000'}:{})});
    cases.set(name,{url:origin+'/shop/benchmark-shop?'+options,expected:expected.slice(0,24).map(x=>x.slug)});
@@ -83,7 +87,24 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    ['benchmark-shop','متن پیدا نمی‌شود','high','800000','3000000',1,null],
    ['benchmark-other','کتری','high','800000','3000000',2,null],
    ['benchmark-shop','کتری','high','1010000','1040000',1,null],
-  ])assert.deepEqual((await runtime.query(highFloor,args)).rows,(await runtime.query(bounded,args)).rows);
+  ])assert.deepEqual((await runtime.query(candidateSql,args)).rows,(await runtime.query(bounded,args)).rows);
+  if(compareProof){
+   const {rows:[saved]}=await admin.query(`SELECT o.created_at::text AS created,
+    (SELECT jsonb_object_agg(k.code,k.cash_irr::text) FROM commerce.skus k
+      WHERE k.tenant_id=o.tenant_id AND k.offer_id=o.id AND k.active) AS prices
+    FROM commerce.offers o WHERE o.tenant_id=$1 AND o.slug='own-4'`,[tenant]);
+   assert.ok(saved.prices['own-4']&&saved.prices['own-4-blue']);
+   await admin.query("UPDATE commerce.offers SET created_at='-infinity' WHERE tenant_id=$1 AND slug='own-4'",[tenant]);
+   await admin.query("UPDATE commerce.skus SET cash_irr=2990001 WHERE tenant_id=$1 AND active AND code IN ('own-4','own-4-blue')",[tenant]);
+   const args=['benchmark-shop','کتری','high','800000','2990001',1,'home'];
+   const expected=(await runtime.query(bounded,args)).rows;
+   assert.equal(expected[0].slug,'own-4');
+   assert.equal(String(expected[0].cash_irr),'2990001');
+   assert.deepEqual((await runtime.query(highProof,args)).rows,expected);
+   for(const [code,price] of Object.entries(saved.prices))
+    await admin.query("UPDATE commerce.skus SET cash_irr=$2 WHERE tenant_id=$1 AND code=$3",[tenant,price,code]);
+   await admin.query("UPDATE commerce.offers SET created_at=$2 WHERE tenant_id=$1 AND slug='own-4'",[tenant,saved.created]);
+  }
   const names=[...cases.keys()];
   for(const name of names)assert.equal((await get(name)).pass,true);
   const waves=compareFloor?names.flatMap(name=>[false,true,true,false].map(flag=>[name,flag])):
@@ -95,7 +116,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    const successful=all.filter(x=>x.pass);
    assert.ok(successful.length);
    assert.equal((await get(name)).pass,true);
-   console.log(JSON.stringify({name,...(compareFloor?{useFloor}:{}),concurrency:25,requested:all.length,successful:successful.length,
+   console.log(JSON.stringify({name,...(compareFloor?{useFloor,variant:compareProof?'page-proof':'floor'}:{}),concurrency:25,requested:all.length,successful:successful.length,
     temporary:all.length-successful.length,p95Ms:p95(successful.map(x=>x.ms)),loadStart,loadEnd:loadavg()[0]}));
   }
  }finally{
