@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { application } from '../src/server.mjs';
+import { hashPassword } from '../src/security.mjs';
+
+test('P6 local preview takes one plan from manager draft to owner review without changing the buyer storefront',
+ {skip:process.env.COMMERCE_PG_TEST!=='1'||process.env.COMMERCE_BROWSER_TEST!=='1'},async(t)=>{
+ const admin=new pg.Pool(),pool=new pg.Pool({user:'commerce_runtime'});
+ t.after(async()=>{await pool.end();await admin.end();});
+ const [tenant,store,offer,sku,manager,owner]=Array.from({length:6},()=>randomUUID());
+ const slug='phase-six-preview',product='phase-six-item',password='Phase six isolated fixture 2684';
+ const managerEmail='fixture-six-manager@example.test',ownerEmail='fixture-six-owner@example.test';
+ await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Phase 6','active')",[tenant]);
+ await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label,published) VALUES($1,$2,$3,'فروشگاه آزمون فاز شش',true)",[store,tenant,slug]);
+ await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state)
+  VALUES($1,$2,$3,$4,'کالای نمونهٔ اقساط','کالای نمونهٔ اقساط','published')`,[offer,tenant,store,product]);
+ await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr)
+  VALUES($1,$2,$3,$4,'P6-BLUE','آبی',10000)`,[sku,tenant,store,offer]);
+ await admin.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand) VALUES($1,$2,$3,2)',[tenant,store,sku]);
+ await admin.query(`INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,$2,$5),($3,$4,$5)`,
+  [manager,managerEmail,owner,ownerEmail,await hashPassword(password)]);
+ await admin.query(`INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES
+  (gen_random_uuid(),$1,$3,$4,'manager'),(gen_random_uuid(),$2,$3,NULL,'owner')`,[manager,owner,tenant,store]);
+ const server=application(pool,{localCheckout:true,paymentExerciseEnabled:true,warn:e=>t.diagnostic(e)});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const addr='http://127.0.0.1:'+server.address().port,shop=addr+'/shop/'+slug;
+ const {chromium}=await import('playwright-core');
+ const browser=await chromium.launch();
+ try{
+  const ownerPage=await browser.newPage({viewport:{width:390,height:844}});
+  const managerPage=await browser.newPage({viewport:{width:390,height:844}});
+  const guest=await browser.newPage({viewport:{width:390,height:844}});
+  const remote=[];
+  for(const page of [ownerPage,managerPage,guest]){
+   page.setDefaultTimeout(10000);
+   page.on('request',req=>{if(!req.url().startsWith(addr+'/'))remote.push(req.url());});
+  }
+  async function login(page,email){
+   await page.goto(addr+'/seller');
+   await page.locator('#email').fill(email);
+   await page.locator('#password').fill(password);
+   await page.locator('#login button').click();
+   const panel=page.locator('#installmentDraftBox');
+   await panel.locator('summary').click();
+   return panel;
+  }
+  async function checkStorefront(){
+   await guest.goto(shop+'/products/'+product);
+   await guest.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).waitFor();
+   assert.match(await guest.locator('#product-price').textContent(),/۱٬۰۰۰ تومان/);
+   assert.doesNotMatch(await guest.locator('main').textContent(),/پیش‌نویس|بازبینی داخلی|درخواست اعتبار|طرح اقساط/);
+  }
+  await checkStorefront();
+  const managerPanel=await login(managerPage,managerEmail);
+  await managerPanel.getByLabel('رنگ یا مدل کالا برای طرح اقساط',{exact:true}).selectOption(sku);
+  await managerPanel.getByText('قیمت نقدی کالا: ۱٬۰۰۰ تومان',{exact:true}).waitFor();
+  await managerPanel.getByLabel('مبلغ کل طرح (تومان)',{exact:true}).fill('۱٬۳۰۰');
+  await managerPanel.getByLabel('پیش‌پرداخت طرح (تومان)',{exact:true}).fill('۳۰۰');
+  await managerPanel.getByLabel('فاصلهٔ قسط‌های طرح',{exact:true}).selectOption('2');
+  const [created]=await Promise.all([
+   managerPage.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/installment-drafts')),
+   managerPanel.getByRole('button',{name:'ذخیرهٔ پیش‌نویس طرح',exact:true}).click()
+  ]);
+  assert.equal(created.status(),201);
+  const draft=await created.json();
+  assert.equal(draft.published,false);assert.equal(draft.contractCreated,false);assert.equal(draft.moneyReceived,false);
+  assert.equal(draft.stepMonths,2);
+  assert.deepEqual(draft.schedule.map(x=>x.unitsIrr),['3333','3333','3334']);
+  const managerVersion=managerPanel.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۱'});
+  await managerVersion.locator('summary').click();
+  await managerVersion.getByText('فاصلهٔ اقساط: هر ۲ ماه',{exact:true}).waitFor();
+  await managerVersion.getByRole('button',{name:'پیش‌نمایش کارت اقساط',exact:true}).click();
+  const card=managerPage.getByRole('dialog',{name:'پیش‌نمایش کارت اقساط'});
+  await card.getByText('فقط برای فروشنده؛ این طرح در ویترین خریدار منتشر نشده است.',{exact:true}).waitFor();
+  assert.equal(await card.locator('form,a').count(),0);
+  await card.getByRole('button',{name:'بستن پیش‌نمایش',exact:true}).click();
+  await managerVersion.getByRole('button',{name:'ارسال برای بازبینی داخلی',exact:true}).click();
+  await managerPanel.locator('#installmentDraftStatus').getByText('برای بازبینی داخلی ثبت شد؛ منتشر نشده است.',{exact:true}).waitFor();
+  await managerPanel.getByText('۱ طرح در انتظار بازبینی داخلی',{exact:true}).waitFor();
+  assert.equal(await managerPanel.getByRole('button',{name:'بررسی شد',exact:true}).count(),0);
+
+  const ownerPanel=await login(ownerPage,ownerEmail);
+  await ownerPanel.getByLabel('نمای نسخه‌ها',{exact:true}).selectOption('waiting');
+  const version=ownerPanel.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۱'});
+  await version.locator('summary').click();
+  await version.getByRole('button',{name:'بررسی شد',exact:true}).click();
+  await ownerPanel.getByText('طرح معتبری در انتظار بازبینی نیست.',{exact:true}).waitFor();
+  assert.equal(await ownerPanel.locator('#installmentDraftRows > li').count(),0);
+  await ownerPanel.getByLabel('نمای نسخه‌ها',{exact:true}).selectOption('all');
+  await version.locator('summary').click();
+  await version.getByText('نتیجهٔ داخلی این نسخه: بررسی شد؛ مجوز انتشار نیست.',{exact:true}).waitFor();
+
+  await checkStorefront();
+  const {rows:[result]}=await admin.query(`SELECT d.cash_irr::text,d.total_irr::text,d.step_months,d.schedule,
+    (r.submitted_by=$2) AS submitted_by_manager,(v.decided_by=$3) AS decided_by_owner,v.decision
+   FROM commerce.local_installment_drafts d JOIN commerce.local_installment_review_submissions r ON r.draft_id=d.id
+    JOIN commerce.local_installment_review_decisions v ON v.draft_id=d.id WHERE d.id=$1`,[draft.id,manager,owner]);
+  assert.equal(result.cash_irr,'10000');assert.equal(result.total_irr,'13000');assert.equal(result.step_months,2);
+  assert.deepEqual(result.schedule,draft.schedule);
+  assert.equal(result.submitted_by_manager,true);assert.equal(result.decided_by_owner,true);assert.equal(result.decision,'checked');
+  const counters=(await admin.query(`SELECT
+   (SELECT count(*)::int FROM commerce.local_orders WHERE store_id=$1) AS orders,
+   (SELECT count(*)::int FROM commerce.local_payment_exercise_attempts WHERE store_id=$1) AS exercises,
+   (SELECT reserved FROM commerce.stock_balances WHERE store_id=$1 AND sku_id=$2) AS reserved`,[store,sku])).rows[0];
+  assert.deepEqual(counters,{orders:0,exercises:0,reserved:0});
+  assert.deepEqual(remote,[]);
+ }finally{await browser.close();}
+});
