@@ -72,6 +72,18 @@
 </form>
 <p id="installmentPreviewStatus" role="status"></p><ul id="installmentPreviewRows"></ul>
 </details>
+<details id="installmentDraftBox" hidden><summary>پیش‌نویس طرح اقساط کالا</summary>
+<p>طرح فقط در پنل می‌ماند و در ویترین منتشر نمی‌شود. قیمت نقدی از قیمت ثبت‌شدهٔ همان کالا خوانده می‌شود.</p>
+<form id="installmentDraftForm" hidden>
+<label for="installmentDraftSku">رنگ یا مدل کالا برای طرح اقساط</label><select id="installmentDraftSku" name="sku" required></select>
+<p id="installmentDraftCash"></p>
+<label for="installmentDraftTotal">مبلغ کل طرح (تومان)</label><input id="installmentDraftTotal" name="total" inputmode="decimal" maxlength="28" required>
+<label for="installmentDraftDown">پیش‌پرداخت طرح (تومان)</label><input id="installmentDraftDown" name="down" inputmode="decimal" maxlength="28" value="۰" required>
+<label for="installmentDraftCount">تعداد قسط طرح</label><input id="installmentDraftCount" name="count" inputmode="numeric" maxlength="2" value="۳" required>
+<button type="submit">ذخیرهٔ پیش‌نویس طرح</button>
+</form>
+<p id="installmentDraftStatus" role="status"></p><ul id="installmentDraftRows"></ul>
+</details>
 <details id="shippingBox" hidden><summary>تنظیم روش‌های تحویل</summary>
 <p>این تنظیم فقط برای سفارش‌های آزمایشی بعدی است. تعرفهٔ سفارش قبلی تغییر نمی‌کند.</p>
 <div id="shippingRows"></div><p id="shippingAdminStatus" role="status"></p></details>

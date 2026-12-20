@@ -67,6 +67,56 @@ function configureInstallmentPreview(prefix,view){
  };
  box.hidden=false;
 }
+async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred}={}){
+ const box=by('installmentDraftBox'),form=by('installmentDraftForm'),message=by('installmentDraftStatus');
+ const field=by('installmentDraftSku'),cash=by('installmentDraftCash'),rows=by('installmentDraftRows');
+ const current=()=>view===viewCounter&&!by('workspace').hidden;
+ const money=new Intl.NumberFormat('fa-IR');
+ const toman=value=>{const n=BigInt(value);return money.format(n/10n)+(n%10n?'٫'+money.format(n%10n):'')+' تومان';};
+ const path=prefix+'/installment-drafts';
+ try{
+  const result=await request(path);if(!current())return;
+  const {skus,drafts}=result,names=new Map(skus.map(x=>[x.id,x]));
+  field.replaceChildren(new Option('انتخاب کالا',''),...skus.map(x=>new Option(x.title+' • '+x.label,x.id)));
+  if(preferred&&names.has(preferred))field.value=preferred;
+  const updateCash=()=>{const x=names.get(field.value);cash.textContent=x?'قیمت نقدی کالا: '+toman(x.cashIrr):'';};
+  field.onchange=updateCash;updateCash();
+  rows.replaceChildren();
+  list(rows,drafts,x=>{
+   const sku=names.get(x.skuId);
+   return (sku?sku.title+' • '+sku.label:'گونهٔ خارج از فهرست فعلی')+' • نسخهٔ '+money.format(x.version)+
+    ' • '+money.format(x.count)+' قسط • '+toman(x.totalIrr)+' • منتشر نشده';
+  });
+  form.hidden=!skus.length;box.hidden=false;
+  if(!preserveStatus)message.textContent=skus.length?'':'هنوز کالایی با گونهٔ فعال و مبلغ نقدی مشخص برای طرح وجود ندارد.';
+  let retry=null;
+  form.onsubmit=async e=>{
+   e.preventDefault();if(!current())return;
+   const control=form.querySelector('button');if(control.disabled)return;
+   const x=names.get(field.value);if(!x)return;
+   const data=new FormData(form),totalIrr=parseToman(data.get('total')),downIrr=parseToman(data.get('down'));
+   const number=data.get('count').trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632)));
+   if(!totalIrr||!downIrr||!/^\d{1,2}$/.test(number)){message.textContent='مبلغ‌ها و تعداد قسط را به‌صورت عدد وارد کنید.';return;}
+   const input={skuId:x.id,expectedVersion:x.version,expectedCashIrr:x.cashIrr,totalIrr,downIrr,count:Number(number)};
+   const payload=JSON.stringify(input);if(retry?.payload!==payload)retry={payload,id:crypto.randomUUID()};
+   for(const node of form.elements)node.disabled=true;message.textContent='در حال ذخیرهٔ پیش‌نویس…';
+   try{
+    const saved=await request(path,'POST',{...input,requestId:retry.id});
+    if(!current())return;
+    if(saved.status!=='draft'||saved.published!==false)throw new Error('نتیجهٔ معتبر نرسید.');
+    message.textContent='نسخهٔ '+money.format(saved.version)+' ذخیره شد؛ در ویترین منتشر نشده است.';
+    await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.id});
+   }catch(error){
+    if(!current())return;
+    message.textContent=error.message;
+    if(error.status===409)await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.id});
+   }finally{if(current())for(const node of form.elements)node.disabled=false;}
+  };
+ }catch(e){
+  if(e.status===401||e.status===404||!current())return;
+  rows.replaceChildren();form.hidden=true;box.hidden=false;message.textContent='پیش‌نویس‌های اقساط فعلاً در دسترس نیستند.';
+ }
+}
 async function loadPaymentExercises(prefix,view){
  const box=by('paymentExerciseHistory'),status=by('paymentExerciseStatus'),rows=by('paymentExerciseRows');
  const states={awaiting_verification:'در انتظار بررسی آزمایشی',needs_reconciliation:'نیازمند بررسی',
@@ -159,7 +209,7 @@ async function loadPaymentReadiness(prefix,view){
   ],x=>x);
   checks.hidden=false;box.hidden=false;
   configureInstallmentPreview(prefix,view);
-  if(local.checkoutEnabled)await Promise.all([loadPaymentExercises(prefix,view),loadPaymentRunner(prefix,view)]);
+  await Promise.all([loadInstallmentDrafts(prefix,view),...(local.checkoutEnabled?[loadPaymentExercises(prefix,view),loadPaymentRunner(prefix,view)]:[])]);
  }catch(e){
   if(e.status===401||e.status===404||view!==viewCounter||by('workspace').hidden)return;
   headline.textContent='وضعیت درگاه فعلاً در دسترس نیست.';
@@ -172,6 +222,10 @@ async function loadOffers(){
  const installment=by('installmentPreviewForm');installment.onsubmit=null;installment.reset();
  for(const x of installment.elements)x.disabled=false;
  by('installmentPreviewStatus').textContent='';by('installmentPreviewRows').replaceChildren();
+ by('installmentDraftBox').hidden=true;by('installmentDraftBox').open=false;
+ by('installmentDraftStatus').textContent='';by('installmentDraftRows').replaceChildren();by('installmentDraftCash').textContent='';
+ const draftForm=by('installmentDraftForm');draftForm.hidden=true;draftForm.onsubmit=null;draftForm.reset();
+ for(const x of draftForm.elements)x.disabled=false;
  by('paymentReadiness').hidden=true;by('paymentReadiness').open=false;by('paymentChecks').hidden=true;
  by('paymentHeadline').textContent='';by('paymentLocalChecks').replaceChildren();by('paymentLiveChecks').replaceChildren();
  by('paymentExerciseHistory').hidden=true;by('paymentExerciseRows').replaceChildren();by('paymentExerciseStatus').textContent='';

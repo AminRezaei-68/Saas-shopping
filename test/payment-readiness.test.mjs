@@ -79,6 +79,39 @@ test('seller payment readiness is store scoped, read-only and never reports live
   }
   assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.local_orders WHERE store_id=$1',[store])).rows[0].n,0);
  });
+ await t.test('installment drafts freeze the catalog price and are never public',async()=>{
+  const draftsPath=(t=tenant,s=store)=>'/api/tenants/'+t+'/stores/'+s+'/installment-drafts';
+  const send=(cookie,payload)=>fetch(addr+draftsPath(),{method:'POST',
+   headers:{Origin:addr,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  const source=(await (await read(Cookie,draftsPath())).json()).skus;
+  assert.equal(source[0].cashIrr,'120000');assert.equal(source[0].version,0);
+  assert.equal((await read(salesCookie,draftsPath())).status,404);
+  assert.equal((await read(otherCookie,draftsPath())).status,404);
+  const input={skuId:sku,requestId:randomUUID(),expectedVersion:0,expectedCashIrr:'120000',totalIrr:'140000',downIrr:'20000',count:3};
+  assert.equal((await send(salesCookie,input)).status,404);
+  assert.equal((await send(Cookie,{...input,expectedCashIrr:'120001'})).status,409);
+  assert.equal((await send(Cookie,{...input,skuId:randomUUID()})).status,404);
+  const concurrent=await Promise.all([send(Cookie,input),send(managerCookie,input)]);
+  assert.deepEqual(concurrent.map(x=>x.status).sort(),[200,201]);
+  const [first,replay]=await Promise.all(concurrent.map(x=>x.json()));
+  assert.deepEqual(first,replay);
+  assert.equal(first.version,1);assert.equal(first.cashIrr,'120000');assert.equal(first.count,3);
+  assert.equal(first.published,false);assert.equal(first.contractCreated,false);assert.equal(first.moneyReceived,false);
+  assert.deepEqual(first.schedule.map(x=>x.unitsIrr),['40000','40000','40000']);
+  assert.equal((await send(Cookie,{...input,totalIrr:'150000'})).status,409);
+  assert.equal((await send(Cookie,{...input,requestId:randomUUID()})).status,409);
+  const updated=await send(Cookie,{...input,requestId:randomUUID(),expectedVersion:1,totalIrr:'170000'});
+  assert.equal(updated.status,201);assert.equal((await updated.json()).version,2);
+  const history=await (await read(Cookie,draftsPath())).json();
+  assert.deepEqual(history.drafts.map(x=>x.totalIrr),['170000','140000']);
+  assert.deepEqual(history.drafts.map(x=>x.version),[2,1]);
+  assert.equal(history.skus[0].version,2);
+  assert.equal((await read(null,draftsPath())).status,401);
+  assert.equal((await pool.query('SELECT id FROM commerce.local_installment_drafts')).rowCount,0);
+  const publicPage=await (await fetch(addr+'/shop/test-payment-visible/products/test-ready-item')).text();
+  assert.doesNotMatch(publicPage,/طرح اقساط|پیش‌نویس|۱۷٬۰۰۰/);
+  assert.equal((await admin.query(`SELECT count(*)::int AS n FROM commerce.audit_events WHERE store_id=$1 AND kind='installment.draft.created'`,[store])).rows[0].n,2);
+ });
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
@@ -110,6 +143,17 @@ test('seller payment readiness is store scoped, read-only and never reports live
    assert.match(await estimate.locator('#installmentPreviewRows li').last().textContent(),/۲۶۶٫۸ تومان/);
    assert.match(await estimate.locator('#installmentPreviewStatus').textContent(),/تفاوت با خرید نقدی: ۱۰۰ تومان/);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await page.locator('#stores').selectOption({label:'ویترین نمونه'});
+   const drafts=page.locator('#installmentDraftBox');
+   await drafts.locator('summary').click();
+   await drafts.getByLabel('رنگ یا مدل کالا برای طرح اقساط',{exact:true}).selectOption(sku);
+   await drafts.getByText('قیمت نقدی کالا: ۱۲٬۰۰۰ تومان',{exact:true}).waitFor();
+   await drafts.getByLabel('مبلغ کل طرح (تومان)',{exact:true}).fill('۱۶٬۰۰۰');
+   await drafts.getByLabel('پیش‌پرداخت طرح (تومان)',{exact:true}).fill('۲٬۰۰۰');
+   await drafts.getByRole('button',{name:'ذخیرهٔ پیش‌نویس طرح',exact:true}).click();
+   await drafts.getByText('نسخهٔ ۳ ذخیره شد؛ در ویترین منتشر نشده است.',{exact:true}).waitFor();
+   await drafts.locator('#installmentDraftRows li').filter({hasText:'نسخهٔ ۳'}).waitFor();
+
 
   }finally{await browser.close();}
  }
