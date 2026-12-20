@@ -108,12 +108,19 @@ test('seller payment readiness is store scoped, read-only and never reports live
   assert.deepEqual(first.schedule.map(x=>x.unitsIrr),['40000','40000','40000']);
   assert.equal((await send(Cookie,{...input,totalIrr:'150000'})).status,409);
   assert.equal((await send(Cookie,{...input,requestId:randomUUID()})).status,409);
-  const updated=await send(Cookie,{...input,requestId:randomUUID(),expectedVersion:1,totalIrr:'170000',stepMonths:2});
+  assert.equal((await send(Cookie,{...input,requestId:randomUUID(),expectedVersion:1,conditions:{eligibility:'manual_review',documents:'personal_data',guarantee:'unset'}})).status,422);
+  const conditions={eligibility:'manual_review',documents:'separate_review',guarantee:'none_in_demo'};
+  const revision={...input,requestId:randomUUID(),expectedVersion:1,totalIrr:'170000',stepMonths:2,conditions};
+  const updated=await send(Cookie,revision);
   assert.equal(updated.status,201);assert.equal((await updated.json()).version,2);
   const history=await (await read(Cookie,draftsPath())).json();
   assert.deepEqual(history.drafts.map(x=>x.totalIrr),['170000','140000']);
   assert.deepEqual(history.drafts.map(x=>x.version),[2,1]);
   assert.deepEqual(history.drafts.map(x=>x.stepMonths),[2,1]);
+  assert.deepEqual(history.drafts[0].conditions,conditions);
+  assert.deepEqual(history.drafts[1].conditions,{eligibility:'unset',documents:'unset',guarantee:'unset'});
+  assert.equal((await send(Cookie,{...revision,conditions:{...conditions,guarantee:'separate_review'}})).status,409);
+
   assert.deepEqual(history.drafts[0].schedule.map(x=>x.jalali),[2,4,6].map(m=>localDueDate(history.drafts[0].referenceAt,m).jalali));
   assert.deepEqual(history.drafts[1].schedule.map(x=>x.jalali),[1,2,3].map(m=>localDueDate(history.drafts[1].referenceAt,m).jalali));
 
@@ -237,7 +244,7 @@ test('seller payment readiness is store scoped, read-only and never reports live
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.locator('#stores').selectOption({label:'ویترین نمونه'});
    const drafts=page.locator('#installmentDraftBox');
-   await drafts.locator('summary').click();
+   await drafts.locator(':scope > summary').click();
    await drafts.getByLabel('رنگ یا مدل کالا برای طرح اقساط',{exact:true}).selectOption(sku);
    await drafts.getByText('قیمت نقدی کالا: ۱۲٬۵۰۱ تومان',{exact:true}).waitFor();
    const oldVersion=drafts.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۱'});
@@ -268,12 +275,20 @@ test('seller payment readiness is store scoped, read-only and never reports live
 
    await drafts.getByLabel('پیش‌پرداخت طرح (تومان)',{exact:true}).fill('۲٬۰۰۰');
    await drafts.getByLabel('فاصلهٔ قسط‌های طرح',{exact:true}).selectOption('6');
+   await drafts.getByText('شروط نمونهٔ این طرح',{exact:true}).click();
+   await drafts.getByLabel('شیوهٔ بررسی درخواست',{exact:true}).selectOption('manual_review');
+   await drafts.getByLabel('وضعیت مدارک طرح',{exact:true}).selectOption('separate_review');
+   await drafts.getByLabel('وضعیت تضمین طرح',{exact:true}).selectOption('none_in_demo');
+
    await drafts.getByRole('button',{name:'ذخیرهٔ پیش‌نویس طرح',exact:true}).click();
    await drafts.getByText('نسخهٔ ۳ ذخیره شد؛ در ویترین منتشر نشده است.',{exact:true}).waitFor();
    const newVersion=drafts.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۳'});
    await newVersion.locator('summary').click();
    await newVersion.getByText('قیمت نقدی این نسخه با قیمت امروز یکسان است.',{exact:true}).waitFor();
    await newVersion.getByText('فاصلهٔ اقساط: هر ۶ ماه',{exact:true}).waitFor();
+   await newVersion.getByText('مدارک: مدارک در فرایند جدا بررسی شوند',{exact:true}).waitFor();
+   await newVersion.getByText('تضمین: در نمونه تضمینی درخواست نمی‌شود',{exact:true}).waitFor();
+
    await newVersion.getByRole('button',{name:'ارسال برای بازبینی داخلی',exact:true}).click();
    await newVersion.getByRole('button',{name:'ارسال برای بازبینی داخلی',exact:true}).waitFor({state:'hidden'});
    await newVersion.locator('summary').click();

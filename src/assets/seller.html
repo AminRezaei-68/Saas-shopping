@@ -84,6 +84,15 @@
 <label for="installmentDraftCount">تعداد قسط طرح</label><input id="installmentDraftCount" name="count" inputmode="numeric" maxlength="2" value="۳" required>
 <label for="installmentDraftStep">فاصلهٔ قسط‌های طرح</label>
 <select id="installmentDraftStep" name="step"><option value="1">هر ماه</option><option value="2">هر ۲ ماه</option><option value="3">هر ۳ ماه</option><option value="6">هر ۶ ماه</option></select>
+<details><summary>شروط نمونهٔ این طرح</summary>
+<p>فقط برای بازبینی داخلی. اطلاعات هویتی، سند یا شمارهٔ حساب وارد نکنید.</p>
+<label for="installmentEligibility">شیوهٔ بررسی درخواست</label><select id="installmentEligibility" name="eligibility">
+<option value="unset">تعیین نشده</option><option value="manual_review">بررسی انسانی پیش‌بینی شده</option></select>
+<label for="installmentDocuments">وضعیت مدارک طرح</label><select id="installmentDocuments" name="documents">
+<option value="unset">تعیین نشده</option><option value="separate_review">مدارک در فرایند جدا بررسی شوند</option><option value="none_in_demo">در نمونه مدرکی درخواست نمی‌شود</option></select>
+<label for="installmentGuarantee">وضعیت تضمین طرح</label><select id="installmentGuarantee" name="guarantee">
+<option value="unset">تعیین نشده</option><option value="separate_review">تضمین جداگانه بررسی شود</option><option value="none_in_demo">در نمونه تضمینی درخواست نمی‌شود</option></select>
+</details>
 <button type="submit">ذخیرهٔ پیش‌نویس طرح</button>
 </form>
 <p id="installmentDraftStatus" role="status"></p>

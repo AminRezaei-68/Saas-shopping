@@ -68,6 +68,15 @@ function configureInstallmentPreview(prefix,view){
  };
  box.hidden=false;
 }
+const draftConditionLabels={
+ eligibility:{unset:'تعیین نشده',manual_review:'بررسی انسانی پیش‌بینی شده'},
+ documents:{unset:'تعیین نشده',separate_review:'مدارک در فرایند جدا بررسی شوند',none_in_demo:'در نمونه مدرکی درخواست نمی‌شود'},
+ guarantee:{unset:'تعیین نشده',separate_review:'تضمین جداگانه بررسی شود',none_in_demo:'در نمونه تضمینی درخواست نمی‌شود'}
+};
+function printDraftConditions(x){
+ return [['eligibility','شیوهٔ بررسی'],['documents','مدارک'],['guarantee','تضمین']].map(([key,title])=>
+  title+': '+(draftConditionLabels[key][x.conditions?.[key]]??'تعیین نشده'));
+}
 function showInstallmentCard(x,title,toman,money){
  const dialog=by('installmentCard'),body=by('installmentCardBody');
  if(dialog.open)return;
@@ -86,7 +95,9 @@ function showInstallmentCard(x,title,toman,money){
  }
  termLabel.textContent='مبلغ هر قسط و سررسید نمونه';
  list(schedule,x.schedule,r=>'قسط '+money.format(r.sequence)+' • '+toman(r.unitsIrr)+' • '+r.jalali.replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[n]).replaceAll('-','/'));
- terms.append(termLabel,schedule);body.replaceChildren(name,warning,summary,terms);dialog.showModal();
+ const conditions=document.createElement('ul');conditions.setAttribute('aria-label','شروط نمونهٔ نسخه');
+ list(conditions,printDraftConditions(x),value=>value);
+ terms.append(termLabel,schedule);body.replaceChildren(name,warning,summary,conditions,terms);dialog.showModal();
 }
 by('closeInstallmentCard').addEventListener('click',()=>by('installmentCard').close());
 by('installmentCard').addEventListener('close',()=>by('installmentCardBody').replaceChildren());
@@ -135,7 +146,9 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
    const label=document.createElement('p');label.textContent='سررسیدهای نمونه در زمان ساخت نسخه؛ قرارداد یا پرداختی ثبت نشده است.';
    dates.setAttribute('aria-label','جدول اقساط این نسخه');
    list(dates,x.schedule,line=>'قسط '+money.format(line.sequence)+' • '+toman(line.unitsIrr)+' • '+line.jalali.replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[n]).replaceAll('-','/'));
-   details.append(amounts,note,label,dates);
+   const conditions=document.createElement('ul');conditions.setAttribute('aria-label','شروط نمونهٔ نسخه');
+   list(conditions,printDraftConditions(x),value=>value);
+   details.append(amounts,note,conditions,label,dates);
    const review=document.createElement('p');
    const reviewLabels={
     submitted:'برای بازبینی داخلی ثبت شد؛ منتشر نشده است.',
@@ -228,6 +241,9 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
      by('installmentDraftTotal').value=inputToman(x.totalIrr);
      by('installmentDraftDown').value=inputToman(x.downIrr);
      by('installmentDraftCount').value=String(x.count);by('installmentDraftStep').value=String(x.stepMonths);
+     by('installmentEligibility').value=x.conditions?.eligibility??'unset';
+     by('installmentDocuments').value=x.conditions?.documents??'unset';
+     by('installmentGuarantee').value=x.conditions?.guarantee??'unset';
      const low=BigInt(x.totalIrr)<BigInt(sku.cashIrr);
      message.textContent='شرایط در فرم کپی شد؛ هنوز نسخهٔ تازه ذخیره نشده است.'+
       (low?' مبلغ کل را دست‌کم به قیمت نقدی امروز برسانید.':'');
@@ -247,7 +263,8 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
    const data=new FormData(form),totalIrr=parseToman(data.get('total')),downIrr=parseToman(data.get('down'));
    const number=data.get('count').trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632)));
    if(!totalIrr||!downIrr||!/^\d{1,2}$/.test(number)){message.textContent='مبلغ‌ها و تعداد قسط را به‌صورت عدد وارد کنید.';return;}
-   const input={skuId:x.id,expectedVersion:x.version,expectedCashIrr:x.cashIrr,totalIrr,downIrr,count:Number(number),stepMonths:Number(data.get('step'))};
+   const input={skuId:x.id,expectedVersion:x.version,expectedCashIrr:x.cashIrr,totalIrr,downIrr,count:Number(number),stepMonths:Number(data.get('step')),
+    conditions:{eligibility:data.get('eligibility'),documents:data.get('documents'),guarantee:data.get('guarantee')}};
    const payload=JSON.stringify(input);if(retry?.payload!==payload)retry={payload,id:crypto.randomUUID()};
    for(const node of form.elements)node.disabled=true;message.textContent='در حال ذخیرهٔ پیش‌نویس…';
    try{

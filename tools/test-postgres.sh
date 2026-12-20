@@ -72,7 +72,7 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  [[ "$return_receipt_before" == "$return_receipt_after" ]]
  [[ "${COMMERCE_BROWSER_TEST:-0}" != 1 || "$return_receipt_before" != '[]' ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(return_id) FROM commerce.local_return_receipts' commerce_restore)" == 0 ]]
- installment_draft_query="SELECT coalesce(jsonb_agg(jsonb_build_array(id,version,cash_irr,total_irr,step_months,schedule) ORDER BY id)::text,'[]') FROM commerce.local_installment_drafts"
+ installment_draft_query="SELECT coalesce(jsonb_agg(jsonb_build_array(id,version,cash_irr,total_irr,step_months,conditions,schedule) ORDER BY id)::text,'[]') FROM commerce.local_installment_drafts"
  installment_before="$(psql -XAtqc "$installment_draft_query" commerce)"
  installment_after="$(psql -XAtqc "$installment_draft_query" commerce_restore)"
  [[ "$installment_before" == "$installment_after" && "$installment_before" != '[]' ]]

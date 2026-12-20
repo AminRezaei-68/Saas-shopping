@@ -7,9 +7,20 @@ import { CheckoutError } from './checkout.mjs';
 
 const stop=(status,code)=>{throw new CheckoutError(status,code);};
 const fields=(p='')=>`${p}id,${p}sku_id AS "skuId",${p}version,${p}cash_irr::text AS "cashIrr",${p}total_irr::text AS "totalIrr",
- ${p}down_irr::text AS "downIrr",${p}installment_count AS count,${p}step_months AS "stepMonths",${p}schedule,${p}reference_at AS "referenceAt"`;
+ ${p}down_irr::text AS "downIrr",${p}installment_count AS count,${p}step_months AS "stepMonths",${p}conditions,${p}schedule,${p}reference_at AS "referenceAt"`;
 const exposed=fields();
 const draft=row=>({...row,status:'draft',published:false,contractCreated:false,moneyReceived:false});
+const conditionKeys=['eligibility','documents','guarantee'];
+const conditionModes={eligibility:['unset','manual_review'],documents:['unset','separate_review','none_in_demo'],
+ guarantee:['unset','separate_review','none_in_demo']};
+const noConditions=Object.freeze({eligibility:'unset',documents:'unset',guarantee:'unset'});
+function readConditions(input){
+ if(!Object.hasOwn(input,'conditions'))return noConditions;
+ const x=input.conditions;
+ if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).length!==3||
+  conditionKeys.some(k=>!Object.hasOwn(x,k)||!conditionModes[k].includes(x[k])))stop(422,'installment_conditions_invalid');
+ return Object.fromEntries(conditionKeys.map(k=>[k,x[k]]));
+}
 async function withStore(pool,scope,fn){
  return transaction(pool,scope,async(c)=>{
   const {rows:[store]}=await c.query(`SELECT id,commerce.can_access(tenant_id,id,ARRAY['owner']) AS is_owner
@@ -63,7 +74,8 @@ export function saveInstallmentDraft(pool,scope,input){
  return withStore(pool,scope,async(c,args)=>{
   const {skuId,requestId,expectedCashIrr,expectedVersion,totalIrr,downIrr,count}=input;
   const stepMonths=Object.hasOwn(input,'stepMonths')?input.stepMonths:1;
-  if(!Object.keys(input).every(k=>['skuId','requestId','expectedCashIrr','expectedVersion','totalIrr','downIrr','count','stepMonths'].includes(k))||
+  const conditions=readConditions(input);
+  if(!Object.keys(input).every(k=>['skuId','requestId','expectedCashIrr','expectedVersion','totalIrr','downIrr','count','stepMonths','conditions'].includes(k))||
    !validSellerInterval(stepMonths)||
    !uuid(skuId)||!uuid(requestId)||!Number.isInteger(expectedVersion)||expectedVersion<0||expectedVersion>=1000000||
    !validPrice(expectedCashIrr)||!validPrice(totalIrr)||!validPrice(downIrr)||!Number.isInteger(count))
@@ -75,7 +87,7 @@ export function saveInstallmentDraft(pool,scope,input){
    WHERE tenant_id=$1 AND store_id=$2 AND request_id=$3`,[...args,key]);
   if(prior){
    if(prior.skuId!==sku||prior.version!==expectedVersion+1||prior.cashIrr!==expectedCashIrr||
-      prior.totalIrr!==totalIrr||prior.downIrr!==downIrr||prior.count!==count||prior.stepMonths!==stepMonths)stop(409,'installment_draft_changed');
+      prior.totalIrr!==totalIrr||prior.downIrr!==downIrr||prior.count!==count||prior.stepMonths!==stepMonths||conditionKeys.some(k=>prior.conditions[k]!==conditions[k]))stop(409,'installment_draft_changed');
    return {item:draft(prior),replayed:true};
   }
   const {rows:[catalog]}=await c.query(`SELECT k.cash_irr::text AS cash,
@@ -90,11 +102,11 @@ export function saveInstallmentDraft(pool,scope,input){
   try{plan=createSchedule({cashIrr:catalog.cash,totalIrr,downIrr,count,stepMonths,approvedAt:referenceAt});}
   catch(e){if(e instanceof RangeError)stop(422,'installment_preview_invalid');throw e;}
   const {rows:[saved]}=await c.query(`INSERT INTO commerce.local_installment_drafts
-   (id,tenant_id,store_id,sku_id,actor_id,request_id,version,cash_irr,total_irr,down_irr,installment_count,schedule,reference_at,step_months)
-   SELECT $1,k.tenant_id,k.store_id,k.id,$5,$6,$7,k.cash_irr,$9,$10,$11,$12,$13,$14
+   (id,tenant_id,store_id,sku_id,actor_id,request_id,version,cash_irr,total_irr,down_irr,installment_count,schedule,reference_at,step_months,conditions)
+   SELECT $1,k.tenant_id,k.store_id,k.id,$5,$6,$7,k.cash_irr,$9,$10,$11,$12,$13,$14,$15
    FROM commerce.skus k JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
    WHERE k.tenant_id=$2 AND k.store_id=$3 AND k.id=$4 AND k.cash_irr=$8 AND k.active AND o.state<>'archived'
-   RETURNING ${exposed}`,[randomUUID(),...args,sku,scope.actor,key,expectedVersion+1,catalog.cash,totalIrr,downIrr,count,JSON.stringify(plan.lines),referenceAt,stepMonths]);
+   RETURNING ${exposed}`,[randomUUID(),...args,sku,scope.actor,key,expectedVersion+1,catalog.cash,totalIrr,downIrr,count,JSON.stringify(plan.lines),referenceAt,stepMonths,JSON.stringify(conditions)]);
   if(!saved)stop(409,'installment_draft_changed');
   await c.query(`INSERT INTO commerce.audit_events(id,tenant_id,store_id,actor_id,kind,target_id)
    VALUES($1,$2,$3,$4,'installment.draft.created',$5)`,[randomUUID(),...args,scope.actor,saved.id]);

@@ -45,7 +45,7 @@ test('P6 local preview takes one plan from manager draft to owner review without
    await page.locator('#password').fill(password);
    await page.locator('#login button').click();
    const panel=page.locator('#installmentDraftBox');
-   await panel.locator('summary').click();
+   await panel.locator(':scope > summary').click();
    return panel;
   }
   async function checkStorefront(){
