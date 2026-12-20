@@ -1,4 +1,5 @@
 import { transaction } from './db.mjs';
+import { csvCell } from './catalog-export.mjs';
 export class ReportError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 export async function overview(pool,{actor,tenant,store}){
  return transaction(pool,{actor,tenant,store},async(c)=>{
@@ -58,13 +59,13 @@ export async function overview(pool,{actor,tenant,store}){
  });
 }
 
-export async function stockAlerts(pool,scope,filter,page){
+export async function stockAlerts(pool,scope,filter,page,exportCsv=false){
  return transaction(pool,scope,async(c)=>{
   const args=[scope.tenant,scope.store];
   const {rows:[access]}=await c.query("SELECT EXISTS(SELECT 1 FROM commerce.stores WHERE tenant_id=$1 AND id=$2 AND commerce.can_access(tenant_id,id,ARRAY['owner','manager'])) AS allowed",args);
   if(!access.allowed)throw new ReportError(404,'missing');
   if(!['all','empty','low'].includes(filter)||!/^[1-9][0-9]{0,4}$/.test(page))throw new ReportError(422,'invalid');
-  const size=25;
+  const size=exportCsv?2001:25;
   const {rows:[result]}=await c.query(`
    WITH stock AS MATERIALIZED (
     SELECT o.title,k.label,k.code,b.on_hand::text AS stock,b.reserved::text AS "reservedStock",
@@ -82,6 +83,12 @@ export async function stockAlerts(pool,scope,filter,page){
    SELECT (SELECT count(*)::text FROM matches) AS total,
     COALESCE((SELECT jsonb_agg(to_jsonb(shown)-'id'-'free' ORDER BY free,title,label,id) FROM shown),'[]'::jsonb) AS items
   `,[...args,filter,size,(Number(page)-1)*size]);
+  if(exportCsv){
+   if(BigInt(result.total)>2000n)throw new ReportError(409,'export_limit');
+   const keys=['title','label','code','stock','reservedStock','availableStock'];
+   const header=['title','variant','sku','stock','reserved_stock','available_stock'];
+   return '\ufeff'+[header.join(','),...result.items.map(row=>keys.map(key=>csvCell(row[key])).join(','))].join('\r\n')+'\r\n';
+  }
   return {filter,page:Number(page),pageSize:size,...result};
  });
 }

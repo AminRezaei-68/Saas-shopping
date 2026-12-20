@@ -422,14 +422,19 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     if(!actor)stop(401,'required');
     return reply(res,200,await listLocalOrders(pool,{actor,tenant:orders[1],store:orders[2]}));
    }
-   const alerts=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/stock-alerts$/.exec(path);
+   const alerts=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/stock-alerts(\.csv)?$/.exec(path);
    if(req.method==='GET'&&alerts){
-    if(!alerts.slice(1).every(uuid))stop(404,'missing');
+    if(!alerts.slice(1,3).every(uuid))stop(404,'missing');
     if(!session)stop(401,'required');
     const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
     if(!actor)stop(401,'required');
-    return reply(res,200,await stockAlerts(pool,{actor,tenant:alerts[1],store:alerts[2]},
-     url.searchParams.get('filter')??'all',url.searchParams.get('page')??'1'));
+    const file=Boolean(alerts[3]);
+    const result=await stockAlerts(pool,{actor,tenant:alerts[1],store:alerts[2]},
+     url.searchParams.get('filter')??'all',file?'1':url.searchParams.get('page')??'1',file);
+    if(!file)return reply(res,200,result);
+    res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename=stock-alerts.csv',
+     'X-Content-Type-Options':'nosniff','Cache-Control':'no-store'});
+    return res.end(result);
    }
    const report=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/overview(\.html)?$/.exec(path);
    if(req.method==='GET' && report){

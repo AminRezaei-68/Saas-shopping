@@ -94,6 +94,19 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
   await alerts.getByLabel('وضعیت موجودی آزاد',{exact:true}).selectOption('low');
   await blueRow.waitFor();
   assert.equal(await blackRow.count(),0);
+  const stockExport=alerts.getByRole('link',{name:'دانلود CSV همهٔ موارد این فیلتر',exact:true});
+  await stockExport.waitFor();
+  const stockExportUrl=addr+await stockExport.getAttribute('href');
+  assert.match(stockExportUrl,/stock-alerts\.csv\?filter=low$/);
+  assert.equal((await buyer.request.get(stockExportUrl)).status(),401);
+  const report=await seller.request.get(stockExportUrl);
+  assert.equal(report.status(),200);
+  assert.match(report.headers()['content-disposition'],/attachment.*stock-alerts\.csv/);
+  const csv=await report.text();
+  assert.match(csv,/stock,reserved_stock,available_stock/);
+  assert.match(csv,/"P5-BLUE","2","1","1"/);
+  assert.doesNotMatch(csv,/P5-BLACK/);
+
 
   const panel=seller.locator('#paymentReadiness');
   await panel.locator('summary').click();

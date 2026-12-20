@@ -121,16 +121,16 @@ by('installmentCard').addEventListener('close',()=>by('installmentCardBody').rep
 
 function setupStockAlerts(prefix,view){
  const box=by('stockAlerts'),filter=by('stockAlertsFilter'),rows=by('stockAlertsRows'),status=by('stockAlertsStatus');
- const prev=by('stockAlertsPrev'),next=by('stockAlertsNext'),refresh=by('stockAlertsRefresh');
+ const prev=by('stockAlertsPrev'),next=by('stockAlertsNext'),refresh=by('stockAlertsRefresh'),csv=by('stockAlertsCsv');
  const fa=new Intl.NumberFormat('fa-IR');
  const same=()=>view===viewCounter&&!by('workspace').hidden;
  let revision=0,page=1;
- box.hidden=false;filter.value='all';prev.hidden=next.hidden=true;rows.replaceChildren();status.textContent='';
+ box.hidden=false;filter.value='all';prev.hidden=next.hidden=csv.hidden=true;rows.replaceChildren();status.textContent='';
  const load=async requested=>{
   if(!same()||!box.open)return;
   page=requested;
   const sent=++revision;
-  rows.replaceChildren();prev.hidden=next.hidden=true;status.textContent='در حال بارگیری موجودی…';
+  rows.replaceChildren();prev.hidden=next.hidden=csv.hidden=true;status.textContent='در حال بارگیری موجودی…';
   try{
    const result=await request(prefix+'/stock-alerts?'+new URLSearchParams({filter:filter.value,page:String(requested)}));
    if(!same()||sent!==revision||!box.open)return;
@@ -141,6 +141,10 @@ function setupStockAlerts(prefix,view){
    list(rows,result.items,x=>x.title+' • '+x.label+' • کد '+x.code+' • موجودی فیزیکی: '+fa.format(BigInt(x.stock))+
     ' • رزروشده: '+fa.format(BigInt(x.reservedStock))+' • آزاد: '+fa.format(BigInt(x.availableStock)));
    prev.hidden=requested===1;next.hidden=BigInt(requested*result.pageSize)>=total;
+   csv.href=prefix+'/stock-alerts.csv?'+new URLSearchParams({filter:result.filter});
+   csv.hidden=total===0n||total>2000n;
+   if(total>2000n)status.textContent+=' • برای دانلود، فیلتری با حداکثر ۲٬۰۰۰ گونه انتخاب کنید.';
+
   }catch(error){if(same()&&sent===revision&&box.open)status.textContent=error.message;}
  };
  box.ontoggle=()=>{if(box.open)void load(1);else revision++;};
