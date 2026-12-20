@@ -218,6 +218,20 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   });
 
   assert.equal((await getReport('.html',outsiderCookie)).status,404);
+  assert.equal((await getReport('.csv',salesCookie)).status,404);
+  assert.equal((await getReport('.csv',outsiderCookie)).status,404);
+  assert.equal((await fetch(addr+reportPath+'.csv')).status,401);
+  const csv=await getReport('.csv',ownerCookie);
+  assert.equal(csv.status,200);
+  assert.equal(csv.headers.get('cache-control'),'no-store');
+  assert.match(csv.headers.get('content-disposition'),/store-operations[.]csv/);
+  const csvData=Buffer.from(await csv.arrayBuffer()).toString('utf8');
+  assert.equal(csvData[0],'\ufeff');
+  assert.match(csvData,/"ارسال شبیه‌سازی‌شده"/);
+  assert.match(csvData,/"وجه وصولی","","","ریال","به منبع واقعی متصل نیست"/);
+  assert.match(csvData,/"مرجوعی آزمایشی، بدون تغییر موجودی یا بازپرداخت"/);
+  assert.doesNotMatch(csvData,/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+  assert.equal(csvData.split('\r\n').filter(line=>line.startsWith('"رزروهای آزمایشی هفت روز اخیر"')).length,7);
   const html=await getReport('.html',ownerCookie);
   assert.equal(html.headers.get('cache-control'),'no-store');
   const output=await html.text();
@@ -463,6 +477,9 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await printable.getByRole('heading',{name:'گزارش عملیات همین فروشگاه',exact:true}).waitFor();
    assert.equal(await printable.locator('html').getAttribute('dir'),'rtl');
    await printable.close();
+   const operationsDownload=seller.waitForEvent('download');
+   await seller.getByRole('link',{name:'دانلود گزارش CSV عملیات همین فروشگاه',exact:true}).click();
+   assert.equal((await operationsDownload).suggestedFilename(),'store-operations.csv');
 
    assert.equal(await seller.locator('#localOrdersRows details[open] .simulation-tracking-code').count(),0);
    await seller.getByRole('button',{name:'ثبت ارسال شبیه‌سازی‌شده',exact:true}).click();

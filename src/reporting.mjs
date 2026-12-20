@@ -94,9 +94,9 @@ export async function stockAlerts(pool,scope,filter,page,exportCsv=false){
 }
 
 const fa=new Intl.NumberFormat('fa-IR');
-export function operationsHtml(x){
+function operationSections(x){
  const r=x.operations.returns;
- const rows=[
+ return [
   ['سفارش‌های آزمایشی بدون پرداخت',[['همه',x.operations.orders.total],['رزرو فعال',x.operations.orders.open],['منقضی',x.operations.orders.expired],['لغوشده',x.operations.orders.cancelled]]],
   ['آخرین مرحلهٔ ثبت‌شدهٔ تمرین',[['آماده‌سازی',x.operations.simulation.packed],['ارسال شبیه‌سازی‌شده',x.operations.simulation.shipped],['تحویل مرسولهٔ شبیه‌سازی‌شده',x.operations.simulation.delivered],['آمادهٔ تحویل حضوری',x.operations.simulation.pickup_ready],['تحویل حضوری شبیه‌سازی‌شده',x.operations.simulation.picked_up]]],
   ...(r?[['مرجوعی آزمایشی، بدون تغییر موجودی یا بازپرداخت',[
@@ -105,6 +105,22 @@ export function operationsHtml(x){
   ]]]:[]),
   ['موجودی آزاد',[['گونه با موجودی آزاد صفر',x.operations.levels.empty],['گونه با موجودی آزاد ۱ تا ۳ واحد',x.operations.levels.low]]],
  ];
+}
+export function operationsCsv(snapshot){
+ if(!snapshot.canExportCatalog)throw new ReportError(404,'missing');
+ const sections=operationSections(snapshot);
+ const rows=[
+  ['بخش','شاخص','تاریخ میلادی تهران','مقدار','واحد','وضعیت'],
+  ...sections.flatMap(([group,items],index)=>items.map(([label,count])=>
+   [group,label,'',count,'تعداد',index===sections.length-1?'ثبت‌شده':'آزمایشی'])),
+  ...snapshot.daily.map(({day,reservations})=>['رزروهای آزمایشی هفت روز اخیر','رزرو',day,reservations,'تعداد','آزمایشی']),
+  ...[['فروش ناخالص',snapshot.sales.grossIrr],['فروش خالص',snapshot.sales.netIrr],['وجه وصولی',snapshot.sales.collectedIrr]]
+   .map(([label,amount])=>['فروش و وجه وصولی',label,'',amount,'ریال',amount===null?'به منبع واقعی متصل نیست':'ثبت‌شده']),
+ ];
+ return '\ufeff'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n';
+}
+export function operationsHtml(x){
+ const rows=operationSections(x);
  return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
  '<title>گزارش عملیات فروشگاه</title><link rel="stylesheet" href="/assets/store.css"><main><h1>گزارش عملیات همین فروشگاه</h1><p>نسخهٔ قابل چاپ • بدون اطلاعات شخصی</p><div class="grid">'+
  rows.map(([title,values])=>'<article><h2>'+title+'</h2><dl>'+values.map(([k,v])=>'<dt>'+k+'</dt><dd>'+fa.format(BigInt(v))+'</dd>').join('')+'</dl></article>').join('')+

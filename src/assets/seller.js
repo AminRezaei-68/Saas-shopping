@@ -553,6 +553,7 @@ async function loadOffers(){
  by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  by('stockAlerts').hidden=true;by('stockAlerts').open=false;by('stockAlerts').ontoggle=null;
  by('returnMetrics').hidden=true;by('returnMetricCells').replaceChildren();
+ by('opsReportCsv').hidden=true;by('opsReportCsv').removeAttribute('href');
  by('billing').hidden=true;by('billingLimits').hidden=true;by('billingLimitsRows').replaceChildren();for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
  if(!selected){by('dashboard').hidden=true;return;}
@@ -576,7 +577,11 @@ async function loadOffers(){
  if(!stats)return;
  by('opsReport').href=prefix+'/overview.html';
  by('catalogExport').hidden=!stats.canExportCatalog;
- if(stats.canExportCatalog){by('catalogExport').href=prefix+'/catalog-export.csv';setupStockAlerts(prefix,view);}
+ if(stats.canExportCatalog){
+  by('catalogExport').href=prefix+'/catalog-export.csv';
+  by('opsReportCsv').href=prefix+'/overview.csv';by('opsReportCsv').hidden=false;
+  setupStockAlerts(prefix,view);
+ }
  const fa=new Intl.NumberFormat('fa-IR');
  const raw=BigInt(stats.inventory.catalog_valuation_irr), rem=raw%10n;
  const worth=fa.format(raw/10n)+(rem?'٫'+fa.format(rem):'')+' تومان';
