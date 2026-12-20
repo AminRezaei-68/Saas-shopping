@@ -279,7 +279,10 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     const scopes=await transaction(pool,{actor},async(c)=>(await c.query('SELECT DISTINCT tenant_id FROM commerce.memberships ORDER BY tenant_id LIMIT 50')).rows);
     const stores=[];
     for(const {tenant_id:tenant} of scopes){
-     const rows=await transaction(pool,{actor,tenant},async(c)=>(await c.query('SELECT id,slug,label,published FROM commerce.stores WHERE tenant_id=$1 ORDER BY slug LIMIT 50',[tenant])).rows);
+     const rows=await transaction(pool,{actor,tenant},async(c)=>(await c.query(`
+      SELECT id,slug,label,published,
+       commerce.can_access(tenant_id,id,ARRAY['owner','manager','content']) AS can_manage_catalog
+      FROM commerce.stores WHERE tenant_id=$1 ORDER BY slug LIMIT 50`,[tenant])).rows);
      for(const row of rows)stores.push({...row,tenant});
      if(stores.length>=50)break;
     }

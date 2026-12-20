@@ -10,3 +10,10 @@ section:not(.intro){margin:1rem 0}#workspace>section,#sign-in{border:1px solid #
 #paymentExerciseRows bdi{overflow-wrap:anywhere}
 #installmentCard{max-inline-size:min(30rem,calc(100vw - 2rem));max-block-size:calc(100dvh - 2rem);border:1px solid #d6cec0;border-radius:.8rem;padding:1rem;background:#fffefa;color:#262620;overflow:auto}#installmentCard::backdrop{background:#25252688}
 #installmentCard dl{display:grid;grid-template-columns:1fr auto;gap:.45rem 1rem;margin-block:1rem}#installmentCard dd{margin:0;text-align:end}#installmentCard details{margin-block:1rem}
+
+#catalogShortcuts{display:flex;flex-wrap:wrap;gap:.45rem;margin-block:1rem}
+#catalogShortcuts .catalog-shortcut{display:inline-flex;align-items:center;min-block-size:2.75rem;padding:.3rem .8rem;border:1px solid #315747;border-radius:.5rem;color:#203e31;background:#fffefa;text-decoration:none;font:inherit;line-height:1.35}
+#catalogShortcuts .primary{background:#315747;color:#fff}
+#catalogShortcuts .catalog-shortcut:hover{text-decoration:underline}
+#catalogShortcuts .catalog-shortcut:focus-visible,#newOfferTitle:focus,#catalogListTitle:focus{outline:2px solid #914819;outline-offset:3px}
+#newOfferTitle,#catalogListTitle,#importBox{scroll-margin-block-start:1rem}

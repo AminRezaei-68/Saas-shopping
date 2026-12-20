@@ -555,7 +555,10 @@ async function loadOffers(){
  by('returnMetrics').hidden=true;by('returnMetricCells').replaceChildren();
  by('opsReportCsv').hidden=true;by('opsReportCsv').removeAttribute('href');
  by('billing').hidden=true;by('billingLimits').hidden=true;by('billingLimitsRows').replaceChildren();for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
- const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
+ const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();clearImport();
+ const canManage=selected?.can_manage_catalog===true;
+ by('catalogShortcuts').hidden=!selected;by('catalogListTitle').hidden=!selected;by('catalogEmpty').hidden=true;
+ for(const id of ['newOffer','importBox','newOfferLink','importShortcut'])by(id).hidden=!canManage;
  if(!selected){by('dashboard').hidden=true;return;}
  const chosen=selected;
  const billing=loadBilling(chosen,view);
@@ -573,6 +576,7 @@ async function loadOffers(){
  const [offers,stats,choices]=await Promise.all([request(prefix+'/offers'),report,categories,billing,theme,localOrders,support,returns,shipping,payment]);
  if(view!==viewCounter||selected?.id!==chosen.id)return;
  renderOffers(offers,prefix,choices);
+ by('catalogEmpty').hidden=offers.length!==0;
  by('dashboard').hidden=!stats;
  if(!stats)return;
  by('opsReport').href=prefix+'/overview.html';
@@ -1240,19 +1244,21 @@ by('reviseApplication').addEventListener('click',()=>{
  form.hidden=false;by('reviseApplication').hidden=true;by('business').focus();
 });
 onForm('newOffer',async(form,x)=>{
- const chosen=selected;if(!chosen)return;
+ const chosen=selected,view=viewCounter;if(chosen?.can_manage_catalog!==true)return;
  const digits=x.toman.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'');
  if(!/^\d{1,18}$/.test(digits))throw new Error('قیمت را به تومان و بدون اعشار وارد کن.');
  const {toman,...payload}=x;
  await request('/api/tenants/'+chosen.tenant+'/stores/'+chosen.id+'/offers','POST',{...payload,cashIrr:String(BigInt(digits)*10n)});
- form.reset();await loadOffers();show('کالا به صورت پیش‌نویس ذخیره شد.');
+ if(view!==viewCounter||selected?.id!==chosen.id||by('workspace').hidden)return;
+ form.reset();await loadOffers();
+ if(selected?.id===chosen.id&&!by('workspace').hidden)show('کالا به صورت پیش‌نویس ذخیره شد.');
 });
 function clearImport(){
  candidate=null;by('applyImport').hidden=true;by('importRows').replaceChildren();by('importResult').textContent='';
 }
 onForm('importForm',async()=>{
- clearImport();const source=by('importFile').files[0],shop=selected;
- if(!source||!shop)return;
+ clearImport();const source=by('importFile').files[0],shop=selected,view=viewCounter;
+ if(!source||shop?.can_manage_catalog!==true)return;
  const xlsx=/\.xlsx$/i.test(source.name);
  if(!xlsx&&!/\.csv$/i.test(source.name))throw new Error('فایل باید XLSX یا CSV باشد.');
  if(source.size>(xlsx?256:128)*1024)throw new Error(xlsx?'فایل Excel حداکثر ۲۵۶ کیلوبایت است.':'فایل CSV حداکثر ۱۲۸ کیلوبایت است.');
@@ -1262,22 +1268,34 @@ onForm('importForm',async()=>{
   const r=await fetch(base,{method:'POST',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},body:source});
   result=await r.json();if(!r.ok)throw new Error(result.message??'پیش‌نمایش انجام نشد.');
  }else result=await request(base,'POST',{csv:await source.text()});
- if(selected?.id!==shop.id)return;
+ if(view!==viewCounter||selected?.id!==shop.id)return;
  const errors={category_invalid:'کد دستهٔ مرکزی معتبر نیست.',invalid_fields:'فیلدهای کالا معتبر نیستند.',duplicate_in_file:'کد کالا یا نشانی در فایل تکراری است.',column_count:'تعداد ستون‌های ردیف درست نیست.',formula_not_allowed:'فرمول مجاز نیست؛ مقدار ثابت وارد کن.',text_cell_required:'این سلول باید متن باشد؛ مبلغ ریالیِ عددی فقط تا ۱۵ رقم پذیرفته می‌شود.'};
  by('importResult').textContent=result.errors.length?'فایل ثبت نشد. ردیف‌های خطا را اصلاح کن.':('پیش‌نمایش '+result.total+' کالا؛ هیچ کالایی هنوز ثبت نشده است.');
  list(by('importRows'),result.errors.length?result.errors:result.items,result.errors.length?(x=>'ردیف '+x.row+': '+(errors[x.code]??x.code)):(x=>x.title+' • '+x.sku+(x.categoryLabel?' • '+x.categoryLabel:'')));
  if(result.batch){candidate={base,batch:result.batch,shopId:shop.id};by('applyImport').hidden=false;}
 });
 by('applyImport').addEventListener('click',async e=>{
- const c=candidate;if(!c||selected?.id!==c.shopId)return;
+ const c=candidate,view=viewCounter;if(!c||selected?.id!==c.shopId||selected.can_manage_catalog!==true)return;
  const button=e.currentTarget;button.disabled=true;
  try{
   const v=await request(c.base+'/'+c.batch+'/apply','POST',{});
-  await loadOffers();show(v.created+' کالا به‌صورت پیش‌نویس ثبت شد.');
- }catch(error){show(error.message);}finally{button.disabled=false;}
+  if(view!==viewCounter||selected?.id!==c.shopId||by('workspace').hidden)return;
+  await loadOffers();if(selected?.id===c.shopId&&!by('workspace').hidden)show(v.created+' کالا به‌صورت پیش‌نویس ثبت شد.');
+ }catch(error){if(view===viewCounter)show(error.message);}finally{button.disabled=false;}
 });
-by('stores').addEventListener('change',()=>{selected=shops.find(x=>x.id===by('stores').value);loadOffers().catch(e=>show(e.message));});
+by('importShortcut').addEventListener('click',()=>{
+ const box=by('importBox');if(box.hidden)return;
+ box.open=true;box.querySelector('summary').focus();
+});
+function resetCatalogForms(){
+ by('newOffer').reset();by('importForm').reset();by('importBox').open=false;
+}
+by('stores').addEventListener('change',()=>{
+ const next=shops.find(x=>x.id===by('stores').value);
+ if(next?.id===selected?.id)return;
+ selected=next;resetCatalogForms();show('');loadOffers().catch(e=>show(e.message));
+});
 by('logout').addEventListener('click',async()=>{
- try{await request('/api/session','DELETE');stockIntents.clear();by('offers').replaceChildren();by('applications').replaceChildren();by('stores').replaceChildren();shops=[];selected=undefined;agreement=undefined;themeState=null;++viewCounter;openWorkspace(false);show('از حساب خارج شدی.');}catch(e){show(e.message);}
+ try{await request('/api/session','DELETE');stockIntents.clear();by('offers').replaceChildren();by('applications').replaceChildren();by('stores').replaceChildren();shops=[];selected=undefined;resetCatalogForms();clearImport();agreement=undefined;themeState=null;++viewCounter;openWorkspace(false);show('از حساب خارج شدی.');}catch(e){show(e.message);}
 });
 load().catch(e=>{if(e.status===401)openWorkspace(false);else show(e.message);});

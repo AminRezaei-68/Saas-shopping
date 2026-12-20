@@ -25,6 +25,11 @@
 <p id="emptyStores" hidden>فروشگاه تأییدشده‌ای برای این حساب نیست.</p>
 <label for="stores">فروشگاه</label><select id="stores"></select>
 <p id="storeLink"></p>
+<nav id="catalogShortcuts" aria-label="مدیریت کالاها" hidden>
+<a id="newOfferLink" class="catalog-shortcut primary" href="#newOfferTitle" hidden>افزودن کالا</a>
+<a class="catalog-shortcut" href="#catalogListTitle">فهرست کالاها</a>
+<button id="importShortcut" type="button" class="catalog-shortcut" hidden>ثبت گروهی کالا</button>
+</nav>
 <section id="billing" hidden aria-labelledby="billing-title"><h3 id="billing-title">اشتراک فروشنده</h3>
 <p id="billingState"></p><p id="billingPlan"></p><p id="billingNext"></p>
 <section id="billingLimits" hidden aria-labelledby="billing-limits-title"><h4 id="billing-limits-title">مصرف و سقف‌های پلن</h4><ul id="billingLimitsRows"></ul><p>کالاهای پیش‌نویس و منتشرشده شمرده می‌شوند، نه رنگ‌ها و مدل‌های هر کالا. هر حساب فعال تیم و عکس یکسان در فروشگاه‌های این کسب‌وکار فقط یک‌بار شمرده می‌شود.</p></section>
@@ -143,7 +148,9 @@
 <label for="themeHistory">نسخه‌های پیشین</label><select id="themeHistory"></select>
 <button type="button" class="secondary" id="themeRestore" disabled>بازگشت به نسخهٔ انتخاب‌شده</button>
 <p id="themeMessage" role="status"></p></details>
-<form id="newOffer" hidden>
+<form id="newOffer" hidden aria-labelledby="newOfferTitle">
+<h3 id="newOfferTitle" tabindex="-1">افزودن کالا</h3>
+<p>کالا تا زمان انتشار در ویترین نیست. با تغییر فروشگاه، اطلاعات ذخیره‌نشدهٔ این فرم پاک می‌شود.</p>
 <label for="offerCategory">دستهٔ کالا (اختیاری)</label><select id="offerCategory" name="categorySlug"><option value="">بدون دسته</option></select>
 <label for="title">نام کالا</label><input id="title" name="title" maxlength="160" required>
 <label for="offerSlug">نشانی کالا</label><input id="offerSlug" name="slug" dir="ltr" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" maxlength="63" required>
@@ -152,7 +159,8 @@
 <label for="variant">نوع یا مشخصه</label><input id="variant" name="variant" maxlength="100" required>
 <label for="price">قیمت نقدی (تومان)</label><input id="price" name="toman" inputmode="numeric" required aria-describedby="price-help"><small id="price-help">رقم فارسی یا انگلیسی قابل قبول است.</small>
 <button>ذخیرهٔ پیش‌نویس</button></form>
-<ul id="offers"></ul>
+<h3 id="catalogListTitle" tabindex="-1" hidden>فهرست کالاها</h3>
+<p id="catalogEmpty" hidden>هنوز کالایی در این فروشگاه ثبت نشده است.</p><ul id="offers"></ul>
 <details id="importBox" hidden><summary>ثبت گروهی کالا با Excel یا CSV</summary>
 <p><a href="/assets/catalog-template.xlsx" download>دانلود نمونهٔ Excel (XLSX)</a></p>
 <p><a href="/assets/catalog-template.csv" download>دانلود نمونهٔ CSV قابل بازکردن در Excel</a></p>

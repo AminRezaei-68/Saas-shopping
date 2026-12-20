@@ -33,10 +33,16 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
   const x=await r('/api/session','POST',null,{email,password:pw});assert.equal(x.status,201);return x.headers.get('set-cookie').split(';')[0];
  };
  const cashier=randomUUID(),editor=randomUUID();
+ const contentShop=randomUUID();
+ await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label) VALUES($1,$2,'test-catalog-zz-permission','فروشگاه دسترسی محتوا')",[contentShop,a]);
  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'catalog-cashier@example.test',$3),($2,'catalog-editor@example.test',$3)",[cashier,editor,ph]);
  await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'sales'),($5,$6,$3,$4,'content')",[randomUUID(),cashier,a,store,randomUUID(),editor]);
  const cookie=await login('catalog@example.test'),foreignCookie=await login('catalog-other@example.test'),staffCookie=await login('catalog-cashier@example.test');
  const editorCookie=await login('catalog-editor@example.test');
+ await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'content')",[randomUUID(),cashier,a,contentShop]);
+ const permissions=await (await r('/api/me/stores','GET',staffCookie)).json();
+ assert.deepEqual(permissions.map(x=>[x.id,x.can_manage_catalog]),[[store,false],[contentShop,true]]);
+ assert.equal((await (await r('/api/me/stores','GET',editorCookie)).json())[0].can_manage_catalog,true);
  const api='/api/tenants/'+a+'/stores/'+store+'/offers';
  const product={slug:'tea-maker',title:'چاي‌ساز ۱۲ <نمونه>',description:'شرح <em>آزمایشی</em>',sku:'TEA-001',variant:'استاندارد',cashIrr:'17000005'};
  assert.equal((await r('/shop/test-catalog')).status,404);
@@ -117,6 +123,8 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByRole('link',{name:'دانلود گزارش CSV کاتالوگ همین فروشگاه',exact:true}).click();
    assert.equal((await downloadPromise).suggestedFilename(),'catalog-report.csv');
 
+   await page.getByRole('link',{name:'افزودن کالا',exact:true}).click();
+   await page.waitForURL(/#newOfferTitle$/);
    await page.getByLabel('نام کالا',{exact:true}).fill('کتری مرورگر');
    await page.getByLabel('دستهٔ کالا (اختیاری)',{exact:true}).selectOption('kitchen-appliances');
    await page.getByLabel('نشانی کالا',{exact:true}).fill('browser-kettle');
@@ -171,7 +179,8 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await stockPanel.getByLabel('دلیل تغییر موجودی',{exact:true}).fill('بازگشت آزمایشی');
    await stockPanel.getByRole('button',{name:'ثبت تغییر موجودی',exact:true}).click();
    await page.getByText(/کاهش ۳.*بازگشت آزمایشی/).waitFor();
-   await page.getByText('ثبت گروهی کالا با Excel یا CSV',{exact:true}).click();
+   await page.getByRole('button',{name:'ثبت گروهی کالا',exact:true}).click();
+   assert.equal(await page.locator('#importBox').evaluate(x=>x.open),true);
    await page.locator('#importFile').setInputFiles({name:'category.csv',mimeType:'text/csv',buffer:Buffer.from('slug,title,description,sku,variant,cash_irr,category_slug\nbrowser-csv,کتری گروهی,,B-CSV,عادی,1200,kitchen-appliances')});
    await page.getByRole('button',{name:'پیش‌نمایش فایل',exact:true}).click();
    await page.locator('#importRows').getByText(/کتری گروهی.*لوازم برقی آشپزخانه/).waitFor();
@@ -191,6 +200,30 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByRole('heading',{name:'فروشگاه آزمایش',exact:true}).waitFor();
    assert.equal(await page.getByRole('link',{name:'کتری در تب دوم'}).count(),0);
    assert.deepEqual(errors,[]);
+   const scoped=await browser.newPage({viewport:{width:360,height:800}});
+   await scoped.goto(origin+'/seller');
+   await scoped.getByLabel('ایمیل',{exact:true}).fill('catalog-cashier@example.test');
+   await scoped.getByLabel('رمز عبور',{exact:true}).fill(pw);
+   await scoped.getByRole('button',{name:'ورود',exact:true}).click();
+   await scoped.getByText('وارد حساب شدی.').waitFor();
+   await scoped.getByRole('link',{name:'فهرست کالاها',exact:true}).click();
+   await scoped.waitForURL(/#catalogListTitle$/);
+   assert.equal(await scoped.getByRole('link',{name:'افزودن کالا',exact:true}).isVisible(),false);
+   assert.equal(await scoped.getByRole('button',{name:'ثبت گروهی کالا',exact:true}).isVisible(),false);
+   assert.equal(await scoped.locator('#newOffer').isVisible(),false);
+   await scoped.locator('#stores').selectOption(contentShop);
+   await scoped.getByText('هنوز کالایی در این فروشگاه ثبت نشده است.',{exact:true}).waitFor();
+   await scoped.getByRole('link',{name:'افزودن کالا',exact:true}).click();
+   await scoped.getByLabel('نام کالا',{exact:true}).fill('ذخیره‌نشده');
+   await scoped.getByRole('button',{name:'ثبت گروهی کالا',exact:true}).click();
+   await scoped.locator('#importFile').setInputFiles({name:'unsubmitted.csv',mimeType:'text/csv',buffer:Buffer.from('unsubmitted')});
+   await scoped.locator('#stores').selectOption(store);
+   assert.equal(await scoped.locator('#newOffer').isVisible(),false);
+   await scoped.locator('#stores').selectOption(contentShop);
+   assert.equal(await scoped.getByLabel('نام کالا',{exact:true}).inputValue(),'');
+   assert.equal(await scoped.locator('#importBox').evaluate(x=>x.open),false);
+   assert.equal(await scoped.locator('#importFile').evaluate(x=>x.files.length),0);
+   assert.equal(await scoped.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }finally{await browser.close();}
  }
  assert.equal((await update(1,'آماده‌سازی تست رزرو',randomUUID())).status,201);
