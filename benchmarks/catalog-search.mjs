@@ -44,12 +44,32 @@ try{
    FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2`,[t,s]);
  }
  await admin.query('ANALYZE commerce.offers');await admin.query('ANALYZE commerce.skus');
+ if(process.env.COMMERCE_LOAD_PLAN==='1'){
+  const connection=await admin.connect();
+  try{
+   const {rows:[source]}=await connection.query(`SELECT prosrc
+    FROM pg_catalog.pg_proc WHERE oid='commerce.public_catalog_page(text,text,text,bigint,bigint,integer,text)'::regprocedure`);
+   const args=['key','needle','ordering','minimum','maximum','page','category'];
+   // Expand the fixed migration's SQL body so EXPLAIN includes nested plans, not just Function Scan.
+   const inner=source.prosrc.replace(/\b(key|needle|ordering|minimum|maximum|page|category)\b/g,
+    x=>'$'+(args.indexOf(x)+1)+'::'+(['bigint','bigint','int'][args.indexOf(x)-3]??'text'));
+   await connection.query('BEGIN READ ONLY');
+   await connection.query('SET LOCAL ROLE commerce_public_reader');
+   await connection.query("SET LOCAL statement_timeout='5s'");
+   await connection.query('SET LOCAL search_path=pg_catalog');
+   const {rows:[row]}=await connection.query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '+inner,
+    ['benchmark-shop','کتری','low',1000000,3000000,1,null]);
+   console.log(JSON.stringify({plan:row['QUERY PLAN'][0]}));
+   await connection.query('ROLLBACK');
+  }finally{connection.release(true);}
+ }
+
  const before=await counts();
  server.listen(0,'127.0.0.1');await once(server,'listening');
  const url='http://127.0.0.1:'+server.address().port+'/shop/benchmark-shop?'+new URLSearchParams({q:'کتری',sort:'low',min:'100000',max:'300000'});
- async function search(){
+ async function search(target=url){
   const started=performance.now();
-  const res=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(5000)});
+  const res=await fetch(target,{redirect:'error',signal:AbortSignal.timeout(5000)});
   const html=await res.text(), elapsed=performance.now()-started;
   assert.equal(res.status,200);
   assert.equal([...html.matchAll(/href="\/shop\/benchmark-shop\/products\/own-\d+"/g)].length,24);
@@ -60,13 +80,55 @@ try{
  await search();
  measuring=true;
  const timings=[];
- for(let wave=0;wave<rounds;wave++)timings.push(...await Promise.all(Array.from({length:concurrency},search)));
+ for(let wave=0;wave<rounds;wave++)timings.push(...await Promise.all(Array.from({length:concurrency},()=>search())));
  timings.sort((a,b)=>a-b);
  const percentile=p=>Number(timings[Math.ceil(timings.length*p)-1].toFixed(1));
  const after=await counts();
  assert.deepEqual(after,before);
  console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,
   errors:0,p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300}));
+ if(process.env.COMMERCE_LOAD_COMPARE==='1'){
+  measuring=false;
+  // The database was created by the disposable harness above. Candidate only.
+  await admin.query(`ALTER POLICY offer_public_published ON commerce.offers USING(
+   state='published' AND (tenant_id,store_id) IN (SELECT s.tenant_id,s.id FROM commerce.stores s));
+   ALTER POLICY sku_public_active ON commerce.skus USING(
+   active AND (tenant_id,store_id,offer_id) IN (SELECT o.tenant_id,o.store_id,o.id FROM commerce.offers o));
+  `);
+  await search();
+  const samples=[];
+  for(let wave=0;wave<rounds;wave++)samples.push(...await Promise.all(Array.from({length:concurrency},()=>search())));
+  samples.sort((a,b)=>a-b);
+  assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify({candidate:'same_tuple_membership',measuredRequests:samples.length,errors:0,
+   p50Ms:Number(samples[Math.ceil(samples.length*.5)-1].toFixed(1)),
+   p95Ms:Number(samples[Math.ceil(samples.length*.95)-1].toFixed(1)),
+   maxMs:Number(samples.at(-1).toFixed(1))}));
+ }
+ if(process.env.COMMERCE_LOAD_POOL_COMPARE==='1'){
+  const shape=[];
+  for(const max of [5,8,10,5]){
+   const db=new pg.Pool({user:'commerce_runtime',max});
+   const app=application(db);
+   try{
+    app.listen(0,'127.0.0.1');await once(app,'listening');
+    const nextUrl=new URL(url);
+    nextUrl.port=String(app.address().port);
+    await search(nextUrl);
+    const samples=[];
+    for(let wave=0;wave<rounds;wave++)samples.push(...await Promise.all(Array.from({length:concurrency},()=>search(nextUrl))));
+    samples.sort((a,b)=>a-b);
+    shape.push({connections:max,requests:samples.length,
+     p50Ms:Number(samples[Math.ceil(samples.length*.5)-1].toFixed(1)),
+     p95Ms:Number(samples[Math.ceil(samples.length*.95)-1].toFixed(1))});
+   }finally{
+    if(app.listening)await new Promise(resolve=>app.close(resolve));
+    await db.end();
+   }
+  }
+  assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify({poolComparison:shape}));
+ }
  if(profiling){
   const sequential=[];
   for(const [name,args] of [
