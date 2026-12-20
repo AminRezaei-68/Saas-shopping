@@ -27,6 +27,8 @@ export PGDATABASE=commerce COMMERCE_PG_TEST=1
 for file in db/[0-9]*.sql; do psql -X -v ON_ERROR_STOP=1 -q -f "$file"; done
 if [[ "${1:-}" == catalog-load ]]; then
  node benchmarks/catalog-search.mjs
+elif [[ "${1:-}" == checkout-load ]]; then
+ node benchmarks/checkout.mjs
 else
  node --test --test-concurrency=1
 fi
