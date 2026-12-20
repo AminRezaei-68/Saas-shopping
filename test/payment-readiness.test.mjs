@@ -171,7 +171,13 @@ test('seller payment readiness is store scoped, read-only and never reports live
    await oldVersion.getByText('قیمت نقدی ثبت‌شده در این نسخه: ۱۲٬۰۰۰ تومان',{exact:true}).waitFor();
    await oldVersion.getByText('قیمت نقدی امروز: ۱۲٬۵۰۱ تومان',{exact:true}).waitFor();
    assert.equal(await oldVersion.getByRole('list',{name:'جدول اقساط این نسخه'}).locator('li').count(),3);
-   await drafts.getByLabel('مبلغ کل طرح (تومان)',{exact:true}).fill('۱۶٬۰۰۰');
+   await oldVersion.getByRole('button',{name:'استفاده از شرایط این نسخه',exact:true}).click();
+   await drafts.getByText('شرایط در فرم کپی شد؛ هنوز نسخهٔ تازه ذخیره نشده است.',{exact:true}).waitFor();
+   assert.equal(await drafts.getByLabel('مبلغ کل طرح (تومان)',{exact:true}).inputValue(),'14000');
+   assert.equal(await drafts.getByLabel('پیش‌پرداخت طرح (تومان)',{exact:true}).inputValue(),'2000');
+   assert.equal(await drafts.getByLabel('تعداد قسط طرح',{exact:true}).inputValue(),'3');
+   assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.local_installment_drafts WHERE store_id=$1',[store])).rows[0].n,2);
+
    await drafts.getByLabel('پیش‌پرداخت طرح (تومان)',{exact:true}).fill('۲٬۰۰۰');
    await drafts.getByRole('button',{name:'ذخیرهٔ پیش‌نویس طرح',exact:true}).click();
    await drafts.getByText('نسخهٔ ۳ ذخیره شد؛ در ویترین منتشر نشده است.',{exact:true}).waitFor();

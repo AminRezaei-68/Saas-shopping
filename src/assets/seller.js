@@ -101,7 +101,28 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
    const label=document.createElement('p');label.textContent='سررسیدهای نمونه در زمان ساخت نسخه؛ قرارداد یا پرداختی ثبت نشده است.';
    dates.setAttribute('aria-label','جدول اقساط این نسخه');
    list(dates,x.schedule,line=>'قسط '+money.format(line.sequence)+' • '+toman(line.unitsIrr)+' • '+line.jalali.replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[n]).replaceAll('-','/'));
-   details.append(amounts,note,label,dates);item.append(details);rows.append(item);
+   details.append(amounts,note,label,dates);
+   const sku=names.get(x.skuId);
+   if(sku){
+    const reuse=document.createElement('button');reuse.type='button';reuse.className='secondary';
+    reuse.textContent='استفاده از شرایط این نسخه';
+    reuse.addEventListener('click',()=>{
+     if(!current()||form.querySelector('button').disabled)return;
+     const inputToman=value=>{
+      const irr=BigInt(value);return String(irr/10n)+(irr%10n?'.'+String(irr%10n):'');
+     };
+     field.value=sku.id;updateCash();
+     by('installmentDraftTotal').value=inputToman(x.totalIrr);
+     by('installmentDraftDown').value=inputToman(x.downIrr);
+     by('installmentDraftCount').value=String(x.count);
+     const low=BigInt(x.totalIrr)<BigInt(sku.cashIrr);
+     message.textContent='شرایط در فرم کپی شد؛ هنوز نسخهٔ تازه ذخیره نشده است.'+
+      (low?' مبلغ کل را دست‌کم به قیمت نقدی امروز برسانید.':'');
+     by('installmentDraftTotal').focus();
+    });
+    details.append(reuse);
+   }
+   item.append(details);rows.append(item);
   }
   form.hidden=!skus.length;box.hidden=false;
   if(!preserveStatus)message.textContent=skus.length?'':'هنوز کالایی با گونهٔ فعال و مبلغ نقدی مشخص برای طرح وجود ندارد.';
