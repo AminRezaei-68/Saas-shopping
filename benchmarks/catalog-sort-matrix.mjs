@@ -30,6 +30,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
  const compareVisibility=process.env.COMMERCE_LOAD_SORT_POLICY_HTTP==='1';
  const compareLean=process.env.COMMERCE_LOAD_SORT_UNFILTERED_PRICE==='1';
+ const maintenanceTrial=process.env.COMMERCE_LOAD_SORT_MAINTENANCE==='1';
  const leanQuery='SELECT * FROM commerce.benchmark_unfiltered_price_page($1,$2,$3)';
  const compareGrouped=process.env.COMMERCE_LOAD_SORT_POLICY_GROUPED==='1';
  const compareCustom=process.env.COMMERCE_LOAD_SORT_POLICY_CUSTOM==='1';
@@ -46,6 +47,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  const compareHigh=compareBand||compareFloor;
  assert.ok(!compareVisibility||!compareHigh);
  assert.ok(!compareLean||(!compareVisibility&&!compareHigh));
+ assert.ok(!maintenanceTrial||(!compareVisibility&&!compareHigh&&!compareLean));
  if(compareLean){
   await admin.query(await readFile(new URL('./catalog-unfiltered-price-page.sql',import.meta.url),'utf8'));
   await admin.query("UPDATE commerce.offers SET description=repeat('توضیحات ساختگی کالا. ',32)||slug");
@@ -151,7 +153,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
   const cases=new Map();
-  const selected=compareLean?[
+  const selected=maintenanceTrial?[shapes[0],shapes[4]]:compareLean?[
    {name:'unfiltered-high-first',sort:'high',q:'',p:1,bounds:false},
    {name:'unfiltered-low-deep',sort:'low',q:'',p:150,bounds:false},
   ]:compareVisibility?[shapes[0],shapes[4]]:bandNoText?[
@@ -222,9 +224,17 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   }
   const names=[...cases.keys()];
   for(const name of names)assert.equal((await get(name)).pass,true);
-  const waves=compareHigh||compareVisibility||compareLean?names.flatMap(name=>[false,true,true,false].map(flag=>[name,flag])):
+  const waves=maintenanceTrial?[...[...names,...names.toReversed()].map(name=>[name,false]),
+   ...[...names,...names.toReversed()].map(name=>[name,true])]:
+   compareHigh||compareVisibility||compareLean?names.flatMap(name=>[false,true,true,false].map(flag=>[name,flag])):
    [...names,...names.toReversed()].map(name=>[name,false]);
+  let maintained=false;
   for(const [name,flag] of waves){
+   if(maintenanceTrial&&flag&&!maintained){
+    await admin.query('VACUUM (ANALYZE) commerce.offers');
+    await admin.query('VACUUM (ANALYZE) commerce.skus');
+    maintained=true;
+   }
    if(compareVisibility)await selectVisibilityPlan(flag);
    if(flag&&overrideQuery){
     const {args,expectedRows}=cases.get(name);
@@ -236,7 +246,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    const successful=all.filter(x=>x.pass);
    assert.ok(successful.length);
    assert.equal((await get(name)).pass,true);
-   console.log(JSON.stringify({name,...(compareLean?{variant:flag?'late-display-fields':'existing'}:compareVisibility?{variant:flag?(compareCustom?'custom-request-plan':compareGrouped?'group-once-policy-jit-off':'set-membership-jit-off'):'existing'}:compareHigh?{useFloor,variant:candidateName}:{}),concurrency:25,requested:all.length,successful:successful.length,
+   console.log(JSON.stringify({name,...(maintenanceTrial?{variant:flag?'after-fixture-maintenance':'before-fixture-maintenance'}:compareLean?{variant:flag?'late-display-fields':'existing'}:compareVisibility?{variant:flag?(compareCustom?'custom-request-plan':compareGrouped?'group-once-policy-jit-off':'set-membership-jit-off'):'existing'}:compareHigh?{useFloor,variant:candidateName}:{}),concurrency:25,requested:all.length,successful:successful.length,
     temporary:all.length-successful.length,p95Ms:p95(successful.map(x=>x.ms)),loadStart,loadEnd:loadavg()[0]}));
   }
  if(compareVisibility)await selectVisibilityPlan(false);
