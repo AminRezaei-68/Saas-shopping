@@ -125,6 +125,34 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
    dates.setAttribute('aria-label','جدول اقساط این نسخه');
    list(dates,x.schedule,line=>'قسط '+money.format(line.sequence)+' • '+toman(line.unitsIrr)+' • '+line.jalali.replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[n]).replaceAll('-','/'));
    details.append(amounts,note,label,dates);
+   const review=document.createElement('p');
+   const reviewLabels={
+    submitted:'برای بازبینی داخلی ثبت شد؛ منتشر نشده است.',
+    superseded:'این نسخه برای بازبینی ثبت شده بود؛ نسخهٔ تازه‌تری وجود دارد.',
+    needs_update:'این نسخه برای بازبینی ثبت شده بود؛ قیمت امروز نیاز به بررسی دوباره دارد.',
+    not_submitted:x.canSubmitReview?'آمادهٔ ارسال برای بازبینی داخلی.':'فقط آخرین نسخه با قیمت فعلی قابل بازبینی است.'
+   };
+   review.textContent=reviewLabels[x.reviewState]??'وضعیت بازبینی نامشخص است.';details.append(review);
+   if(x.canSubmitReview){
+    const send=document.createElement('button');send.type='button';send.textContent='ارسال برای بازبینی داخلی';
+    send.addEventListener('click',async()=>{
+     if(send.disabled||!current())return;
+     send.disabled=true;
+     try{
+      const answer=await request(path+'/'+encodeURIComponent(x.id)+'/review','POST',{});
+      if(!current())return;
+      if(answer.published!==false||answer.contractCreated!==false)throw new Error('نتیجهٔ معتبر نرسید.');
+      message.textContent='برای بازبینی داخلی ثبت شد؛ منتشر نشده است.';
+      await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.skuId});
+     }catch(error){
+      if(!current())return;
+      message.textContent=error.message;
+      if(error.status===409)await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.skuId});
+      else send.disabled=false;
+     }
+    });
+    details.append(send);
+   }
    const preview=document.createElement('button');preview.type='button';preview.className='secondary';
    preview.textContent='پیش‌نمایش کارت اقساط';
    preview.addEventListener('click',()=>{if(current())showInstallmentCard(x,title,toman,money);});

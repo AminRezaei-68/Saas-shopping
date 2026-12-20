@@ -112,6 +112,26 @@ test('seller payment readiness is store scoped, read-only and never reports live
   assert.doesNotMatch(publicPage,/طرح اقساط|پیش‌نویس|۱۷٬۰۰۰/);
   assert.equal((await admin.query(`SELECT count(*)::int AS n FROM commerce.audit_events WHERE store_id=$1 AND kind='installment.draft.created'`,[store])).rows[0].n,2);
  });
+ await t.test('internal review accepts only the latest valid draft and cannot publish it',async()=>{
+  const base='/api/tenants/'+tenant+'/stores/'+store+'/installment-drafts';
+  const {drafts:[current,old]}=await (await read(Cookie,base)).json();
+  assert.equal(current.canSubmitReview,true);assert.equal(old.canSubmitReview,false);
+  const review=(cookie,id)=>fetch(addr+base+'/'+id+'/review',{method:'POST',headers:{Origin:addr,Cookie:cookie}});
+  assert.equal((await review(Cookie,old.id)).status,409);
+  assert.equal((await review(salesCookie,current.id)).status,404);
+  assert.equal((await review(otherCookie,current.id)).status,404);
+  const simultaneous=await Promise.all([review(Cookie,current.id),review(managerCookie,current.id)]);
+  assert.deepEqual(simultaneous.map(x=>x.status).sort(),[200,201]);
+  const records=await Promise.all(simultaneous.map(x=>x.json()));
+  assert.ok(records.every(x=>x.published===false&&x.contractCreated===false));
+  assert.equal(records[0].reviewSubmittedAt,records[1].reviewSubmittedAt);
+  const submitted=(await (await read(Cookie,base)).json()).drafts[0];
+  assert.equal(submitted.reviewState,'submitted');assert.equal(submitted.canSubmitReview,false);
+  assert.equal(submitted.status,'draft');assert.equal(submitted.published,false);
+  assert.equal((await pool.query('SELECT draft_id FROM commerce.local_installment_review_submissions')).rowCount,0);
+  const publicPage=await (await fetch(addr+'/shop/test-payment-visible/products/test-ready-item')).text();
+  assert.doesNotMatch(publicPage,/بازبینی داخلی|طرح اقساط/);
+ });
  await t.test('historical installment versions keep their price and due dates after catalog changes',async()=>{
   const draftsPath='/api/tenants/'+tenant+'/stores/'+store+'/installment-drafts';
   const get=async()=>(await (await read(Cookie,draftsPath)).json());
@@ -120,6 +140,8 @@ test('seller payment readiness is store scoped, read-only and never reports live
   await admin.query('UPDATE commerce.skus SET cash_irr=125010 WHERE id=$1',[sku]);
   const repriced=await get();
   assert.ok(repriced.drafts.every(x=>x.priceState==='changed'&&x.cashIrr==='120000'&&x.currentCashIrr==='125010'));
+  assert.equal(repriced.drafts[0].reviewState,'needs_update');
+  assert.equal(repriced.drafts[0].canSubmitReview,false);
   assert.deepEqual(repriced.drafts.map(x=>x.schedule),before.drafts.map(x=>x.schedule));
   const priceSnapshot=repriced.drafts.map(x=>x.cashIrr);
   await admin.query('UPDATE commerce.skus SET active=false WHERE id=$1',[sku]);
@@ -196,6 +218,13 @@ test('seller payment readiness is store scoped, read-only and never reports live
    const newVersion=drafts.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۳'});
    await newVersion.locator('summary').click();
    await newVersion.getByText('قیمت نقدی این نسخه با قیمت امروز یکسان است.',{exact:true}).waitFor();
+   await newVersion.getByRole('button',{name:'ارسال برای بازبینی داخلی',exact:true}).click();
+   await newVersion.getByRole('button',{name:'ارسال برای بازبینی داخلی',exact:true}).waitFor({state:'hidden'});
+   await newVersion.locator('summary').click();
+   await newVersion.getByText('برای بازبینی داخلی ثبت شد؛ منتشر نشده است.',{exact:true}).waitFor();
+   const priorReview=drafts.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۲'});
+   await priorReview.locator('summary').click();
+   await priorReview.getByText('این نسخه برای بازبینی ثبت شده بود؛ نسخهٔ تازه‌تری وجود دارد.',{exact:true}).waitFor();
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 
 
