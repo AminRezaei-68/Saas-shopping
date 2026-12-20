@@ -29,6 +29,8 @@ if [[ "${1:-}" == catalog-load ]]; then
  node benchmarks/catalog-search.mjs
 elif [[ "${1:-}" == checkout-load ]]; then
  node benchmarks/checkout.mjs
+elif [[ "${1:-}" == postgres-recovery ]]; then
+ COMMERCE_BENCHMARK_CLUSTER="$base" PGBIN="$pgbin" node benchmarks/postgres-recovery.mjs
 else
  node --test --test-concurrency=1
 fi
