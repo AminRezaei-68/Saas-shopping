@@ -12,15 +12,16 @@ import { css,themeCss,catalogCss,receiptCss,shoppingCss,catalogFilters,catalogCa
 
 import { adjust, stockHistory, InventoryError } from './inventory.mjs';
 
-import { makeDraft, makeCart, quoteWeightedShipping, expirationWorker, CheckoutError } from './checkout.mjs';
+import { makeDraft, makeCart, expirationWorker, CheckoutError } from './checkout.mjs';
 
 import { overview,operationsHtml,ReportError } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
 import { guestSupport,localSupportQueue } from './local-support.mjs';
 import { saveLocalPackageWeight } from './local-package-weight.mjs';
 import { localShippingSettings,saveLocalShipping } from './local-shipping.mjs';
+import { localShippingProvider } from './shipping-provider.mjs';
 import { guestLocalReturn,localReturns } from './local-returns.mjs';
-import { registerLocalOrder,listLocalOrders,cancelLocalOrder,simulateLocalFulfillment,guestLocalOrders,guestLocalTracking } from './local-orders.mjs';
+import { registerLocalOrder,listLocalOrders,cancelLocalOrder,guestLocalOrders } from './local-orders.mjs';
 import { applyTheme,readTheme,ThemeError } from './themes.mjs';
 
 import { attachImage,listImages,removeImage,publicImage,binaryImageBody,MediaError } from './media.mjs';
@@ -69,6 +70,7 @@ function scopedPath(path){
 }
 export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null}={}){
  const configured=origin?new URL(origin):null;
+ const shippingProvider=localShippingProvider(pool,{enabled:localCheckout});
  const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
  const quoteBudget=new LoginBudget({limit:90,window:10*60_000});
  const buyerBudget=new LoginBudget({limit:30,window:10*60_000});
@@ -136,10 +138,10 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     return reply(res,200,await cancelLocalOrder(pool,cancelOrder[1],req.headers['x-guest-token'],cancelOrder[2]));
    }
    const guestTracking=/^\/api\/local-checkout\/([^/]+)\/orders\/([^/]+)\/tracking$/.exec(path);
-   if(req.method==='GET' && guestTracking && localCheckout){
+   if(req.method==='GET' && guestTracking && shippingProvider){
     if(!slugOk(guestTracking[1])||!uuid(guestTracking[2]))stop(404,'missing');
     if(!historyBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
-    return reply(res,200,await guestLocalTracking(pool,guestTracking[1],req.headers['x-guest-token'],guestTracking[2]));
+    return reply(res,200,await shippingProvider.track({shop:guestTracking[1],guest:req.headers['x-guest-token'],orderId:guestTracking[2]}));
    }
    const guestReturn=/^\/api\/local-checkout\/([^/]+)\/orders\/([^/]+)\/return$/.exec(path);
    if(guestReturn && localCheckout && ['GET','POST'].includes(req.method)){
@@ -172,10 +174,11 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     return reply(res,order.replayed?200:201,order);
    }
    const weightQuote=/^\/api\/local-checkout\/([^/]+)\/shipping-quote$/.exec(path);
-   if(req.method==='POST' && weightQuote && localCheckout){
+   if(req.method==='POST' && weightQuote && shippingProvider){
     if(!slugOk(weightQuote[1]))stop(404,'missing');
     if(!quoteBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
-    return reply(res,200,await quoteWeightedShipping(pool,weightQuote[1],await body(req)));
+    const {items,city}=await body(req);
+    return reply(res,200,await shippingProvider.quote({shop:weightQuote[1],items,city}));
    }
    const cart=/^\/api\/local-checkout\/([^/]+)\/cart$/.exec(path);
    if(req.method==='POST' && cart && localCheckout){
@@ -281,13 +284,14 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     return reply(res,200,await localSupportQueue(pool,{actor,tenant:support[1],store:support[2]},support[3]??null));
    }
    const simulate=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/local-orders\/([^/]+)\/simulation$/.exec(path);
-   if(req.method==='POST' && simulate && localCheckout){
+   if(req.method==='POST' && simulate && shippingProvider){
     if(!simulate.slice(1).every(uuid))stop(404,'missing');
     if(!session)stop(401,'required');
     const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
     if(!actor)stop(401,'required');
     const scope={actor,tenant:simulate[1],store:simulate[2]};
-    const x=await simulateLocalFulfillment(pool,scope,simulate[3],(await body(req)).expectedStep);
+    const {expectedStep}=await body(req);
+    const x=await shippingProvider.recordFulfillment({scope,orderId:simulate[3],expectedStep});
     return reply(res,x.replayed?200:201,x);
    }
    const orders=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/local-orders$/.exec(path);
