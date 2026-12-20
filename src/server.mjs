@@ -99,7 +99,7 @@ function retryPublic(res){
   'X-Content-Type-Options':'nosniff'});
  return res.end(publicUnavailable);
 }
-export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null,paymentExerciseEnabled=false,installmentExerciseEnabled=false,listingAdmission=null,cancelListingQuery=null,reuseListingClient=false,broadPricePreview=false,narrowPricePreview=false}={}){
+export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null,paymentExerciseEnabled=false,installmentExerciseEnabled=false,listingAdmission=null,cancelListingQuery=null,reuseListingClient=false,broadPricePreview=false,narrowPricePreview=false,recentAnchorPreview=false}={}){
  const configured=origin?new URL(origin):null;
  const shippingProvider=localShippingProvider(pool,{enabled:localCheckout});
  const paymentExercises=localCheckout===true?storedPaymentExercise(pool):null;
@@ -159,7 +159,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
      if(!release)return retryPublic(res);
     }
     const reads=cancelListingQuery&&!shop[2]&&!shop[3]?catalogReadWork(pool,res,cancelListingQuery,{reuseAfterCancel:reuseListingClient}):null;
-    try{page=await storefront(reads?.pool??pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot),shop[3]??null,broadPricePreview,narrowPricePreview);}
+    try{page=await storefront(reads?.pool??pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot),shop[3]??null,broadPricePreview,narrowPricePreview,recentAnchorPreview);}
     finally{
      if(reads)await reads.drain();
      release?.();
@@ -666,7 +666,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
  const server=application(pool,{paymentExerciseEnabled,installmentExerciseEnabled,origin:'http://127.0.0.1:'+port,
   localCheckout,listingAdmission,cancelListingQuery,reuseListingClient:Boolean(cancelPool),
   broadPricePreview:process.env.COMMERCE_ENABLE_LOCAL_BROAD_RANGE==='1'&&process.env.PGDATABASE==='commerce_preview',
-  narrowPricePreview:process.env.COMMERCE_ENABLE_LOCAL_NARROW_RANGE==='1'&&process.env.PGDATABASE==='commerce_preview',mediaRoot:process.env.COMMERCE_MEDIA_ROOT??null});
+  narrowPricePreview:process.env.COMMERCE_ENABLE_LOCAL_NARROW_RANGE==='1'&&process.env.PGDATABASE==='commerce_preview',
+  recentAnchorPreview:process.env.COMMERCE_ENABLE_LOCAL_RECENT_ANCHOR==='1'&&process.env.PGDATABASE==='commerce_preview',mediaRoot:process.env.COMMERCE_MEDIA_ROOT??null});
  const stopWorker=localCheckout?expirationWorker(pool):()=>{};
  server.requestTimeout=10000;
  server.headersTimeout=5000;
