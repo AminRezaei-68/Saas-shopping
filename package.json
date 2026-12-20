@@ -14,6 +14,7 @@
     "test:checkout-load": "bash tools/test-postgres.sh checkout-load",
     "test:postgres-recovery": "bash tools/test-postgres.sh postgres-recovery",
     "test:app-rollback": "bash tools/test-postgres.sh app-rollback",
+    "test:media-restore": "bash tools/test-postgres.sh media-restore",
     "check:docs": "python3 tools/check_docs.py"
   },
   "dependencies": {

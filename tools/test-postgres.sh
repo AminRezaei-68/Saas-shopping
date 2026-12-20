@@ -37,6 +37,8 @@ elif [[ "${1:-}" == app-rollback ]]; then
  git archive "$baseline" src | tar -xf - -C "$base/app-before"
  ln -s "$PWD/node_modules" "$base/app-before/node_modules"
  COMMERCE_BENCHMARK_CLUSTER="$base" node benchmarks/app-rollback.mjs
+elif [[ "${1:-}" == media-restore ]]; then
+ COMMERCE_BENCHMARK_CLUSTER="$base" PGBIN="$pgbin" node benchmarks/media-restore.mjs
 else
  node --test --test-concurrency=1
 fi
