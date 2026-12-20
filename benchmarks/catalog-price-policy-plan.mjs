@@ -39,7 +39,9 @@ export async function inspectPriceVisibilityPolicy({admin,runtime,tenant}){
  const original=(await admin.query("SELECT roles::text[] AS roles,cmd,qual FROM pg_policies WHERE schemaname='commerce' AND tablename='skus' AND policyname='sku_public_active'")).rows[0];
  assert.deepEqual(original.roles.toSorted(),roles.toSorted());assert.equal(original.cmd,'SELECT');
  const before=await visibility();
- await inspectPriceSort({admin,runtime,variant:'existing-policy'});
+ const diagnoseJit=process.env.COMMERCE_LOAD_SORT_POLICY_JIT_DIAG==='1';
+ await inspectPriceSort({admin,runtime,variant:'existing-policy',diagnoseJit});
+ if(diagnoseJit)await inspectPriceSort({admin,runtime,variant:'existing-policy',diagnoseJit,jitOff:true});
  // Same active flag, same non-null compound key and same offer RLS, but express the test as set membership.
  await admin.query(`ALTER POLICY sku_public_active ON commerce.skus USING(
   active AND (tenant_id,store_id,offer_id) IN (SELECT o.tenant_id,o.store_id,o.id FROM commerce.offers o)
@@ -49,5 +51,6 @@ export async function inspectPriceVisibilityPolicy({admin,runtime,tenant}){
  assert.deepEqual(await visibility(),before);
  assert.equal((await runtime.query('SELECT id FROM commerce.skus WHERE active AND id=$1',[hiddenSku])).rowCount,0);
  console.log(JSON.stringify({sameVisibleIds:Object.fromEntries(roles.map(role=>[role,before[role].length])),hiddenStoreAndSuspendedTenantDenied:true}));
- await inspectPriceSort({admin,runtime,variant:'set-membership-policy'});
+ await inspectPriceSort({admin,runtime,variant:'set-membership-policy',diagnoseJit});
+ if(diagnoseJit)await inspectPriceSort({admin,runtime,variant:'set-membership-policy',diagnoseJit,jitOff:true});
 }
