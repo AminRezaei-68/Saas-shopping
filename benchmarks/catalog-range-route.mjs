@@ -19,6 +19,7 @@ const singleScan='SELECT * FROM commerce.benchmark_range_single_scan($1,$2,$3,$4
 const pricePrefix='SELECT * FROM commerce.benchmark_range_price_prefix($1,$2,$3,$4,$5,$6,$7)';
 const tieSql='SELECT * FROM commerce.benchmark_range_price_ties($1,$2,$3,$4,$5,$6,$7)';
 const narrowSql='SELECT * FROM commerce.benchmark_narrow_price_ties($1,$2,$3,$4,$5,$6,$7)';
+const sparseSql='SELECT * FROM commerce.benchmark_sparse_text_price($1,$2,$3,$4,$5,$6,$7)';
 
 async function installSingleScan(admin){
  const raw=await readFile(new URL('../db/053_public_catalog_bounded_price.sql',import.meta.url),'utf8');
@@ -109,9 +110,11 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  const ties=process.env.COMMERCE_LOAD_RANGE_TIES==='1';
  const narrow=process.env.COMMERCE_LOAD_RANGE_NARROW_TIES==='1';
  const clustered=process.env.COMMERCE_LOAD_RANGE_NARROW_CLUSTERED==='1';
+ const sparseText=process.env.COMMERCE_LOAD_RANGE_SPARSE_TEXT==='1';
  const smallHead=process.env.COMMERCE_LOAD_RANGE_NARROW_SMALL_HEAD==='1';
  assert.ok(!smallHead||clustered&&narrow);
- assert.ok(!clustered||narrow);
+ assert.ok(!clustered||narrow||sparseText);
+ assert.ok(!sparseText||!prefix&&!prototype&&!narrow&&clustered);
  assert.ok(!narrow||!prefix&&!prototype);
  assert.ok(!prefix||!prototype);
  assert.ok(!guard||prefix);
@@ -125,9 +128,10 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
   assert.equal(check('low','9223372036854775806','9223372036854775807',1),false);
  }
  const control=ties?'basePrefix':'bounded';
- const alternative=narrow?'narrowTies':ties?'priceTies':prefix?'pricePrefix':prototype?'singleScan':'generic';
- const alternateSql=narrow?narrowSql:ties?tieSql:prefix?pricePrefix:prototype?singleScan:generic;
+ const alternative=sparseText?'sparseText':narrow?'narrowTies':ties?'priceTies':prefix?'pricePrefix':prototype?'singleScan':'generic';
+ const alternateSql=sparseText?sparseSql:narrow?narrowSql:ties?tieSql:prefix?pricePrefix:prototype?singleScan:generic;
  if(prototype)await installSingleScan(admin);
+ if(sparseText)await admin.query(await readFile(new URL('./catalog-sparse-text-price.sql',import.meta.url),'utf8'));
  if(narrow){
   let candidate=await readFile(new URL('./catalog-narrow-ties.sql',import.meta.url),'utf8');
   if(smallHead){
@@ -220,11 +224,24 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
     const {rows:full}=await runtime.query(bounded,['benchmark-shop','کتری','low','1990000','2010000',1,'home']);
     assert.equal(full.length,25);
     assert.ok(full.every(row=>String(row.cash_irr)==='2000000'));
-    const {rows:rare}=await runtime.query(narrowSql,['benchmark-shop','کتری گروه کم یاب','low','1990000','2010000',1,'home']);
+    const {rows:rare}=await runtime.query(alternateSql,['benchmark-shop','کتری گروه کم یاب','low','1990000','2010000',1,'home']);
     assert.deepEqual(rare.map(x=>x.slug).sort(),['own-12','own-8']);
    }
+   if(sparseText){
+    for(const n of [64,65]){
+     const needle='آزمون حد '+n;
+     const {rowCount}=await admin.query(`UPDATE commerce.offers SET search_title=search_title||' '||$2
+      WHERE tenant_id=$1 AND id IN (
+       SELECT id FROM commerce.offers WHERE tenant_id=$1 AND state='published' ORDER BY id LIMIT $3)`,[tenant,needle,n]);
+     assert.equal(rowCount,n);
+     for(const page of [1,2,3]){
+      const args=['benchmark-shop',needle,'high',1000000,3000000,page,null];
+      assert.deepEqual((await runtime.query(sparseSql,args)).rows,(await runtime.query(bounded,args)).rows);
+     }
+    }
+   }
    const expected={};
-   for(const [name,filters] of Object.entries(cluster?{narrow:cases.narrow,rare:rareCase}:cases).filter(([key])=>!narrow||key==='narrow'||key==='rare')){
+   for(const [name,filters] of Object.entries(cluster?{narrow:sparseText?{...cases.narrow,q:'کتری آزمون'}:cases.narrow,rare:rareCase}:cases).filter(([key])=>!narrow||key==='narrow'||key==='rare')){
     expected[name]=[];
     for(const context of [{sort:'low',page:'1'},{sort:prefix||narrow?'low':'high',page:'1',...(prefix||narrow?{cat:'home'}:{})},{sort:'low',page:'2',cat:'home'}]){
      const params={...filters,...context};
@@ -252,7 +269,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
      await conn.query('ROLLBACK');
     }finally{conn.release(true);}
    }
-   if(prefix||narrow){
+   if(prefix||narrow||sparseText){
     for(const args of [
      ['benchmark-shop','کتری','high',1000000,3000000,1,null],
      ['benchmark-shop','کتری','low',1000000,3000000,3,null],
