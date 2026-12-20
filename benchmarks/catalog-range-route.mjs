@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
+import { cpus, loadavg } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { application } from '../src/server.mjs';
 import { catalogAdmission } from '../src/catalog-admission.mjs';
@@ -50,6 +51,18 @@ async function checkBoundaries({admin,runtime,skuScope,alternateSql}){
  assert.deepEqual(await projected(alternateSql),await projected(bounded));
 }
 
+function prefixEligible([,,ordering,minimum,maximum,page]){
+ if(ordering!=='low'||(page!==1&&page!==2)||minimum===null||maximum===null)return false;
+ const lo=BigInt(minimum),hi=BigInt(maximum);
+ return lo>=0n&&hi>lo&&4n*(hi-lo)>=lo;
+}
+
+function hostMeter(){
+ return cpus().reduce(({total,idle},{times})=>({
+  total:total+Object.values(times).reduce((a,b)=>a+b,0),idle:idle+times.idle,
+ }),{total:0,idle:0});
+}
+
 function percentile(values){
  const sorted=[...values].sort((a,b)=>a-b);
  return values.length?Number(sorted[Math.ceil(values.length*.95)-1].toFixed(1)):null;
@@ -60,7 +73,17 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
  const prototype=process.env.COMMERCE_LOAD_RANGE_SINGLE_SCAN==='1';
  const prefix=process.env.COMMERCE_LOAD_RANGE_PREFIX==='1';
+ const guard=process.env.COMMERCE_LOAD_RANGE_PREFIX_GUARD==='1';
  assert.ok(!prefix||!prototype);
+ assert.ok(!guard||prefix);
+ if(guard){
+  const check=(ordering,minimum,maximum,page)=>prefixEligible(['x','',ordering,minimum,maximum,page,null]);
+  assert.equal(check('low','1000000','3000000',1),true);
+  assert.equal(check('low','1990000','2010000',2),false);
+  assert.equal(check('high','1000000','3000000',1),false);
+  assert.equal(check('low','1000000','3000000',3),false);
+  assert.equal(check('low','9223372036854775806','9223372036854775807',1),false);
+ }
  const alternative=prefix?'pricePrefix':prototype?'singleScan':'generic';
  const alternateSql=prefix?pricePrefix:prototype?singleScan:generic;
  if(prototype)await installSingleScan(admin);
@@ -75,12 +98,15 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  const waveOrder=['bounded',alternative,alternative,'bounded'];
  const servers={};
  const calls={bounded:0,[alternative]:0};
+ let prefixCalls=0;
  try{
   for(const path of Object.keys(calls)){
    const pool={query:(sql,args)=>{
     if(sql!==bounded)return runtime.query(sql,args);
     calls[path]++;
-    return runtime.query(path===alternative?alternateSql:bounded,args);
+    const useAlternative=path===alternative&&(!guard||prefixEligible(args));
+    if(useAlternative&&prefix)prefixCalls++;
+    return runtime.query(useAlternative?alternateSql:bounded,args);
    }};
    const instance=application(pool,{warn:error=>console.error(error),listingAdmission:catalogAdmission({
     activeLimit:5,waitingLimit:28,waitMs:1000,
@@ -142,7 +168,8 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
    }
    for(const name of (distribution==='uniform'?['broad','narrow']:['narrow','broad'])){
     for(const path of waveOrder){
-     const previous=calls[path], results=[];
+     const previous=calls[path], previousPrefix=prefixCalls, results=[];
+     const cpuStart=hostMeter(), loadStart=loadavg()[0];
      const start=performance.now();
      for(let round=0;round<rounds;round++){
       const reads=await Promise.all(Array.from({length:workersPerWave},(_,worker)=>{
@@ -155,12 +182,20 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
       results.push(...reads);
      }
      const elapsedMs=performance.now()-start;
+     const cpuEnd=hostMeter(), cpuTotal=cpuEnd.total-cpuStart.total;
+     const cpuBusy=cpuTotal>0?Number((100*(1-(cpuEnd.idle-cpuStart.idle)/cpuTotal)).toFixed(1)):null;
      const successes=results.filter(item=>item.html!==null);
      assert.ok(successes.length>0&&calls[path]-previous>=successes.length);
+     const routed=prefixCalls-previousPrefix;
+     if(guard){
+      if(path===alternative&&name==='broad')assert.ok(routed>=successes.length);
+      else assert.equal(routed,0);
+     }
      const probe=expected[name][0];
      assert.equal((await get(path,probe.params)).html,probe.html);
      console.log(JSON.stringify({distribution,range:name,path,concurrency,
       requested:results.length,successful:successes.length,temporary:results.length-successes.length,
+      ...(prefix?{guard,prefixCalls:routed}:{}),host:{loadStart,loadEnd:loadavg()[0],cpuBusy},
       p95Ms:percentile(successes.map(r=>r.ms)),elapsedMs:Number(elapsedMs.toFixed(1))}));
     }
    }

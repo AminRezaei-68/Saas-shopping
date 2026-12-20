@@ -11,7 +11,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
    WHERE k.tenant_id=s.tenant_id AND k.store_id=s.id AND k.active
     AND k.cash_irr BETWEEN minimum AND maximum
    ORDER BY k.cash_irr
-   LIMIT (256*coalesce(page,1))
+   LIMIT (256*greatest(1,least(coalesce(page,1),2)))
   ) prefix
   WHERE s.slug=key AND ordering='low' AND coalesce(page,1) BETWEEN 1 AND 2
  ), focused AS MATERIALIZED (
