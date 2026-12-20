@@ -30,6 +30,9 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
  assert.equal(original.split(from).length,2);
  const installed=process.env.COMMERCE_LOAD_RANGE_INSTALLED==='1';
  const upperOnly=process.env.COMMERCE_LOAD_UPPER_ONLY==='1';
+ const adaptive=process.env.COMMERCE_LOAD_CEILING_ADAPTIVE==='1';
+ assert.ok(!adaptive||upperOnly&&installed);
+ if(adaptive)await admin.query(await readFile(new URL('./catalog-adaptive-ceiling.sql',import.meta.url),'utf8'));
  const materialized=upperOnly||installed||process.env.COMMERCE_LOAD_RANGE_MATERIALIZED==='1';
  const revised=original.replace(from,upperOnly?to.slice(0,to.indexOf('\n  WHERE NOT EXISTS'))
   .replace('k.cash_irr BETWEEN minimum AND maximum','k.cash_irr<=maximum'):to);
@@ -39,9 +42,13 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
  const list='SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)';
  let route='baseline';
  const withZeroLowerBound=args=>[...args.slice(0,3),'0',...args.slice(4)];
+ const adaptiveSql='SELECT * FROM commerce.benchmark_adaptive_ceiling($1,$2,$3,$4,$5,$6)';
+ const upperQuery=args=>adaptive
+  ?runtime.query(adaptiveSql,[...args.slice(0,3),...args.slice(4)])
+  :runtime.query(current,withZeroLowerBound(args));
  const dedicated=application({query:(sql,args)=>{
   if(installed&&upperOnly&&route==='prefilter'&&sql===list&&args[3]===null&&args[4]!==null)
-   return runtime.query(current,withZeroLowerBound(args));
+   return upperQuery(args);
   return runtime.query(sql===current&&(!installed||route==='baseline')?list:sql,args);
  }},{listingAdmission:catalogAdmission({activeLimit:8,waitingLimit:25,waitMs:1000})});
  try{
@@ -62,7 +69,7 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
   ['benchmark-shop','کتری','low',1950000,2050000,1,null],['benchmark-shop','کتری','high',1400000,1300000,1,'home']
  ].map((row,i)=>upperOnly?[...row.slice(0,3),null,i===0||i===1?800000:i===9?0:row[4],...row.slice(5)]:row);
  const rows=(sql=list)=>Promise.all(inputs.map(x=>
-  runtime.query(sql,upperOnly&&installed&&sql===current?withZeroLowerBound(x):x).then(r=>r.rows)));
+  (upperOnly&&installed&&sql===current?upperQuery(x):runtime.query(sql,x)).then(r=>r.rows)));
  const getAttrs=async()=> (await admin.query(`SELECT proowner,prosecdef,proacl::text,proconfig FROM pg_catalog.pg_proc
   WHERE oid='commerce.public_catalog_page(text,text,text,bigint,bigint,integer,text)'::regprocedure`)).rows[0];
  const privileges=await getAttrs(),results=[];
@@ -75,6 +82,44 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
    await admin.query("UPDATE commerce.offers SET search_title='کتری مرز آزمون' WHERE slug='own-4'");
   }else await admin.query("UPDATE commerce.skus SET cash_irr=2000000 WHERE active");
   await admin.query('ANALYZE commerce.skus');
+  if(adaptive){
+   const {rows:[routing]}=await admin.query(`SELECT commerce.benchmark_ceiling_has_many('benchmark-shop',800000) AS low,
+    commerce.benchmark_ceiling_has_many('benchmark-shop',2100000) AS high,
+    commerce.benchmark_ceiling_has_many('unknown-store',2100000) AS unknown`);
+   assert.deepEqual(routing,{low:false,high:true,unknown:false});
+   console.log(JSON.stringify({distribution,ceilingRouting:routing}));
+   if(process.env.COMMERCE_LOAD_CEILING_ROUTING_ONLY==='1'){
+    const c=await admin.connect(), key='benchmark-shop', cap=800000;
+    const branch=async client=>(await client.query('SELECT commerce.benchmark_ceiling_has_many($1,$2) AS many',[key,cap])).rows[0].many;
+    const expected=async client=>(await client.query(list,[key,'کتری','low',null,cap,1,'home'])).rows;
+    const actual=async client=>(await client.query(adaptiveSql,[key,'کتری','low',cap,1,'home'])).rows;
+    const oldRows=await expected(admin);
+    assert.deepEqual(await actual(admin),oldRows);
+    try{
+     await c.query('BEGIN');
+     const {rowCount}=await c.query(`UPDATE commerce.skus SET cash_irr=700000 WHERE id IN (
+       SELECT k.id FROM commerce.skus k JOIN commerce.offers o ON o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
+       JOIN commerce.stores s ON s.id=k.store_id AND s.tenant_id=k.tenant_id
+       WHERE s.slug=$1 AND k.active AND k.cash_irr>$2 AND o.state='published'
+       LIMIT 1600)`,[key,cap]);
+     assert.equal(rowCount,1600);
+     assert.equal(await branch(c),true);
+     assert.equal(await branch(admin),false);
+     assert.deepEqual(await actual(c),await expected(c));
+     assert.deepEqual(await actual(admin),oldRows);
+     await c.query('ROLLBACK');
+     assert.equal(await branch(admin),false);
+     assert.deepEqual(await actual(admin),oldRows);
+    }finally{
+     await c.query('ROLLBACK');c.release();
+    }
+    const {rows:[privileges]}=await admin.query(`SELECT
+     has_function_privilege('commerce_runtime','commerce.benchmark_ceiling_has_many(text,bigint)','EXECUTE') AS probe,
+     has_function_privilege('commerce_runtime','commerce.benchmark_adaptive_ceiling(text,text,text,bigint,integer,text)','EXECUTE') AS listing`);
+    assert.deepEqual(privileges,{probe:false,listing:true});
+    return {ceilingRoutingRollback:true,scopedProbe:true,outsideSnapshotUnchanged:true};
+   }
+  }
   if(process.env.COMMERCE_LOAD_SELECTIVE_RANGE_PLAN==='1'){
    const connection=await admin.connect();
    try{
@@ -178,6 +223,6 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
    }
   }
  }
- return {selectiveRangeComparison:results,matchingSqlCasesPerDistribution:inputs.length,concurrency,materialized,installed,upperOnly};
+ return {selectiveRangeComparison:results,matchingSqlCasesPerDistribution:inputs.length,concurrency,materialized,installed,upperOnly,adaptive};
  }finally{if(dedicated.listening)await new Promise(resolve=>dedicated.close(resolve));}
 }
