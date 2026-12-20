@@ -22,6 +22,17 @@ const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const guest=token(),otherGuest=token(),key=randomUUID();
 const api='/api/local-checkout/rollback-shop', product='/shop/rollback-shop/products/rollback-item';
 const items=[{product:'rollback-item',quantity:1,expectedCashIrr:'180005',skuId:sku}];
+function productContract(response){
+ assert.equal(response.status,200);
+ assert.match(response.type,/text\/html/);
+ const title=/<h1>([^<]+)<\/h1>/.exec(response.body)?.[1];
+ const price=/id="product-price">([^<]+)<\/p>/.exec(response.body)?.[1];
+ const item=/data-product="([^"]+)"/.exec(response.body)?.[1];
+ const cash=/data-cash="([^"]+)"/.exec(response.body)?.[1];
+ const canAdd=/<button [^>]*id="cart-add"[^>]*>افزودن به سبد خرید<\/button>/.test(response.body);
+ const cartLink=/href="\/shop\/rollback-shop\/cart"/.test(response.body);
+ return {title,price,item,cash,canAdd,cartLink};
+}
 let live=null;
 async function start(app){
  assert.equal(live,null);
@@ -54,7 +65,9 @@ try{
  const missing='/shop/rollback-shop/products/missing-product';
  let call=await start(current);
  assert.equal((await call('/health/ready')).status,200);
- const page=await call(product);assert.equal(page.status,200);
+ const page=await call(product);
+ const contract=productContract(page);
+ assert.deepEqual(contract,{title:'کالای آزمون بازگشت',price:'۱۸٬۰۰۰٫۵ تومان',item:'rollback-item',cash:'180005',canAdd:true,cartLink:true});
  assert.match((await call(missing)).type,/text\/html/);
  const cart=await call(api+'/cart',{items});
  assert.equal(cart.status,201);assert.equal(cart.body.paymentEnabled,false);
@@ -65,7 +78,7 @@ try{
  await stop();
  call=await start(previous);
  assert.equal((await call('/health/ready')).status,200);
- assert.deepEqual(await call(product),page);
+ assert.deepEqual(productContract(await call(product)),contract);
  assert.match((await call(missing)).type,/application\/json/);
  assert.deepEqual(await call(api+'/orders'),history);
  assert.doesNotMatch(JSON.stringify((await call(api+'/orders',undefined,otherGuest)).body),new RegExp(order.body.id));
@@ -77,6 +90,7 @@ try{
  await stop();
  call=await start(current);
  assert.equal((await call('/health/ready')).status,200);
+ assert.deepEqual(await call(product),page);
  assert.deepEqual(await call(api+'/orders'),history);
  const {rows:[records]}=await admin.query(`SELECT b.on_hand,b.reserved,
   (SELECT count(*)::int FROM commerce.local_orders WHERE tenant_id=$1) AS orders,
