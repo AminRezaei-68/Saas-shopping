@@ -19,6 +19,7 @@ import { subscriptionOverview } from './subscription.mjs';
 import { paymentReadiness } from './payment-readiness.mjs';
 import { PaymentExerciseError } from './payment-exercise.mjs';
 import { storedPaymentExercise } from './stored-payment-exercise.mjs';
+import { merchantForPanelExercise,verifyPanelExerciseFixture } from './panel-payment-scenarios.mjs';
 import { guestSupport,localSupportQueue } from './local-support.mjs';
 import { saveLocalPackageWeight } from './local-package-weight.mjs';
 import { localShippingSettings,saveLocalShipping } from './local-shipping.mjs';
@@ -76,7 +77,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
  const shippingProvider=localShippingProvider(pool,{enabled:localCheckout});
  const paymentExercises=localCheckout===true?storedPaymentExercise(pool):null;
  const paymentExerciseRunner=localCheckout===true&&paymentExerciseEnabled===true?storedPaymentExercise(pool,{
-  verifyFixture:async x=>({status:'verified',attemptId:x.id,fixtureMerchant:x.fixtureMerchant,amountUnits:x.amountUnits,unit:x.unit})
+  verifyFixture:verifyPanelExerciseFixture
  }):null;
  const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
  const quoteBudget=new LoginBudget({limit:90,window:10*60_000});
@@ -297,9 +298,11 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     try{
      if(req.method==='GET')return reply(res,200,await paymentExerciseRunner.eligibleOrders(scope));
      const input=await body(req);
-     if(Object.keys(input).length!==1||!uuid(input.orderId))stop(422,'invalid');
+     if(!Object.keys(input).every(k=>k==='orderId'||k==='scenario')||!uuid(input.orderId))stop(422,'invalid');
+     const fixtureMerchant=merchantForPanelExercise(Object.hasOwn(input,'scenario')?input.scenario:'approve');
+     if(!fixtureMerchant)stop(422,'invalid');
      const attempt=await paymentExerciseRunner.start(scope,{
-      orderId:input.orderId,requestId:input.orderId,unit:'IRR',fixtureMerchant:'fixture-seller-panel'
+      orderId:input.orderId,requestId:input.orderId,unit:'IRR',fixtureMerchant
      });
      return reply(res,200,await paymentExerciseRunner.verify(scope,attempt.id));
     }catch(error){

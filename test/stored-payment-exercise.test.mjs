@@ -124,7 +124,7 @@ test('payment exercises persist across DB connections and reconcile independentl
 
  await t.test('preview-only run completes one exercise and never charges or dispatches',async()=>{
   await admin.query("UPDATE commerce.local_shipping_methods SET enabled=true WHERE store_id=$1",[store]);
-  const apiOrder=await draftOrder(),browserOrder=await draftOrder();
+  const apiOrder=await draftOrder(),browserOrder=await draftOrder(),unknownOrder=await draftOrder();
   const stock=async()=>((await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0]);
   const stockBefore=await stock();
   const server=application(pool,{localCheckout:true,paymentExerciseEnabled:true,warn:e=>t.diagnostic(e)});
@@ -147,11 +147,18 @@ test('payment exercises persist across DB connections and reconcile independentl
    assert.equal((await send(outsideCookie,{orderId:apiOrder.id})).status,404);
    assert.equal((await send(ownerCookie,{orderId:apiOrder.id,amountIrr:'1'})).status,422);
    const before=await (await options(ownerCookie)).json();
-   assert.deepEqual(new Set(before.map(x=>x.id)),new Set([apiOrder.id,browserOrder.id]));
+   assert.deepEqual(new Set(before.map(x=>x.id)),new Set([apiOrder.id,browserOrder.id,unknownOrder.id]));
    const result=await Promise.all([send(ownerCookie,{orderId:apiOrder.id}),send(ownerCookie,{orderId:apiOrder.id})]);
    assert.deepEqual(result.map(x=>x.status),[200,200]);
    const rows=await Promise.all(result.map(x=>x.json()));
    assert.deepEqual(rows[0],rows[1]);assert.equal(rows[0].state,'simulated_verified');assert.equal(rows[0].moneyReceived,false);
+   assert.equal((await send(ownerCookie,{orderId:apiOrder.id,scenario:'decline'})).status,409);
+   assert.equal((await send(ownerCookie,{orderId:unknownOrder.id,scenario:'other'})).status,422);
+   const unknownResult=await (await send(ownerCookie,{orderId:unknownOrder.id,scenario:'unknown'})).json();
+   assert.equal(unknownResult.state,'needs_reconciliation');
+   assert.equal(unknownResult.reason,'provider_status_unknown');
+   assert.equal(unknownResult.moneyReceived,false);
+   assert.deepEqual(await (await send(ownerCookie,{orderId:unknownOrder.id,scenario:'unknown'})).json(),unknownResult);
    const after=await (await options(ownerCookie)).json();
    assert.deepEqual(after.map(x=>x.id),[browserOrder.id]);
    if(process.env.COMMERCE_BROWSER_TEST==='1'){
@@ -166,9 +173,11 @@ test('payment exercises persist across DB connections and reconcile independentl
      const panel=page.locator('#paymentReadiness');
      await panel.locator('summary').click();
      await panel.getByLabel('سفارش آزمایشی',{exact:true}).selectOption(browserOrder.id);
+     await panel.getByLabel('نتیجهٔ شبیه‌سازی',{exact:true}).selectOption('decline');
      await panel.getByRole('button',{name:'اجرای تمرین پرداخت',exact:true}).click();
-     await panel.getByText('تمرین ثبت شد. هیچ وجهی دریافت نشد.',{exact:true}).waitFor();
+     await panel.getByText('رد آزمایشی ثبت شد. هیچ وجهی دریافت نشد.',{exact:true}).waitFor();
      await panel.locator('#paymentExerciseRows').getByText(browserOrder.id,{exact:true}).waitFor();
+     await panel.locator('#paymentExerciseRows li').filter({hasText:browserOrder.id}).filter({hasText:'رد آزمایشی'}).waitFor();
      await panel.getByRole('button',{name:'اجرای تمرین پرداخت',exact:true}).waitFor({state:'hidden'});
     }finally{await browser.close();}
    }

@@ -48,6 +48,8 @@
 <p id="paymentRunnerHelp">فقط برای تمرین محلی: سفارش آزمایشیِ دارای رزرو فعال را انتخاب کنید. هیچ پولی دریافت نمی‌شود.</p>
 <form id="paymentRunnerForm" hidden>
 <label for="paymentRunnerOrder">سفارش آزمایشی</label><select id="paymentRunnerOrder" required aria-describedby="paymentRunnerHelp"></select>
+<label for="paymentRunnerScenario">نتیجهٔ شبیه‌سازی</label>
+<select id="paymentRunnerScenario"><option value="approve">تأیید آزمایشی</option><option value="decline">رد آزمایشی</option><option value="unknown">نتیجهٔ نامعلوم</option></select>
 <button type="submit">اجرای تمرین پرداخت</button>
 </form>
 <p id="paymentRunnerState" role="status"></p>

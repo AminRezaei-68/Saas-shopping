@@ -64,7 +64,7 @@ async function loadPaymentExercises(prefix,view){
  }
 }
 async function loadPaymentRunner(prefix,view,{preserveStatus=false}={}){
- const box=by('paymentRunner'),form=by('paymentRunnerForm'),status=by('paymentRunnerState'),select=by('paymentRunnerOrder');
+ const box=by('paymentRunner'),form=by('paymentRunnerForm'),status=by('paymentRunnerState'),select=by('paymentRunnerOrder'),scenario=by('paymentRunnerScenario');
  if(!preserveStatus){status.textContent='';form.hidden=true;}
  try{
   const path=prefix+'/payment-exercise-runner',orders=await request(path);
@@ -84,16 +84,17 @@ async function loadPaymentRunner(prefix,view,{preserveStatus=false}={}){
    e.preventDefault();
    const button=form.querySelector('button');
    if(button.disabled||!select.value||view!==viewCounter)return;
-   button.disabled=true;select.disabled=true;status.textContent='در حال اجرای تمرین بدون دریافت وجه…';
+   button.disabled=true;select.disabled=true;scenario.disabled=true;status.textContent='در حال اجرای تمرین بدون دریافت وجه…';
    try{
-    const reply=await request(path,'POST',{orderId:select.value});
+    const reply=await request(path,'POST',{orderId:select.value,scenario:scenario.value});
     if(view!==viewCounter||by('workspace').hidden)return;
     if(reply.simulation!==true||reply.moneyReceived!==false)throw new Error('نتیجهٔ معتبر نرسید.');
     status.textContent=reply.state==='simulated_verified'?'تمرین ثبت شد. هیچ وجهی دریافت نشد.':
-     'نتیجهٔ تمرین ثبت شد؛ جزئیات را در سوابق ببینید.';
+     reply.state==='simulated_declined'?'رد آزمایشی ثبت شد. هیچ وجهی دریافت نشد.':
+     'نتیجه قطعی نبود و برای بررسی ثبت شد. هیچ وجهی دریافت نشد.';
     await Promise.all([loadPaymentExercises(prefix,view),loadPaymentRunner(prefix,view,{preserveStatus:true})]);
    }catch(error){if(view===viewCounter)status.textContent=error.message;}
-   finally{if(view===viewCounter){button.disabled=false;select.disabled=false;}}
+   finally{if(view===viewCounter){button.disabled=false;select.disabled=false;scenario.disabled=false;}}
   };
  }catch(e){
   if(e.status===401||e.status===404||view!==viewCounter||by('workspace').hidden)return;
@@ -137,6 +138,7 @@ async function loadOffers(){
  by('paymentHeadline').textContent='';by('paymentLocalChecks').replaceChildren();by('paymentLiveChecks').replaceChildren();
  by('paymentExerciseHistory').hidden=true;by('paymentExerciseRows').replaceChildren();by('paymentExerciseStatus').textContent='';
  by('paymentRunner').hidden=true;by('paymentRunnerForm').hidden=true;by('paymentRunnerForm').onsubmit=null;
+ by('paymentRunnerScenario').value='approve';by('paymentRunnerScenario').disabled=false;
  by('paymentRunnerOrder').disabled=false;by('paymentRunnerForm').querySelector('button').disabled=false;
  by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
