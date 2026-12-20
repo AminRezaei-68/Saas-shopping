@@ -40,7 +40,7 @@ export async function listLocalOrders(pool,scope){
   const {rows:[{allowed}]}=await c.query("SELECT commerce.can_access($1,$2,ARRAY['owner','manager','sales','finance']) AS allowed",[scope.tenant,scope.store]);
   if(!allowed)throw new CheckoutError(404,'missing');
   return (await c.query(`
-   SELECT o.id,item_snapshot,goods_subtotal_irr,hold_expires_at,created_at,payment_state,
+   SELECT o.id,item_snapshot,goods_subtotal_irr,hold_expires_at,created_at,payment_state,fulfillment_method,
     commerce.can_access(o.tenant_id,o.store_id,ARRAY['owner','manager','sales']) AS can_simulate,
     coalesce((SELECT max(e.step) FROM commerce.local_fulfillment_events e WHERE e.order_id=o.id AND e.tenant_id=o.tenant_id AND e.store_id=o.store_id),0) AS simulation_step,
     (SELECT e.simulation_tracking_code FROM commerce.local_fulfillment_events e

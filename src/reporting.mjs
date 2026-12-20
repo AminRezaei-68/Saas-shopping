@@ -32,11 +32,14 @@ export async function overview(pool,{actor,tenant,store}){
     (count(*) FILTER(WHERE cancelled_at IS NULL AND hold_expires_at>now()))::text open
    FROM commerce.local_orders WHERE tenant_id=$1 AND store_id=$2`,[tenant,store])).rows[0];
   const simulation=(await c.query(`
-   WITH steps AS (SELECT max(step) AS step FROM commerce.local_fulfillment_events
-    WHERE tenant_id=$1 AND store_id=$2 GROUP BY order_id)
+   WITH steps AS (SELECT max(e.step) AS step,o.fulfillment_method FROM commerce.local_fulfillment_events e
+    JOIN commerce.local_orders o ON o.tenant_id=e.tenant_id AND o.store_id=e.store_id AND o.id=e.order_id
+    WHERE e.tenant_id=$1 AND e.store_id=$2 GROUP BY e.order_id,o.fulfillment_method)
    SELECT (count(*) FILTER(WHERE step=1))::text packed,
-    (count(*) FILTER(WHERE step=2))::text shipped,
-    (count(*) FILTER(WHERE step=3))::text delivered FROM steps`,[tenant,store])).rows[0];
+    (count(*) FILTER(WHERE step=2 AND fulfillment_method IS DISTINCT FROM 'pickup'))::text shipped,
+    (count(*) FILTER(WHERE step=3 AND fulfillment_method IS DISTINCT FROM 'pickup'))::text delivered,
+    (count(*) FILTER(WHERE step=2 AND fulfillment_method='pickup'))::text pickup_ready,
+    (count(*) FILTER(WHERE step=3 AND fulfillment_method='pickup'))::text picked_up FROM steps`,[tenant,store])).rows[0];
   const levels=(await c.query(`
    SELECT (count(*) FILTER(WHERE on_hand-reserved=0))::text empty,
     (count(*) FILTER(WHERE on_hand-reserved BETWEEN 1 AND 3))::text low
@@ -49,7 +52,7 @@ const fa=new Intl.NumberFormat('fa-IR');
 export function operationsHtml(x){
  const rows=[
   ['سفارش‌های آزمایشی بدون پرداخت',[['همه',x.operations.orders.total],['رزرو فعال',x.operations.orders.open],['منقضی',x.operations.orders.expired],['لغوشده',x.operations.orders.cancelled]]],
-  ['آخرین مرحلهٔ ثبت‌شدهٔ تمرین',[['بسته‌بندی',x.operations.simulation.packed],['ارسال شبیه‌سازی‌شده',x.operations.simulation.shipped],['تحویل شبیه‌سازی‌شده',x.operations.simulation.delivered]]],
+  ['آخرین مرحلهٔ ثبت‌شدهٔ تمرین',[['آماده‌سازی',x.operations.simulation.packed],['ارسال شبیه‌سازی‌شده',x.operations.simulation.shipped],['تحویل مرسولهٔ شبیه‌سازی‌شده',x.operations.simulation.delivered],['آمادهٔ تحویل حضوری',x.operations.simulation.pickup_ready],['تحویل حضوری شبیه‌سازی‌شده',x.operations.simulation.picked_up]]],
   ['موجودی آزاد',[['گونه با موجودی آزاد صفر',x.operations.levels.empty],['گونه با موجودی آزاد ۱ تا ۳ واحد',x.operations.levels.low]]],
  ];
  return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+

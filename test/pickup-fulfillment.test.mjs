@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { application } from '../src/server.mjs';
+import { makeCart } from '../src/checkout.mjs';
+import { cancelLocalOrder, registerLocalOrder } from '../src/local-orders.mjs';
+import { hashPassword, token } from '../src/security.mjs';
+
+test('pickup uses its own preparation and handover instead of simulated shipment',{skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
+ const admin=new pg.Pool(),pool=new pg.Pool({user:'commerce_runtime'});
+ t.after(async()=>{await pool.end();await admin.end();});
+ const [tenant,store,offer,sku,actor]=Array.from({length:5},()=>randomUUID());
+ const slug='pickup-test-shop',product='sample-pickup-item',pw='Local pickup fixture 5642',email='fixture-pickup@example.test';
+ await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Pickup fixture','active')",[tenant]);
+ await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label,published) VALUES($1,$2,$3,'نمونهٔ تحویل حضوری',true)",[store,tenant,slug]);
+ await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state)
+  VALUES($1,$2,$3,$4,'کالای قابل تحویل','کالای قابل تحویل','published')`,[offer,tenant,store,product]);
+ await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr)
+  VALUES($1,$2,$3,$4,'PICKUP1','نمونه',120000)`,[sku,tenant,store,offer]);
+ await admin.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand) VALUES($1,$2,$3,7)',[tenant,store,sku]);
+ await admin.query("INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr) VALUES($1,$2,'pickup',0),($1,$2,'seller_delivery',450000)",[tenant,store]);
+ await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,$2,$3)",[actor,email,await hashPassword(pw)]);
+ await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,role) VALUES($1,$2,$3,'owner')",[randomUUID(),actor,tenant]);
+ const server=application(pool,{localCheckout:true,warn:e=>t.diagnostic(e)});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const addr='http://127.0.0.1:'+server.address().port;
+ const resp=await fetch(addr+'/api/session',{method:'POST',headers:{Origin:addr,'Content-Type':'application/json'},body:JSON.stringify({email,password:pw})});
+ assert.equal(resp.status,201);
+ const Cookie=resp.headers.get('set-cookie').split(';')[0], scope='/api/tenants/'+tenant+'/stores/'+store;
+ const guest=token(),shipping={method:'pickup',cashIrr:'0'};
+ const held=await makeCart(pool,slug,guest,randomUUID(),{items:[{product,quantity:1,expectedCashIrr:'120000'}],shipping});
+ const order=await registerLocalOrder(pool,slug,guest,held.id);
+ assert.deepEqual(order.shipping,shipping);
+ const trackingPath=addr+'/api/local-checkout/'+slug+'/orders/'+order.id+'/tracking';
+ const track=(secret=guest)=>fetch(trackingPath,{headers:{'X-Guest-Token':secret}});
+ const expectTrack=async status=>assert.deepEqual(await (await track()).json(),{status,simulation:true,fulfillmentMethod:'pickup'});
+ const advance=expectedStep=>fetch(addr+scope+'/local-orders/'+order.id+'/simulation',{method:'POST',
+  headers:{Origin:addr,Cookie,'Content-Type':'application/json'},body:JSON.stringify({expectedStep})});
+ const report=async()=>await (await fetch(addr+scope+'/overview',{headers:{Cookie}})).json();
+ await expectTrack('registered');
+ assert.equal((await track(token())).status,404);
+ assert.equal((await advance(1)).status,409);
+ assert.equal((await advance(0)).status,201);
+ await expectTrack('preparing');
+ assert.deepEqual((await Promise.all([advance(1),advance(1)])).map(r=>r.status).sort(),[200,201]);
+ await expectTrack('ready_pickup');
+ assert.equal((await report()).operations.simulation.pickup_ready,'1');
+ assert.equal((await report()).operations.simulation.shipped,'0');
+ assert.equal((await advance(2)).status,201);
+ await expectTrack('picked_up');
+ const {operations:{simulation}}=await report();
+ assert.equal(simulation.picked_up,'1');assert.equal(simulation.delivered,'0');
+ await assert.rejects(cancelLocalOrder(pool,slug,guest,order.id),{status:409,code:'return_delivered'});
+ const {rows:[balance]}=await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku]);
+ assert.deepEqual(balance,{on_hand:7,reserved:1});
+ assert.deepEqual((await admin.query('SELECT simulation_tracking_code FROM commerce.local_fulfillment_events WHERE order_id=$1 AND step=2',[order.id])).rows,[{simulation_tracking_code:null}]);
+ if(process.env.COMMERCE_BROWSER_TEST==='1'){
+  const {chromium}=await import('playwright-core');
+  const browser=await chromium.launch();
+  try{
+   const buyer=await browser.newPage({viewport:{width:390,height:844}});
+   const seller=await browser.newPage({viewport:{width:390,height:844}});
+   buyer.setDefaultTimeout(10000);seller.setDefaultTimeout(10000);
+   await buyer.goto(addr+'/shop/'+slug+'/products/'+product);
+   await buyer.locator('#cart-add').click();
+   await buyer.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
+   await buyer.getByLabel('روش تحویل',{exact:true}).selectOption('pickup');
+   assert.match(await buyer.locator('#shipping-cost').textContent(),/رایگان/);
+   await buyer.getByRole('button',{name:'پرداخت',exact:true}).click();
+   await buyer.getByText(/هیچ پرداختی انجام نشده است/).waitFor();
+   await buyer.getByRole('button',{name:'ثبت سفارش',exact:true}).click();
+   await buyer.getByRole('link',{name:'مشاهدهٔ سفارش',exact:true}).click();
+   await buyer.locator('#guest-history-list summary').first().click();
+   await buyer.getByText('وضعیت آزمایشی: ثبت سفارش (بدون تحویل واقعی)',{exact:true}).waitFor();
+   assert.equal(await buyer.locator('.order-tracking').getByText('ارسال',{exact:true}).count(),0);
+   await seller.goto(addr+'/seller');
+   await seller.locator('#email').fill(email);
+   await seller.locator('#password').fill(pw);
+   await seller.locator('#login button').click();
+   await seller.locator('#localOrdersRows details').first().locator('summary').click();
+   await seller.getByRole('button',{name:'ثبت آماده‌سازی',exact:true}).click();
+   await seller.getByRole('button',{name:'ثبت آمادگی تحویل حضوری',exact:true}).click();
+   await seller.getByRole('button',{name:'ثبت تحویل حضوری',exact:true}).waitFor();
+   assert.equal(await seller.locator('#localOrdersRows details[open] .simulation-tracking-code').count(),0);
+   await buyer.reload();
+   await buyer.locator('#guest-history-list summary').first().click();
+   await buyer.getByText('وضعیت آزمایشی: آمادهٔ تحویل حضوری (بدون تحویل واقعی)',{exact:true}).waitFor();
+   assert.equal(await buyer.locator('.simulation-tracking-code').isVisible(),false);
+   await seller.getByRole('button',{name:'ثبت تحویل حضوری',exact:true}).click();
+   await seller.locator('#localOrdersRows details[open]').getByText('تمرین تحویل حضوری (بدون تحویل واقعی): تحویل حضوری',{exact:true}).waitFor();
+   await buyer.reload();
+   await buyer.locator('#guest-history-list summary').first().click();
+   await buyer.getByText('وضعیت آزمایشی: تحویل حضوری (بدون تحویل واقعی)',{exact:true}).waitFor();
+   assert.equal(await buyer.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }finally{await browser.close();}
+ }
+});

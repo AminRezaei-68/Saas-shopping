@@ -270,17 +270,20 @@ async function loadLocalOrders(prefix,view){
    summary.textContent=(x.reservation_status==='cancelled'?'لغوشده':x.reservation_status==='held'?'رزرو فعال':'رزرو منقضی')+' • '+date.format(new Date(x.created_at))+' • '+fa.format(total/10n)+(rem?'٫'+fa.format(rem):'')+' تومان';
    const orderId=document.createElement('bdi');orderId.dir='ltr';orderId.textContent=x.id;
    const content=document.createElement('ul');list(content,x.item_snapshot,p=>p.title+' • '+fa.format(p.quantity)+' عدد');
-   const stages=['شروع نشده','بسته‌بندی تمرینی','ارسال شبیه‌سازی‌شده','تحویل شبیه‌سازی‌شده'];
-   const stage=document.createElement('p');stage.textContent='تمرین ارسال (بدون مرسوله): '+stages[x.simulation_step];
+   const pickup=x.fulfillment_method==='pickup';
+   const stages=pickup?['شروع نشده','آماده‌سازی','آمادهٔ تحویل حضوری','تحویل حضوری']:
+    ['شروع نشده','بسته‌بندی تمرینی','ارسال شبیه‌سازی‌شده','تحویل شبیه‌سازی‌شده'];
+   const actions=pickup?['ثبت آماده‌سازی','ثبت آمادگی تحویل حضوری','ثبت تحویل حضوری']:stages.slice(1).map(label=>'ثبت '+label);
+   const stage=document.createElement('p');stage.textContent=(pickup?'تمرین تحویل حضوری (بدون تحویل واقعی): ':'تمرین ارسال (بدون مرسوله): ')+stages[x.simulation_step];
    details.append(summary,orderId,content,stage);
-   if(x.reservation_status!=='cancelled'&&x.simulation_tracking_code){
+   if(!pickup&&x.reservation_status!=='cancelled'&&x.simulation_tracking_code){
     const tracking=document.createElement('p'), code=document.createElement('bdi');
     code.dir='ltr';code.textContent=x.simulation_tracking_code;
     tracking.className='simulation-tracking-code';tracking.append('شمارهٔ پیگیری آزمایشی: ',code);details.append(tracking);
    }
    if(x.can_simulate&&x.reservation_status==='held'&&x.simulation_step<3){
     const advance=document.createElement('button');advance.type='button';
-    advance.textContent='ثبت '+stages[x.simulation_step+1];
+    advance.textContent=actions[x.simulation_step];
     advance.addEventListener('click',async()=>{
      advance.disabled=true;
      let result='مرحلهٔ تمرینی ثبت شد.';
