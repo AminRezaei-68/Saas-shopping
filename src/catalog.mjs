@@ -374,6 +374,7 @@ button{min-height:44px;cursor:pointer}button:disabled{cursor:default}button.seco
 .buy-summary #cart-total,#shipping-total{font-size:1.12rem;font-weight:bold}
 #shipping-method,#shipping-city{display:block;width:100%;margin-block:.35rem .7rem;font:inherit;padding:.45rem;border:1px solid #6b7165;border-radius:.5rem;background:#fff}
 #cart-lines,#guest-history-list{list-style:none;padding:0;margin:0 0 .85rem}
+.cart-variant-link{display:inline-block;margin-inline-start:.55rem;text-underline-offset:.16em}
 .cart-item{padding:.75rem 0;display:grid;gap:.35rem;overflow-wrap:anywhere}
 .cart-item+.cart-item{border-block-start:1px solid #d9d8d2}
 .cart-quantity{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}

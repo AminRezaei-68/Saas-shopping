@@ -70,6 +70,14 @@ if(cart){
  const reviewStatus=document.querySelector('#cart-review-status'),reviewLines=document.querySelector('#cart-review-lines');
  let review=null, reviewTimer=null;
  const reviewBlocking=()=>Boolean(review?.pending||review?.lines?.some(x=>x.status==='price_changed'));
+ function variantPageLink(item){
+  const link=document.createElement('a');
+  link.href='/shop/'+encodeURIComponent(shop)+'/products/'+encodeURIComponent(item.product);
+  link.textContent='دیدن رنگ‌ها و مدل‌ها';
+  link.setAttribute('aria-label','دیدن رنگ‌ها و مدل‌های '+item.title);
+  link.className='cart-variant-link';
+  return link;
+ }
  function updateReview(){
   if(stage!=='cart')return;
   const items=requestItems(), payload=JSON.stringify({items});
@@ -113,7 +121,12 @@ if(cart){
        });
        li.append(accept);
       }else li.append(' • برای انتخاب دوباره، صفحهٔ کالا را باز کنید.');
-     }else li.textContent=item.title+' • '+(row.status==='missing'?'دیگر قابل خرید نیست.':'برای تعداد انتخاب‌شده موجود نیست.');
+     }else{
+      const note=document.createElement('span');
+      note.textContent=item.title+' • '+(row.status==='missing'?'دیگر قابل خرید نیست.':'برای تعداد انتخاب‌شده موجود نیست.');
+      li.append(note);
+      if(row.status==='unavailable')li.append(variantPageLink(item));
+     }
      reviewLines.append(li);
     }
    }catch{
@@ -433,7 +446,10 @@ if(cart){
   const blocked=state.items.filter(x=>byLine.get(lineKey(x))!=='available');
   if(!blocked.length)return;
   for(const x of blocked){
-   const row=document.createElement('li');row.textContent=x.title+' — '+reasons[byLine.get(lineKey(x))];excluded.append(row);
+   const row=document.createElement('li'),note=document.createElement('span'),reason=byLine.get(lineKey(x));
+   note.textContent=x.title+' — '+reasons[reason];row.append(note);
+   if(reason==='unavailable')row.append(variantPageLink(x));
+   excluded.append(row);
   }
   const ready=state.items.filter(x=>byLine.get(lineKey(x))==='available');
   recoveryBox.hidden=false;

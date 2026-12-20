@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
+import { expirationWorker } from '../src/checkout.mjs';
 import { hashPassword,token } from '../src/security.mjs';
 
 test('staff activates a draft variant and the guest reserves only the chosen SKUs', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
@@ -207,6 +208,14 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await next.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
   const review=next.locator('#cart-review-lines'),payNext=next.getByRole('button',{name:'پرداخت',exact:true});
   await review.getByText('کالای دونوعی • رنگ دوم • برای تعداد انتخاب‌شده موجود نیست.',{exact:true}).waitFor();
+  const alternatives=review.getByRole('link',{name:/دیدن رنگ‌ها و مدل‌های.*رنگ دوم/});
+  assert.equal(await alternatives.getAttribute('href'),productUrl);
+  const cartBeforeLink=await next.locator('#cart-lines li').count();
+  await alternatives.click();
+  await next.getByRole('heading',{name:'کالای دونوعی',exact:true}).waitFor();
+  await next.goBack();
+  await review.getByText('کالای دونوعی • رنگ دوم • برای تعداد انتخاب‌شده موجود نیست.',{exact:true}).waitFor();
+  assert.equal(await next.locator('#cart-lines li').count(),cartBeforeLink);
   await review.getByText(/رنگ اول.*قیمت قبلی: ۱٬۰۰۰ تومان.*قیمت جدید: ۱٬۱۰۰ تومان/).waitFor();
   assert.equal(await payNext.isDisabled(),true);
   assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:4,[hidden.id]:0});
@@ -216,6 +225,7 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:4,[hidden.id]:0});
   await payNext.click();
   await next.locator('#cart-excluded').getByText('کالای دونوعی • رنگ دوم — برای تعداد انتخاب‌شده موجود نیست',{exact:true}).waitFor();
+  assert.equal(await next.locator('#cart-excluded').getByRole('link',{name:/دیدن رنگ‌ها و مدل‌های.*رنگ دوم/}).getAttribute('href'),productUrl);
   assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:4,[hidden.id]:0});
   assert.equal(await next.locator('#cart-lines li').count(),2);
   await next.getByRole('button',{name:'پرداخت فقط برای اقلام موجود',exact:true}).click();
@@ -274,8 +284,19 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
    assert.equal(await action.count(),1);
    assert.equal(await expiryPage.locator('#checkout-timer').isVisible(),false);
    assert.equal(await count(),beforeClick);
-   // The isolated application does not run the background expiry worker.
-   assert.equal((await runtime.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,1);
+   const workerWarnings=[],stopExpiry=expirationWorker(runtime,x=>workerWarnings.push(x));
+   try{
+    let released=false;
+    for(let retry=0;retry<40&&!released;retry++){
+     const {rows:[x]}=await admin.query(`SELECT d.state
+      FROM commerce.local_cart_receipts c CROSS JOIN jsonb_array_elements(c.receipt->'lines') l(v)
+      JOIN commerce.checkout_drafts d ON d.id=(l.v->>'draftId')::uuid WHERE c.id=$1`,[newest.id]);
+     released=x.state==='expired';
+     if(!released)await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.equal(released,true);
+    assert.deepEqual(workerWarnings,[]);
+   }finally{stopExpiry();}
    const attempt=expiryPage.waitForResponse(r=>r.request().method()==='POST'&&r.url()===origin+checkout+'/cart');
    await action.click();
    const response=await attempt;
