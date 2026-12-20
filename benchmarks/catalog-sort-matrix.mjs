@@ -42,6 +42,12 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
    AND k.tenant_id=$1 AND k.active`,[tenant]);
  await admin.query('ANALYZE commerce.skus');
+ if(process.env.COMMERCE_LOAD_PRICED_ANCHOR==='1'){
+  assert.ok(!compareFloor);
+  const {comparePricedAnchors}=await import('./catalog-priced-anchor.mjs');
+  await comparePricedAnchors({admin,runtime,tenant});
+  return;
+ }
  let useFloor=false;
  const queryPool=compareFloor?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded&&args[2]==='high'?candidateSql:sql,args)}:runtime;
  const server=application(queryPool,{broadPricePreview:true,narrowPricePreview:true,
