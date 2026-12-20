@@ -359,6 +359,28 @@ try{
   assert.deepEqual(await counts(),before);
   console.log(JSON.stringify({poolComparison:shape}));
  }
+ if(process.env.COMMERCE_LOAD_STEADY==='1'){
+  assert.ok(mixed,'Use the multi-variant fixture');
+  const profile=[];
+  const samplesPerWorker=12;
+  for(const [phase,limit] of [['up',10],['up',25],['down',25],['down',10]]){
+   await Promise.all(Array.from({length:limit},()=>search()));
+   const started=performance.now(),cpuStart=cpuSnapshot();
+   const workers=await Promise.all(Array.from({length:limit},async ()=>{
+    const observed=[];
+    for(let i=0;i<samplesPerWorker;i++)observed.push(await search());
+    return observed;
+   }));
+   const duration=performance.now()-started,cpuEnd=cpuSnapshot(),cpuTotal=cpuEnd.total-cpuStart.total;
+   const samples=workers.flat().sort((a,b)=>a-b);
+   assert.equal(samples.length,limit*samplesPerWorker);
+   const p=q=>roundMs(samples[Math.ceil(samples.length*q)-1]);
+   profile.push({phase,concurrency:limit,requests:samples.length,errors:0,requestsPerSec:roundMs(samples.length*1000/duration),
+    p50Ms:p(.5),p95Ms:p(.95),p99Ms:p(.99),cpuBusyPercent:cpuTotal>0?roundMs(100*(1-(cpuEnd.idle-cpuStart.idle)/cpuTotal)):null});
+  }
+  assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify({steady:profile,categoryFilter:searchCategory,offersPerStore,workersSubmitNextAfterResponse:true}));
+ }
  if(process.env.COMMERCE_LOAD_RAMP==='1'){
   measuring=false;
   const capacity=[];
