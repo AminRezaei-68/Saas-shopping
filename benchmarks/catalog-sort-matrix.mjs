@@ -29,13 +29,20 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
  const compareBand=process.env.COMMERCE_LOAD_SORT_HIGH_BAND==='1';
+ const bandDivider=Number(process.env.COMMERCE_LOAD_SORT_BAND_DIVIDER??4);
+ const bandNoText=process.env.COMMERCE_LOAD_SORT_BAND_NO_TEXT==='1';
+ assert.ok([4,5].includes(bandDivider)&&(!bandNoText||compareBand));
  const compareFloor=process.env.COMMERCE_LOAD_SORT_HIGH_FLOOR==='1';
  const compareProof=process.env.COMMERCE_LOAD_SORT_HIGH_PAGE_PROOF==='1';
  assert.ok((!compareProof||compareFloor)&&!(compareBand&&compareFloor));
  const compareHigh=compareBand||compareFloor;
  const candidateSql=compareBand?highBand:compareProof?highProof:highFloor;
- const candidateName=compareBand?'band':compareProof?'page-proof':'floor';
- if(compareHigh)await admin.query(await readFile(new URL(compareBand?'./catalog-high-band.sql':compareProof?'./catalog-high-page-proof.sql':'./catalog-high-floor.sql',import.meta.url),'utf8'));
+ const candidateName=compareBand?(bandDivider===4?'band':'band-fifth'):compareProof?'page-proof':'floor';
+ if(compareHigh){
+  const source=await readFile(new URL(compareBand?'./catalog-high-band.sql':compareProof?'./catalog-high-page-proof.sql':'./catalog-high-floor.sql',import.meta.url),'utf8');
+  assert.ok(!compareBand||source.includes('maximum-(maximum-minimum)/4'));
+  await admin.query(compareBand?source.replace('maximum-(maximum-minimum)/4','maximum-(maximum-minimum)/'+bandDivider):source);
+ }
  await admin.query(`UPDATE commerce.skus k SET cash_irr=
   CASE WHEN k.code LIKE '%-blue' THEN CASE WHEN n.product%11=0 THEN n.base-200000 ELSE 2400000 END
    ELSE n.base END
@@ -66,7 +73,9 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
   const cases=new Map();
-  const selected=compareHigh?[
+  const selected=bandNoText?[
+   shapes[1],{name:'high-second-without-text',sort:'high',q:'',p:2,bounds:true},
+  ]:compareHigh?[
    ...shapes.slice(0,2),
    {name:'high-second-with-text',sort:'high',q:'کتری',p:2,bounds:true},
   ]:shapes;
@@ -103,6 +112,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    ['benchmark-shop','متن پیدا نمی‌شود','high','800000','3000000',1,null],
    ['benchmark-other','کتری','high','800000','3000000',2,null],
    ['benchmark-shop','کتری','high','1010000','1040000',1,null],
+   ['benchmark-shop','','high','2360000','2760000',1,null],
   ])assert.deepEqual((await runtime.query(candidateSql,args)).rows,(await runtime.query(bounded,args)).rows);
   if(compareProof){
    const {rows:[saved]}=await admin.query(`SELECT o.created_at::text AS created,
@@ -122,9 +132,10 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    await admin.query("UPDATE commerce.offers SET created_at=$2 WHERE tenant_id=$1 AND slug='own-4'",[tenant,saved.created]);
   }
   if(compareBand){
-   for(const [q,p] of [['',1],['کتری',1],['کتری',2],['متن پیدا نمی‌شود',1]]){
-    const window=(await runtime.query(bounded,['benchmark-shop',q,'high','2450000','3000000',p,null])).rowCount;
-    console.log(JSON.stringify({bandProof:q==='متن پیدا نمی‌شود'?'no-match':q?'with-text':'without-text',page:p,window,usesBand:window===25}));
+   const floor=String(3000000-Math.floor((3000000-800000)/bandDivider));
+   for(const [q,p] of [['',1],['',2],['کتری',1],['کتری',2],['متن پیدا نمی‌شود',1]]){
+    const window=(await runtime.query(bounded,['benchmark-shop',q,'high',floor,'3000000',p,null])).rowCount;
+    console.log(JSON.stringify({bandProof:q==='متن پیدا نمی‌شود'?'no-match':q?'with-text':'without-text',floor,page:p,window,usesBand:window===25}));
    }
   }
   const names=[...cases.keys()];
