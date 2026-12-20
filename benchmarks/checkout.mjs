@@ -58,6 +58,8 @@ const cancelListingQuery=control?async pid=>{
 const server=application(split||instrument?routed:runtime,{localCheckout:true,listingAdmission,cancelListingQuery,reuseListingClient});
 const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const concurrency=25,stock=12;
+const stagger=process.env.COMMERCE_CHECKOUT_STAGGER==='1';
+assert.ok(!stagger||searchPressure&&distributed&&listingAdmission&&!abandon,'Use one stable workload for staggered reservations');
 const readerOffers=Number(process.env.COMMERCE_CHECKOUT_READER_OFFERS??1500);
 assert.ok([1500,5000].includes(readerOffers)&& (searchPressure||readerOffers===1500));
 const searchWorkers=Number(process.env.COMMERCE_CHECKOUT_SEARCH_WORKERS??25);
@@ -170,6 +172,8 @@ try{
    throw e;
   }finally{clearTimeout(timer);}
  }));
+ const workloadStart=performance.now();
+ let readDurationMs=0;
  const reads=searchPressure?Promise.all(Array.from({length:searchWorkers},async()=>{
   const results=[];
   for(let i=0;i<8;i++){
@@ -178,13 +182,18 @@ try{
    if(searchWorkers>25&&response.status===503)break;
   }
   return results;
- })):Promise.resolve([]);
+ })).then(results=>{readDurationMs=performance.now()-workloadStart;return results;}):Promise.resolve([]);
  assert.equal(activeSearch,searchPressure?searchWorkers+plannedAbandon:0);
  measuringWrites=true;
- const writes=Promise.all(Array.from({length:concurrency},(_,i)=>reserve(targets[i%targets.length],token(),randomUUID())))
-  .finally(()=>{measuringWrites=false;});
+ const writes=Promise.all(Array.from({length:concurrency},async(_,i)=>{
+  const wave=stagger?Math.floor(i/5):0;
+  if(wave)await sleep(250*wave);
+  const cooperativeReads=activeSearch;
+  const result=await reserve(targets[i%targets.length],token(),randomUUID());
+  return {...result,wave,cooperativeReads};
+ })).finally(()=>{measuringWrites=false;});
  const probes=Promise.all(Array.from({length:4},async(_,i)=>{
-  if(i)await new Promise(r=>setTimeout(r,100*i));
+  if(i)await sleep((stagger?300:100)*i);
   return ready();
  }));
  async function lockSamples(){
@@ -246,11 +255,19 @@ try{
  if(!listingAdmission)assert.equal(temporaryRejections,0);
  assert.equal(reserveStats.length,instrument?concurrency:0);
  const timings=attempts.map(x=>x.ms);
+ const reservationWaves=Array.from({length:stagger?5:1},(_,wave)=>{
+  const selected=attempts.filter(a=>a.wave===wave);
+  if(stagger)assert.ok(selected.every(a=>a.cooperativeReads>0),'Each write wave must overlap search');
+  return {wave,requests:selected.length,reserved:selected.filter(x=>x.status===201).length,
+   activeSearchAtSubmit:Math.min(...selected.map(x=>x.cooperativeReads)),maxMs:percentile(selected.map(x=>x.ms),1)};
+ });
  console.log(JSON.stringify({concurrency,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:true,
   orders:0,paymentEnabled:false,searchPressure,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
   searchWorkers:searchPressure?searchWorkers:0,readerOffers:searchPressure?readerOffers:0,searches:responses.length,temporaryRejections,searchRecovered,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
+  searchSuccessPerSec:readDurationMs>0?Number((readsMs.length*1000/readDurationMs).toFixed(1)):null,
+  staggeredReservations:stagger,reservationWaves,
   readinessProbes:readiness.length,readinessMaxMs:percentile(readiness,1),
   cancelledExperiment:cancellation,reuseListingClient,plannedAbandon,abandoned:abandonedPages.filter(x=>x==='closed').length,
   finishedBeforeClose:abandonedPages.filter(x=>x==='finished').length,cancellationSignals,
