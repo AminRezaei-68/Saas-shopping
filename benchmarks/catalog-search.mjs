@@ -9,7 +9,20 @@ assert.equal(process.env.COMMERCE_PG_TEST,'1','Run only through the disposable d
 assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
 assert.equal(process.env.PGDATABASE,'commerce');
 const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:5});
-const server=application(runtime,{warn:x=>console.error(x)});
+const queryStats=new Map();
+const profiling=process.env.COMMERCE_LOAD_PROFILE==='1';
+let measuring=false;
+const facade={query:async (...args)=>{
+ if(!profiling||!measuring)return runtime.query(...args);
+ const t=performance.now();
+ try{return await runtime.query(...args);}
+ finally{
+  const name=args[0].match(/commerce[.]([a-z_]+)\(/)?.[1]??'other';
+  if(!queryStats.has(name))queryStats.set(name,[]);
+  queryStats.get(name).push(performance.now()-t);
+ }
+}};
+const server=application(profiling?facade:runtime,{warn:x=>console.error(x)});
 const [tenant,store,otherTenant,otherStore]=Array.from({length:4},()=>randomUUID());
 const concurrency=25, rounds=4, offersPerStore=1500;
 const counts=async()=> (await admin.query(`SELECT
@@ -45,6 +58,7 @@ try{
  }
  // Exclude one warm-up from the four measured bursts.
  await search();
+ measuring=true;
  const timings=[];
  for(let wave=0;wave<rounds;wave++)timings.push(...await Promise.all(Array.from({length:concurrency},search)));
  timings.sort((a,b)=>a-b);
@@ -53,6 +67,24 @@ try{
  assert.deepEqual(after,before);
  console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,
   errors:0,p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300}));
+ if(profiling){
+  const sequential=[];
+  for(const [name,args] of [
+   ['public_store',['benchmark-shop']],
+   ['public_store_theme',['benchmark-shop']],
+   ['public_shop_categories',['benchmark-shop']],
+   ['public_catalog_page',['benchmark-shop','کتری','low',1000000,3000000,1,null]]
+  ]){
+   const sql='SELECT * FROM commerce.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+')';
+   const samples=[];
+   for(let i=0;i<12;i++){
+    const t=performance.now();await runtime.query(sql,args);if(i>0)samples.push(performance.now()-t);
+   }
+   const p95=values=>Number([...values].sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1].toFixed(1));
+   sequential.push({name,p95IdleMs:p95(samples),p95WithQueueMs:p95(queryStats.get(name)??[]),samplesWithQueue:queryStats.get(name)?.length??0});
+  }
+  console.log(JSON.stringify({profile:sequential}));
+ }
 }finally{
  if(server.listening)await new Promise(resolve=>server.close(resolve));
  await runtime.end();await admin.end();
