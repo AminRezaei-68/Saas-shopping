@@ -38,9 +38,13 @@ const facade={query:async (...args)=>{
   queryStats.get(name).push({queue:connected-start,query:end-connected,total:end-start});
  }
 }};
-const server=application(profiling?facade:runtime,{warn:x=>console.error(x)});
+const scale=process.env.COMMERCE_LOAD_SCALE==='1';
+assert.ok(!scale||mixed,'Use the mixed fixture for capacity comparison');
+const scaleAdmission=scale?catalogAdmission({activeLimit:8,waitingLimit:25,waitMs:1000}):null;
+const server=application(profiling?facade:runtime,{warn:x=>console.error(x),listingAdmission:scaleAdmission});
 const [tenant,store,otherTenant,otherStore]=Array.from({length:4},()=>randomUUID());
-const concurrency=25, rounds=4, offersPerStore=1500;
+const concurrency=25, rounds=4, offersPerStore=Number(process.env.COMMERCE_LOAD_OFFER_COUNT??1500);
+assert.ok([1500,5000].includes(offersPerStore)&& (scale||offersPerStore===1500));
 const counts=async()=> (await admin.query(`SELECT
  (SELECT count(*)::text FROM commerce.checkout_drafts) AS holds,
  (SELECT count(*)::text FROM commerce.local_orders) AS orders,
@@ -104,6 +108,12 @@ try{
   const started=performance.now();
   const res=await fetch(target,{redirect:'error',signal:AbortSignal.timeout(5000)});
   const html=await res.text(), elapsed=performance.now()-started;
+  if(scale&&res.status===503){
+   assert.equal(res.headers.get('retry-after'),'15');
+   assert.match(html,/تلاش دوباره/);
+   assert.doesNotMatch(html,/\/products\//);
+   return null;
+  }
   assert.equal(res.status,200);
   assert.equal([...html.matchAll(/href="\/shop\/benchmark-shop\/products\/own-\d+"/g)].length,24);
   assert.doesNotMatch(html,/کتری مخفی|\/products\/other-only-/);
@@ -115,7 +125,7 @@ try{
   const sockets=await Promise.all(Array.from({length:5},()=>runtime.connect()));
   for(const socket of sockets)socket.release();
  }
- await search();
+ assert.ok(Number.isFinite(await search()));
  const loadStart=profiling?loadavg()[0]:null,cpuStart=profiling?cpuSnapshot():null;
  if(profiling)eventLoop.enable();
  measuring=true;
@@ -131,12 +141,14 @@ try{
    logicalCpus:cpus().length,cpuBusyPercent:total>0?roundMs(100*(1-(cpuEnd.idle-cpuStart.idle)/total)):null,
    nodeLoopP95Ms:roundMs(eventLoop.percentile(95)/1e6)};
  }
- timings.sort((a,b)=>a-b);
- const percentile=p=>Number(timings[Math.ceil(timings.length*p)-1].toFixed(1));
+ const completed=timings.filter(Number.isFinite).sort((a,b)=>a-b);
+ const percentile=p=>completed.length?roundMs(completed[Math.ceil(completed.length*p)-1]):null;
+ if(scale)assert.ok(Number.isFinite(await search()),'Same search must recover after the burst');
  const after=await counts();
  assert.deepEqual(after,before);
  console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:searchCategory,
-  errors:0,p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300}));
+  errors:0,successes:completed.length,temporaryRejections:timings.length-completed.length,
+  p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300,scale,host}));
  if(process.env.COMMERCE_LOAD_TEXT_COMPARE==='1'){
   assert.equal(searchCategory,'home','Use the same mixed, categorized fixture');
   const {compareTextCandidate}=await import('./catalog-text-candidate.mjs');
@@ -475,7 +487,7 @@ try{
     queueP95Ms:p95(stats.map(r=>r.queue)),queryRoundTripP95Ms:p95(stats.map(r=>r.query)),totalP95Ms:p95(stats.map(r=>r.total))});
   }
   assert.equal(profile.length,3);
-  assert.ok(profile.every(x=>x.requests===rounds*concurrency));
+  assert.ok(profile.every(x=>x.requests===(scale?completed.length:rounds*concurrency)));
   console.log(JSON.stringify({profile,host}));
 
  }
