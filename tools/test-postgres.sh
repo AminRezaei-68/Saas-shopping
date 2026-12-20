@@ -52,5 +52,9 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(id) FROM commerce.local_returns' commerce_restore)" == 0 ]]
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.public_weighted_shipping(text,text,jsonb)'::regprocedure" commerce_restore)" == commerce_checkout_processor ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(sku_id) FROM commerce.local_sku_package_weights' commerce_restore)" == 0 ]]
+ eta_query="SELECT coalesce(jsonb_agg(local_shipping->'eta' ORDER BY id)::text,'[]') FROM commerce.local_cart_receipts WHERE local_shipping ? 'eta'"
+ eta_before="$(psql -XAtqc "$eta_query" commerce)"
+ eta_after="$(psql -XAtqc "$eta_query" commerce_restore)"
+ [[ "$eta_before" == "$eta_after" && "$eta_before" != '[]' ]]
  echo "PASS: local restore preserved tenant/offer/draft/review/movement/subscription/theme/cart/order/fulfillment/return counts ($after), active public theme and RLS denial"
 fi

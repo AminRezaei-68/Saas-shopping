@@ -43,7 +43,7 @@ if(cart){
  const place=document.querySelector('#cart-order'), cancel=document.querySelector('#cart-cancel-order'), orderResult=document.querySelector('#cart-order-result');
  const add=document.querySelector('#cart-add'), productNote=document.querySelector('#local-result'), productCart=document.querySelector('#product-cart-link');
  const delivery=document.querySelector('#shipping-method'), shipCost=document.querySelector('#shipping-cost'), shipTotal=document.querySelector('#shipping-total');
- const freeNote=document.querySelector('#shipping-free-note');
+ const freeNote=document.querySelector('#shipping-free-note'), etaNote=document.querySelector('#shipping-eta');
  let quote=null, quoteTimeout;
  const requestItems=()=>state.items.map(({product,quantity,expectedCashIrr,skuId})=>({product,quantity,expectedCashIrr,skuId}));
  const subtotal=items=>items.reduce((sum,x)=>sum+BigInt(x.expectedCashIrr)*BigInt(x.quantity),0n);
@@ -52,7 +52,10 @@ if(cart){
  const eligibleCities=new Set(citySelect?.dataset.covered.split(',')??[]);
  const cityNames={tehran:'تهران',karaj:'کرج',isfahan:'اصفهان',shiraz:'شیراز',mashhad:'مشهد',tabriz:'تبریز',qom:'قم'};
  const shipNames={pickup:'تحویل حضوری',seller_delivery:'ارسال توسط فروشگاه'};
- const validShipping=x=>x&&Object.hasOwn(shipNames,x.method)&&typeof x.cashIrr==='string'&&/^(?:0|[1-9][0-9]{0,17})$/.test(x.cashIrr)&&(!Object.hasOwn(x,'city')||(x.method==='seller_delivery'&&Object.hasOwn(cityNames,x.city)));
+ const validEta=eta=>eta&&Object.keys(eta).length===2&&Number.isInteger(eta.minDays)&&
+  Number.isInteger(eta.maxDays)&&eta.minDays>=1&&eta.maxDays>=eta.minDays&&eta.maxDays<=60;
+ const etaText=({minDays,maxDays})=>'تحویل تخمینی: '+fmt.format(minDays)+(minDays===maxDays?'':' تا '+fmt.format(maxDays))+' روز پس از تکمیل خرید';
+ const validShipping=x=>x&&Object.hasOwn(shipNames,x.method)&&typeof x.cashIrr==='string'&&/^(?:0|[1-9][0-9]{0,17})$/.test(x.cashIrr)&&(!Object.hasOwn(x,'city')||(x.method==='seller_delivery'&&Object.hasOwn(cityNames,x.city)))&&(!Object.hasOwn(x,'eta')||(x.method==='seller_delivery'&&validEta(x.eta)));
  const shipText=x=>x.cashIrr==='0'?'رایگان':price(x.cashIrr);
  const cartCount=document.querySelector('#nav-cart-count'), viewOrders=document.querySelector('#view-orders'), slug=/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
  let busy=false, receipt=null, orderId=null, state={items:[],key:null,hold:null,pending:false}, saved, subset=null,retryCheckout=false;
@@ -117,7 +120,8 @@ if(cart){
    state.shipping=quote.shipping??null;
   }else{
    clearTimeout(quoteTimeout);quote=null;
-   const next=option&&!option.disabled?{method:option.value,cashIrr:option.dataset.cash,...(city?{city}:{})}:null;
+   const eta=seller?{minDays:Number(option.dataset.etaMin),maxDays:Number(option.dataset.etaMax)}:null;
+   const next=option&&!option.disabled?{method:option.value,cashIrr:option.dataset.cash,...(city?{city}:{}),...(validEta(eta)?{eta}:{})}:null;
    state.shipping=validShipping(next)?next:null;
   }
   state.deliveryRule=state.shipping?.method==='seller_delivery'&&option.dataset.freeAbove?
@@ -270,6 +274,7 @@ if(cart){
   const costs=shipping?[
    element('p','روش تحویل: '+shipNames[shipping.method]+(shipping.city?' • '+cityNames[shipping.city]:'')),
    element('p','هزینهٔ تحویل: '+shipText(shipping)),
+   ...(shipping.eta?[element('p',etaText(shipping.eta))]:[]),
    element('p','جمع کالاها و تحویل: '+price(BigInt(row.goods_subtotal_irr)+BigInt(shipping.cashIrr)))
   ]:[element('p','هزینهٔ ارسال در این پیش‌فاکتور مشخص نیست.')];
   return [warning,scope,reference,date,reservation,table,total,...costs];
@@ -381,6 +386,8 @@ if(cart){
   reserve.disabled=reserve.hidden||busy||!state.items.length;
   const shipping=state.hold?state.hold.shipping:state.shipping;
   shipCost.hidden=!units;shipTotal.hidden=!units||!shipping;
+  etaNote.hidden=!units||!shipping?.eta;
+  etaNote.textContent=etaNote.hidden?'':etaText(shipping.eta);
   const rule=state.deliveryRule;
   const freeHint=Boolean(stage==='cart'&&units&&shipping?.method==='seller_delivery'&&rule&&(state.weightedDelivery||rule.base!=='0'));
   freeNote.hidden=!freeHint;

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
 import { makeCart } from '../src/checkout.mjs';
+import { registerLocalOrder,cancelLocalOrder } from '../src/local-orders.mjs';
 import { hashPassword,token } from '../src/security.mjs';
 
 test('atomic store-scoped cart reservations preserve stock, totals and retries', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
@@ -96,13 +97,17 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   const initial=await (await shipRead(settingsB,outsiderCookie)).json();
   const {cities,...savedDefaults}=initial.find(x=>x.method==='seller_delivery');
   assert.equal(cities.tehran,'تهران');
-  assert.deepEqual(savedDefaults,{method:'seller_delivery',cashIrr:null,enabled:false,revision:null,coverage:null,cityRates:{},freeAboveIrr:null,weightPerKgIrr:null});
+  assert.deepEqual(savedDefaults,{method:'seller_delivery',cashIrr:null,enabled:false,revision:null,coverage:null,cityRates:{},freeAboveIrr:null,weightPerKgIrr:null,eta:null});
   const badCity=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,coverage:['unknown']});
   assert.equal(badCity.status,422);
   const badRate=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,coverage:['tehran'],cityRates:{karaj:'120000'}});
   assert.equal(badRate.status,422);
   const badThreshold=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,freeAboveIrr:'0'});
   assert.equal(badThreshold.status,422);
+  for(const eta of [{minDays:5,maxDays:2},{minDays:1,maxDays:61},{minDays:2},{minDays:'2',maxDays:4}]){
+   assert.equal((await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,eta})).status,422);
+  }
+  assert.equal((await shipWrite(settingsA,salesCookie,{enabled:false,cashIrr:'260000',expected:null,eta:{minDays:2,maxDays:4}})).status,404);
   const configured=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null});
   assert.equal(configured.status,200);
   const version=(await configured.json()).revision;
@@ -304,6 +309,28 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.deepEqual(await balances(),[0,0,0]);
   await admin.query("UPDATE commerce.local_shipping_methods SET weight_per_kg_irr=NULL WHERE store_id=$1 AND method='seller_delivery'",[store]);
  });
+ await t.test('delivery ETA is optional, verified before stock and frozen on order',async()=>{
+  const customer=token(),key=randomUUID();
+  const original={minDays:2,maxDays:4}, newer={minDays:6,maxDays:8};
+  const base={method:'seller_delivery',cashIrr:'450000',city:'tehran'};
+  const setEta=async eta=>admin.query(`UPDATE commerce.local_shipping_methods SET eta_min_days=$2,eta_max_days=$3
+   WHERE store_id=$1 AND method='seller_delivery'`,[store,eta?.minDays??null,eta?.maxDays??null]);
+  await setEta(original);
+  for(const shipping of [base,{...base,eta:newer}]){
+   await assert.rejects(makeCart(pool,'test-cart-a',customer,key,{items:[first],shipping}),{status:409,code:'shipping_changed'});
+  }
+  assert.deepEqual(await balances(),[0,0,0]);
+  const captured={...base,eta:original};
+  const held=await makeCart(pool,'test-cart-a',customer,key,{items:[first],shipping:captured});
+  await setEta(newer);
+  assert.deepEqual((await makeCart(pool,'test-cart-a',customer,key,{items:[first],shipping:captured})).shipping,captured);
+  const order=await registerLocalOrder(pool,'test-cart-a',customer,held.id);
+  const history=await fetch(addr+'/api/local-checkout/test-cart-a/orders',{headers:{'X-Guest-Token':customer}});
+  assert.deepEqual((await history.json())[0].shipping,captured);
+  await cancelLocalOrder(pool,'test-cart-a',customer,order.id);
+  assert.deepEqual(await balances(),[0,0,0]);
+  await setEta(null);
+ });
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
@@ -452,7 +479,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.locator('#password').fill(pw);
    await page.locator('#login button').click();
    await page.locator('#localOrders:visible').waitFor();
-   assert.equal(await page.locator('#localOrdersRows > li').count(),3);
+   assert.equal(await page.locator('#localOrdersRows > li').count(),4);
    assert.match(await page.locator('#localOrdersRows').textContent(),/لغوشده/);
    await page.getByRole('button',{name:'ثبت بررسی درخواست',exact:true}).click();
    await page.locator('#supportRows').getByText(/سؤال دربارهٔ سفارش • بررسی شد/).waitFor();
@@ -461,6 +488,8 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await seller.reload();
    await seller.locator('#shippingBox summary').click();
    await seller.getByLabel('هزینهٔ اضافه برای هر کیلوگرم یا بخشی از آن (تومان)',{exact:true}).fill('۲٬۰۰۰');
+   await seller.getByLabel('حداقل روز',{exact:true}).fill('۲');
+   await seller.getByLabel('حداکثر روز',{exact:true}).fill('۴');
    await seller.getByRole('group',{name:'ارسال توسط فروشگاه',exact:true}).getByRole('checkbox',{name:'نمایش در سبد خرید',exact:true}).check();
    await seller.getByRole('button',{name:'ذخیرهٔ ارسال توسط فروشگاه',exact:true}).click();
    await seller.getByText('ذخیره شد؛ در سبد خرید دیده می‌شود.',{exact:true}).waitFor();
@@ -478,6 +507,8 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await admin.query('UPDATE commerce.local_sku_package_weights SET weight_g=1001 WHERE sku_id=$1',[skuA]);
    await choice.selectOption('seller_delivery');
    await weightedBuyer.getByText('هزینهٔ تحویل: ۶۹٬۰۰۰٫۵ تومان',{exact:true}).waitFor();
+   const etaText='تحویل تخمینی: ۲ تا ۴ روز پس از تکمیل خرید';
+   assert.equal(await weightedBuyer.locator('#shipping-eta').textContent(),etaText);
    await weightedBuyer.getByRole('button',{name:'افزایش تعداد محصول اول'}).click();
    await weightedBuyer.getByText('هزینهٔ تحویل: ۷۱٬۰۰۰٫۵ تومان',{exact:true}).waitFor();
    assert.deepEqual(await balances(),[1,1,0]);
@@ -485,7 +516,22 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await weightedBuyer.getByText(/هیچ پرداختی انجام نشده است/).waitFor();
    assert.match(await weightedBuyer.locator('#shipping-cost').textContent(),/۷۱٬۰۰۰٫۵ تومان/);
    assert.deepEqual(await balances(),[3,1,0]);
-
+   assert.equal(await weightedBuyer.locator('#shipping-eta').textContent(),etaText);
+   await seller.getByLabel('حداقل روز',{exact:true}).fill('۶');
+   await seller.getByLabel('حداکثر روز',{exact:true}).fill('۸');
+   await seller.getByRole('button',{name:'ذخیرهٔ ارسال توسط فروشگاه',exact:true}).click();
+   await seller.getByText('ذخیره شد؛ در سبد خرید دیده می‌شود.',{exact:true}).waitFor();
+   await weightedBuyer.reload();
+   assert.equal(await weightedBuyer.locator('#shipping-eta').textContent(),etaText);
+   const [weightedOrder]=await Promise.all([
+    weightedBuyer.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/orders'),{timeout:8000}),
+    weightedBuyer.getByRole('button',{name:'ثبت سفارش',exact:true}).click()
+   ]);
+   assert.equal(weightedOrder.status(),201,await weightedOrder.text());
+   await weightedBuyer.getByRole('link',{name:'مشاهدهٔ سفارش',exact:true}).click();
+   await weightedBuyer.locator('#guest-history-list summary').first().click();
+   await weightedBuyer.getByRole('button',{name:'مشاهدهٔ پیش‌فاکتور',exact:true}).click();
+   await weightedBuyer.getByRole('dialog',{name:'پیش‌فاکتور سفارش'}).getByText(etaText,{exact:true}).waitFor();
   }finally{await browser.close();}
  }
 });

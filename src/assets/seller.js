@@ -124,6 +124,16 @@ async function loadShipping(prefix,view){
    weight.placeholder='خالی: تعرفهٔ ثابت';
    weight.value=entry.weightPerKgIrr?amount(entry.weightPerKgIrr):'';
    weightLabel.textContent='هزینهٔ اضافه برای هر کیلوگرم یا بخشی از آن (تومان)';weightLabel.append(weight);
+   const etaFields=document.createElement('fieldset'), etaLegend=document.createElement('legend'), etaHelp=document.createElement('p');
+   etaLegend.textContent='زمان تخمینی تحویل';
+   etaHelp.textContent='روز تقویمی پس از تکمیل خرید؛ برای عدم نمایش هر دو فیلد را خالی بگذارید.';
+   const etaMin=document.createElement('input'),etaMax=document.createElement('input');
+   etaFields.append(etaLegend,etaHelp);
+   for(const [input,text,value] of [[etaMin,'حداقل روز',entry.eta?.minDays],[etaMax,'حداکثر روز',entry.eta?.maxDays]]){
+    const l=document.createElement('label');input.type='text';input.inputMode='numeric';input.maxLength=2;
+    input.value=value==null?'':new Intl.NumberFormat('fa-IR').format(value);
+    l.textContent=text;l.append(input);etaFields.append(l);
+   }
    const button=document.createElement('button');button.type='submit';button.textContent='ذخیرهٔ '+names[entry.method];
    const note=document.createElement('p');note.setAttribute('role','status');
    const reload=document.createElement('button');reload.type='button';reload.hidden=true;reload.textContent='بارگیری دوبارهٔ تنظیمات';
@@ -145,7 +155,7 @@ async function loadShipping(prefix,view){
     c.addEventListener('change',()=>{rateLabel.hidden=!c.checked;});
     cityList.append(l,rateLabel);choices.push(c);rates.set(code,rate);
    }
-   if(entry.method==='seller_delivery')field.append(feeLabel,weightLabel,freeLabel,limitedLabel,cityList);
+   if(entry.method==='seller_delivery')field.append(feeLabel,weightLabel,freeLabel,etaFields,limitedLabel,cityList);
    else{const free=document.createElement('p');free.textContent='تحویل حضوری رایگان است.';field.append(free);}
    field.append(button,reload,note);form.append(field);rows.append(form);
    form.addEventListener('submit',async e=>{
@@ -169,9 +179,17 @@ async function loadShipping(prefix,view){
     if(free.value.trim()&&(!freeAboveIrr||freeAboveIrr==='0')){note.textContent='برای ارسال رایگان، حداقل مبلغی بیشتر از صفر وارد کنید.';free.focus();return;}
     const weightPerKgIrr=weight.value.trim()?parseToman(weight.value):null;
     if(weight.value.trim()&&(!weightPerKgIrr||weightPerKgIrr==='0')){note.textContent='برای هزینهٔ وزنی مبلغی بیشتر از صفر وارد کنید، یا فیلد را خالی بگذارید.';weight.focus();return;}
+    const day=value=>{
+     const normalized=value.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632)));
+     return /^\d{1,2}$/.test(normalized)?Number(normalized):NaN;
+    };
+    const eta=etaMin.value.trim()||etaMax.value.trim()?{minDays:day(etaMin.value),maxDays:day(etaMax.value)}:null;
+    if(eta&&!(eta.minDays>=1&&eta.maxDays>=eta.minDays&&eta.maxDays<=60)){
+     note.textContent='حداقل و حداکثر را به ترتیب، بین ۱ تا ۶۰ روز وارد کنید.';etaMin.focus();return;
+    }
     field.disabled=true;reload.hidden=true;
     try{
-     const saved=await request(path+'/'+entry.method,'POST',{enabled:toggle.checked,cashIrr,expected:current.revision,...(entry.method==='seller_delivery'?{coverage,cityRates,freeAboveIrr,weightPerKgIrr}:{})});
+     const saved=await request(path+'/'+entry.method,'POST',{enabled:toggle.checked,cashIrr,expected:current.revision,...(entry.method==='seller_delivery'?{coverage,cityRates,freeAboveIrr,weightPerKgIrr,eta}:{})});
      current=saved;if(view!==viewCounter)return;
      fee.value=amount(saved.cashIrr);note.textContent=saved.enabled?'ذخیره شد؛ در سبد خرید دیده می‌شود.':'ذخیره شد؛ در سبد خرید دیده نمی‌شود.';
     }catch(e){if(view===viewCounter){note.textContent=e.message;reload.hidden=e.status!==409;}}
