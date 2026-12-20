@@ -23,7 +23,12 @@ export async function listOffers(pool,scope){
  return transaction(pool,scope,async(c)=>{
   const allowed=await c.query('SELECT id FROM commerce.stores WHERE id=$1 AND tenant_id=$2',[scope.store,scope.tenant]);
   if(!allowed.rowCount)fail(404,'missing');
-  return (await c.query('SELECT o.id,o.slug,o.title,o.description,o.state,c.label AS category_label FROM commerce.offers o LEFT JOIN commerce.categories c ON c.id=o.category_id WHERE o.tenant_id=$1 AND o.store_id=$2 ORDER BY o.created_at DESC,o.id LIMIT 100',[scope.tenant,scope.store])).rows;
+  return (await c.query(`
+   SELECT o.id,o.slug,o.title,o.description,o.state,c.label AS category_label,c.slug AS category_slug,
+    CASE WHEN o.state='draft' AND commerce.can_access(o.tenant_id,o.store_id,ARRAY['owner','manager','content']) THEN o.revision END AS revision
+   FROM commerce.offers o LEFT JOIN commerce.categories c ON c.id=o.category_id
+   WHERE o.tenant_id=$1 AND o.store_id=$2 ORDER BY o.created_at DESC,o.id LIMIT 100
+  `,[scope.tenant,scope.store])).rows;
  });
 }
 export function validateOffer(v){
@@ -50,6 +55,32 @@ export async function insertDraft(c,scope,v){
  }catch(e){if(e.code==='42501'||e.code==='23503')fail(404,'missing');if(e.code==='23505')fail(409,'catalog_conflict');throw e;}
 }
 export async function createOffer(pool,scope,v){return transaction(pool,scope,c=>insertDraft(c,scope,v));}
+export async function editDraft(pool,scope,id,v){
+ if(!v||Object.keys(v).length!==4||!validLabel(v.title,160)||typeof v.description!=='string'||[...v.description].length>3000||
+   typeof v.categorySlug!=='string'||typeof v.revision!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v.revision))fail(422,'invalid');
+ return transaction(pool,scope,async(c)=>{
+  const keys=[scope.tenant,scope.store,id];
+  const visible=(await c.query(`
+   SELECT state,revision FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2 AND id=$3
+    AND commerce.can_access(tenant_id,store_id,ARRAY['owner','manager','content'])
+  `,keys)).rows[0];
+  if(!visible)fail(404,'missing');
+  if(visible.state!=='draft'||visible.revision!==v.revision.toLowerCase())fail(409,'offer_changed');
+  let category=null;
+  if(v.categorySlug!==''){
+   if(!slugOk(v.categorySlug))fail(422,'category_invalid');
+   category=(await c.query('SELECT id,label FROM commerce.categories WHERE slug=$1',[v.categorySlug])).rows[0];
+   if(!category)fail(422,'category_invalid');
+  }
+  const changed=(await c.query(`
+   UPDATE commerce.offers SET title=$5,search_title=$6,description=$7,category_id=$8
+   WHERE tenant_id=$1 AND store_id=$2 AND id=$3 AND revision=$4 AND state='draft'
+   RETURNING id,slug,title,description,state,revision
+  `,[...keys,v.revision,v.title.trim(),searchText(v.title),v.description.trim(),category?.id??null])).rows[0];
+  if(!changed)fail(409,'offer_changed');
+  return {...changed,category_label:category?.label??null,category_slug:v.categorySlug||null};
+ });
+}
 const esc=(x)=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 const fmt=new Intl.NumberFormat('fa-IR');
 export function toman(irr){

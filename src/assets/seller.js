@@ -47,9 +47,9 @@ async function loadOffers(){
  const localOrders=loadLocalOrders(prefix,view);
  const support=loadSupport(prefix,view);
  const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
- const [offers,stats]=await Promise.all([request(prefix+'/offers'),report,billing,theme,localOrders,support,categories]);
- if(selected?.id!==chosen.id)return;
- renderOffers(offers,prefix);
+ const [offers,stats,choices]=await Promise.all([request(prefix+'/offers'),report,categories,billing,theme,localOrders,support]);
+ if(view!==viewCounter||selected?.id!==chosen.id)return;
+ renderOffers(offers,prefix,choices);
  by('dashboard').hidden=!stats;
  if(!stats)return;
  by('opsReport').href=prefix+'/overview.html';
@@ -79,6 +79,7 @@ async function loadCategories(view){
   const labels=new Map(rows.map(x=>[x.slug,x.label]));
   field.replaceChildren(new Option('بدون دسته',''));
   for(const x of rows)field.append(new Option((labels.has(x.parent_slug)?labels.get(x.parent_slug)+' / ':'')+x.label,x.slug));
+  return [...field.options].map(x=>[x.text,x.value]);
  }catch(e){if(view===viewCounter)show('فهرست دسته‌ها فعلاً در دسترس نیست.');}
 }
 async function loadSupport(prefix,view){
@@ -195,12 +196,14 @@ by('themeRestore').addEventListener('click',async e=>{
  button.disabled=true;
  try{await changeTheme({restoreFrom})}finally{button.disabled=by('themeHistory').disabled;}
 });
-function renderOffers(items,prefix){
+function renderOffers(items,prefix,choices){
  const el=by('offers');el.replaceChildren();
  for(const x of items){
   const li=document.createElement('li'),details=document.createElement('details'),summary=document.createElement('summary');
-  summary.textContent=x.title+' • '+(label[x.state]??x.state)+(x.category_label?' • '+x.category_label:'');
+  const setSummary=(row)=>{summary.textContent=row.title+' • '+(label[row.state]??row.state)+(row.category_label?' • '+row.category_label:'');};
+  setSummary(x);
   details.append(summary);li.append(details);el.append(li);
+  if(x.revision&&choices)addDraftEditor(details,prefix+'/offers/'+x.id,x,choices,setSummary);
   const api=prefix+'/offers/'+x.id+'/media';
   const display=document.createElement('ul'),form=document.createElement('form'),file=document.createElement('input'),cap=document.createElement('input'),save=document.createElement('button');
   const labelFile=document.createElement('label'),labelCaption=document.createElement('label');
@@ -230,6 +233,44 @@ function renderOffers(items,prefix){
    }catch(e){show(e.message);}finally{save.disabled=false;}
   });
  }
+}
+function addDraftEditor(details,api,row,choices,setSummary){
+ const form=document.createElement('form'),heading=document.createElement('h3');
+ const title=document.createElement('input'),description=document.createElement('textarea'),category=document.createElement('select');
+ const save=document.createElement('button'),reload=document.createElement('button'),status=document.createElement('p');
+ let revision=row.revision,stale=false;
+ heading.textContent='ویرایش اطلاعات پیش‌نویس';form.append(heading);
+ title.required=true;title.maxLength=160;title.value=row.title;
+ description.maxLength=3000;description.value=row.description;
+ for(const [text,value] of choices)category.append(new Option(text,value));
+ if(row.category_slug&&!choices.some(([,value])=>value===row.category_slug))category.append(new Option(row.category_label,row.category_slug));
+ category.value=row.category_slug??'';
+ for(const [key,text,input] of [['title','نام پیش‌نویس',title],['description','شرح پیش‌نویس',description],['category','دستهٔ پیش‌نویس',category]]){
+  const field=document.createElement('label');
+  input.id='draft-'+key+'-'+row.id;field.htmlFor=input.id;field.textContent=text;form.append(field,input);
+ }
+ save.textContent='ثبت تغییرات پیش‌نویس';
+ reload.type='button';reload.className='secondary';reload.textContent='بارگیری دوبارهٔ فهرست';reload.hidden=true;
+ status.setAttribute('role','status');
+ form.append(save,reload,status);details.append(form);
+ reload.addEventListener('click',()=>loadOffers().catch(e=>show(e.message)));
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();if(stale||save.disabled)return;
+  const fields=[title,description,category,save];
+  const payload={revision,title:title.value,description:description.value,categorySlug:category.value};
+  for(const field of fields)field.disabled=true;
+  try{
+   const next=await request(api,'PATCH',payload);
+   revision=next.revision;title.value=next.title;description.value=next.description;setSummary(next);
+   status.textContent='تغییرات پیش‌نویس ذخیره شد.';
+  }catch(e){
+   stale=e.status===409;reload.hidden=!stale;
+   status.textContent=e.message;
+  }finally{
+   for(const field of fields)field.disabled=false;
+   save.disabled=stale;
+  }
+ });
 }
 async function load(){
  shops=await request('/api/me/stores');openWorkspace(true);

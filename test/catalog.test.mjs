@@ -6,6 +6,7 @@ import pg from 'pg';
 import { application } from '../src/server.mjs';
 import { validPrice,toman,searchText } from '../src/catalog.mjs';
 import { hashPassword,token } from '../src/security.mjs';
+import { transaction } from '../src/db.mjs';
 
 test('Persian search and exact Toman formatting',()=>{
  assert.equal(searchText('چاي‌ساز ١٢ كالا'),'چای ساز 12 کالا');
@@ -29,10 +30,11 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const login=async email=>{
   const x=await r('/api/session','POST',null,{email,password:pw});assert.equal(x.status,201);return x.headers.get('set-cookie').split(';')[0];
  };
- const cashier=randomUUID();
- await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'catalog-cashier@example.test',$2)",[cashier,ph]);
- await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'sales')",[randomUUID(),cashier,a,store]);
+ const cashier=randomUUID(),editor=randomUUID();
+ await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'catalog-cashier@example.test',$3),($2,'catalog-editor@example.test',$3)",[cashier,editor,ph]);
+ await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'sales'),($5,$6,$3,$4,'content')",[randomUUID(),cashier,a,store,randomUUID(),editor]);
  const cookie=await login('catalog@example.test'),foreignCookie=await login('catalog-other@example.test'),staffCookie=await login('catalog-cashier@example.test');
+ const editorCookie=await login('catalog-editor@example.test');
  const api='/api/tenants/'+a+'/stores/'+store+'/offers';
  const product={slug:'tea-maker',title:'چاي‌ساز ۱۲ <نمونه>',description:'شرح <em>آزمایشی</em>',sku:'TEA-001',variant:'استاندارد',cashIrr:'17000005'};
  assert.equal((await r('/shop/test-catalog')).status,404);
@@ -52,11 +54,36 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  assert.equal((await admin.query('SELECT id FROM commerce.stock_movements WHERE sku_id=$1',[sku])).rowCount,2);
  assert.equal((await r(api,'POST',cookie,product)).status,409);
  assert.equal((await r(api,'GET',foreignCookie)).status,404);
- assert.equal((await (await r(api,'GET',cookie)).json())[0].state,'draft');
+ const before=(await (await r(api,'GET',cookie)).json())[0];
+ assert.equal(before.state,'draft');
+ assert.equal((await (await r(api,'GET',staffCookie)).json())[0].revision,null);
+ const patch={title:product.title,description:'شرح تازه <em>آزمایشی</em>',categorySlug:'kitchen-appliances',revision:before.revision};
+ const edit=(payload=patch,actor=cookie,resource=api+'/'+id)=>r(resource,'PATCH',actor,payload);
+ assert.equal((await edit(patch,null)).status,401);
+ assert.equal((await edit(patch,foreignCookie)).status,404);
+ assert.equal((await edit(patch,staffCookie)).status,404);
+ assert.equal((await edit(patch,cookie,'/api/tenants/'+b+'/stores/'+foreign+'/offers/'+id)).status,404);
+ assert.equal((await edit({...patch,categorySlug:'does-not-exist'})).status,422);
+ assert.equal((await edit({...patch,cashIrr:'10'})).status,422);
+ await mod.query("UPDATE commerce.offers SET state='archived' WHERE id=$1",[id]);
+ await mod.query("UPDATE commerce.offers SET state='draft' WHERE id=$1",[id]);
+ assert.equal((await edit()).status,409);
+ const revision=(await (await r(api,'GET',cookie)).json())[0].revision;
+ assert.equal((await (await r(api,'GET',editorCookie)).json())[0].revision,revision);
+ const edits=await Promise.all([edit({...patch,revision}),edit({...patch,revision,description:patch.description+' دوم'},editorCookie)]);
+ assert.deepEqual(edits.map(x=>x.status).sort(),[200,409]);
+ const edited=await edits.find(x=>x.ok).json();
+ assert.notEqual(edited.revision,revision);
+ assert.equal(edited.category_slug,'kitchen-appliances');
+ assert.equal(edited.state,'draft');
+ assert.equal((await admin.query('SELECT cash_irr FROM commerce.skus WHERE id=$1',[sku])).rows[0].cash_irr,product.cashIrr);
  await assert.rejects(pool.query("UPDATE commerce.offers SET state='published'"),{code:'42501'});
  await mod.query('UPDATE commerce.stores SET published=true WHERE id=$1',[store]);
  const hidden=await r('/shop/test-catalog');assert.equal(hidden.status,200);assert.match(await hidden.text(),/کالایی برای نمایش پیدا نشد/);
  await mod.query("UPDATE commerce.offers SET state='published' WHERE id=$1",[id]);
+ assert.equal((await edit({...patch,revision:edited.revision})).status,409);
+ const direct=await transaction(pool,{actor:seller,tenant:a,store},c=>c.query("UPDATE commerce.offers SET title='should not change' WHERE id=$1",[id]));
+ assert.equal(direct.rowCount,0);
  const list=await r('/shop/test-catalog?q='+encodeURIComponent('چای ساز 12'));
  assert.equal(list.status,200);
  const source=await list.text();
@@ -89,6 +116,23 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByRole('button',{name:'ذخیرهٔ پیش‌نویس',exact:true}).click();
    await page.getByText('کالا به صورت پیش‌نویس ذخیره شد.').waitFor();
    await page.getByText('کتری مرورگر • پیش‌نویس • لوازم برقی آشپزخانه').waitFor();
+   const draft=page.getByText('کتری مرورگر • پیش‌نویس • لوازم برقی آشپزخانه',{exact:true});
+   await draft.click();
+   await page.getByLabel('نام پیش‌نویس',{exact:true}).fill('کتری ویرایش‌شده');
+   await page.getByLabel('شرح پیش‌نویس',{exact:true}).fill('شرحِ فارسی');
+   await page.getByLabel('دستهٔ پیش‌نویس',{exact:true}).selectOption('');
+   await page.getByRole('button',{name:'ثبت تغییرات پیش‌نویس',exact:true}).click();
+   await page.getByText('تغییرات پیش‌نویس ذخیره شد.',{exact:true}).waitFor();
+   await page.getByText('کتری ویرایش‌شده • پیش‌نویس',{exact:true}).waitFor();
+   const browserDraft=(await (await r(api,'GET',cookie)).json()).find(x=>x.slug==='browser-kettle');
+   assert.equal(browserDraft.description,'شرحِ فارسی');assert.equal(browserDraft.category_slug,null);
+   assert.equal((await edit({...patch,title:'کتری در تب دوم',revision:browserDraft.revision},cookie,api+'/'+browserDraft.id)).status,200);
+   await page.getByLabel('نام پیش‌نویس',{exact:true}).fill('متن ذخیره‌نشده');
+   await page.getByRole('button',{name:'ثبت تغییرات پیش‌نویس',exact:true}).click();
+   await page.getByText('پیش‌نویس تغییر کرده یا دیگر قابل ویرایش نیست. نسخهٔ تازه را دوباره بررسی کن.',{exact:true}).waitFor();
+   assert.equal(await page.getByLabel('نام پیش‌نویس',{exact:true}).inputValue(),'متن ذخیره‌نشده');
+   await page.getByRole('button',{name:'بارگیری دوبارهٔ فهرست',exact:true}).click();
+   await page.getByText('کتری در تب دوم • پیش‌نویس • لوازم برقی آشپزخانه',{exact:true}).waitFor();
    await page.getByText('ثبت گروهی کالا با CSV',{exact:true}).click();
    await page.locator('#importFile').setInputFiles({name:'category.csv',mimeType:'text/csv',buffer:Buffer.from('slug,title,description,sku,variant,cash_irr,category_slug\nbrowser-csv,کتری گروهی,,B-CSV,عادی,1200,kitchen-appliances')});
    await page.getByRole('button',{name:'پیش‌نمایش فایل',exact:true}).click();
@@ -99,7 +143,7 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.getByRole('link',{name:'مشاهدهٔ ویترین عمومی فروشگاه'}).click();
    await page.getByRole('heading',{name:'فروشگاه آزمایش',exact:true}).waitFor();
-   assert.equal(await page.getByRole('link',{name:'کتری مرورگر'}).count(),0);
+   assert.equal(await page.getByRole('link',{name:'کتری در تب دوم'}).count(),0);
    assert.deepEqual(errors,[]);
   }finally{await browser.close();}
  }
