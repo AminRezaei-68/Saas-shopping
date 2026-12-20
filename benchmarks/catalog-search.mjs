@@ -118,6 +118,13 @@ try{
   const {inspectCatalogComponents}=await import('./catalog-components.mjs');
   console.log(JSON.stringify({offersPerStore,components:await inspectCatalogComponents(admin)}));
  }
+ if(process.env.COMMERCE_LOAD_PAGING_PLAN==='1'){
+  assert.ok(scale&&mixed&&offersPerStore===5000);
+  const {inspectCatalogPaging}=await import('./catalog-paging-plan.mjs');
+  const before=await counts();
+  console.log(JSON.stringify({offersPerStore,paging:await inspectCatalogPaging(admin)},null,2));
+  assert.deepEqual(await counts(),before);
+ }else{
  const before=await counts();
  server.listen(0,'127.0.0.1');await once(server,'listening');
  const url='http://127.0.0.1:'+server.address().port+'/shop/benchmark-shop?'+new URLSearchParams({q:'کتری',sort:'low',min:'100000',max:'300000',...(searchCategory?{cat:searchCategory}:{})});
@@ -538,6 +545,7 @@ try{
   assert.ok(profile.every(x=>x.requests===(scale?completed.length:rounds*concurrency)));
   console.log(JSON.stringify({profile,host}));
 
+ }
  }
 }finally{
  if(server.listening)await new Promise(resolve=>server.close(resolve));
