@@ -27,6 +27,14 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
  const offer=await created.json(),base=prefix+'/offers/'+offer.id+'/variants';
  async function add(input){const r=await request(base,'POST',input,owner);assert.equal(r.status,201);return r.json();}
  const second=await add({sku:'V-SECOND',variant:'رنگ دوم',cashIrr:'15505'}),hidden=await add({sku:'V-HIDDEN',variant:'رنگ پنهان',cashIrr:'10'});
+ const weight=(sku,grams,expected=null,who=owner)=>request(prefix+'/skus/'+sku+'/package-weight','POST',{grams,expected},who);
+ assert.equal((await weight(offer.sku,0)).status,422);
+ assert.equal((await weight(offer.sku,1250,null,sales)).status,404);
+ assert.equal((await weight(randomUUID(),1250)).status,404);
+ const [firstSave,firstConflict]=[...await Promise.all([weight(offer.sku,1250),weight(offer.sku,1250)])].sort((a,b)=>a.status-b.status);
+ assert.equal(firstSave.status,200);assert.equal(firstConflict.status,409);
+ assert.equal((await (await request(base,'GET',null,owner)).json()).find(x=>x.id===offer.sku).packageWeightGrams,1250);
+ assert.equal((await runtime.query('SELECT * FROM commerce.local_sku_package_weights')).rowCount,0);
  const activate=(id,who=owner)=>request(base+'/'+id,'PATCH',{active:true},who);
  assert.equal((await activate(second.id,sales)).status,404);
  for(const [sku,n] of [[offer.sku,4],[second.id,3],[hidden.id,1]]){
@@ -46,9 +54,16 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await page.getByRole('button',{name:'ورود',exact:true}).click();
   const panel=page.getByText('کالای دونوعی • پیش‌نویس',{exact:true});await panel.click();
   await panel.locator('..').getByText('گونه‌ها و قیمت‌ها',{exact:true}).click();
+  const weightSummary=page.getByText('وزن بسته‌بندی رنگ دوم • ثبت نشده',{exact:true});
+  await weightSummary.click();
+  const weightPanel=weightSummary.locator('..');
+  await weightPanel.getByLabel('وزن با بسته‌بندی (گرم)',{exact:true}).fill('۱٬۴۰۰');
+  await weightPanel.getByRole('button',{name:'ذخیرهٔ وزن',exact:true}).click();
+  await page.getByText('وزن بسته‌بندی ذخیره شد.',{exact:true}).waitFor();
   await page.getByRole('button',{name:'فعال‌سازی رنگ دوم',exact:true}).click();
   await page.getByText('گونه فعال شد و فقط پس از انتشار کالا در ویترین نمایش داده می‌شود.',{exact:true}).waitFor();
  }else{
+  assert.equal((await weight(second.id,1400)).status,200);
   assert.equal((await activate(second.id)).status,200);
  }
  assert.equal((await activate(second.id)).status,200);
@@ -81,12 +96,15 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
  assert.deepEqual(await balances(),{[offer.sku]:0,[second.id]:1,[hidden.id]:0});
  const cartKey=randomUUID(), cart=await hold(items,cartKey);assert.equal(cart.status,201);
  const receipt=await cart.json();
- assert.equal(receipt.totalIrr,'25505');assert.equal(receipt.paymentEnabled,false);
+ assert.equal(receipt.totalIrr,'25505');assert.equal(receipt.paymentEnabled,false);assert.equal(receipt.packageWeightGrams,2650);
  const millis=Date.parse(receipt.expiresAt)-Date.parse(receipt.serverTime);
  assert.ok(millis>=890000&&millis<=900000);
  const holds=(await admin.query("SELECT d.expires_at FROM commerce.checkout_drafts d JOIN commerce.local_cart_receipts c ON c.id=$1 JOIN jsonb_array_elements(c.receipt->'lines') l(v) ON d.id=(l.v->>'draftId')::uuid",[receipt.id])).rows;
  assert.deepEqual(holds.map(x=>x.expires_at.getTime()),[Date.parse(receipt.expiresAt),Date.parse(receipt.expiresAt)]);
- assert.equal((await hold(items.toReversed(),cartKey)).status,200);
+ const beforeClear=(await (await request(base,'GET',null,owner)).json()).find(x=>x.id===second.id);
+ assert.equal((await weight(second.id,null,beforeClear.packageWeightRevision)).status,200);
+ const previous=await hold(items.toReversed(),cartKey);assert.equal(previous.status,200);
+ assert.equal((await previous.json()).packageWeightGrams,2650);
  assert.deepEqual(await balances(),{[offer.sku]:1,[second.id]:2,[hidden.id]:0});
  if(page){
   await page.goto(origin+productUrl);
@@ -115,6 +133,8 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await page.locator('#cart-order-result').getByText(/پرداخت و ارسال غیرفعال است/).waitFor();
   assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:3,[hidden.id]:0});
   const order=(await admin.query('SELECT item_snapshot,payment_state FROM commerce.local_orders WHERE store_id=$1',[store])).rows[0];
+  const fresh=(await admin.query("SELECT receipt FROM commerce.local_cart_receipts WHERE store_id=$1 ORDER BY created_at DESC LIMIT 1",[store])).rows[0].receipt;
+  assert.equal(Object.hasOwn(fresh,'packageWeightGrams'),false);
   assert.equal(order.payment_state,'disabled');assert.deepEqual(order.item_snapshot.map(x=>x.title).sort(),['کالای دونوعی • رنگ اول','کالای دونوعی • رنگ دوم']);
   await page.goto(origin+productUrl);
   await page.getByLabel('انتخاب رنگ یا مدل',{exact:true}).selectOption(second.id);

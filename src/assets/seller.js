@@ -375,6 +375,7 @@ function addVariantPanel(parent,api,offer,prefix){
    }
    describe();row.append(description);
    if(x.canAdjustStock)addStockControls(row,prefix+'/skus/'+x.id+'/adjustments',x,describe);
+   if(x.canSetPackageWeight)addPackageWeight(row,prefix+'/skus/'+x.id+'/package-weight',x,refresh);
    if(offer.revision&&!x.active){
     const activate=document.createElement('button');activate.type='button';activate.className='secondary';
     activate.textContent='فعال‌سازی '+x.label;row.append(' ',activate);
@@ -422,6 +423,35 @@ function addVariantPanel(parent,api,offer,prefix){
    variants.push(saved);render();form.reset();status.textContent='گونهٔ غیرفعال ذخیره شد.';
   }catch(e){status.textContent=e.message;}
   finally{pending=false;for(const x of fields)x.disabled=false;save.disabled=variants.length>=20;}
+ });
+}
+function addPackageWeight(parent,api,sku,refresh){
+ const panel=document.createElement('details'), summary=document.createElement('summary'), form=document.createElement('form');
+ const label=document.createElement('label'), input=document.createElement('input'), save=document.createElement('button');
+ const note=document.createElement('p'), status=document.createElement('p'), reload=document.createElement('button');
+ const fa=new Intl.NumberFormat('fa-IR');
+ const updateLabel=()=>{summary.textContent='وزن بسته‌بندی '+sku.label+' • '+(sku.packageWeightGrams==null?'ثبت نشده':fa.format(sku.packageWeightGrams)+' گرم');};
+ updateLabel();status.setAttribute('role','status');
+ label.textContent='وزن با بسته‌بندی (گرم)';input.inputMode='numeric';input.maxLength=9;
+ input.value=sku.packageWeightGrams==null?'':fa.format(sku.packageWeightGrams);label.append(input);
+ note.textContent='اگر وزن مشخص نیست، این خانه را خالی بگذارید. این تغییر قیمت و موجودی را عوض نمی‌کند.';
+ save.textContent='ذخیرهٔ وزن';reload.type='button';reload.hidden=true;reload.textContent='بارگیری دوبارهٔ وزن';
+ reload.addEventListener('click',()=>void refresh());
+ form.append(label,note,save,reload,status);panel.append(summary,form);parent.append(panel);
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();status.textContent='';
+  const text=input.value.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'');
+  if(text&&(!/^\d{1,6}$/.test(text)||Number(text)<1||Number(text)>100000)){
+   status.textContent='وزن را به گرم و به‌صورت عدد صحیح بین ۱ تا ۱۰۰٬۰۰۰ وارد کنید.';return;
+  }
+  save.disabled=input.disabled=true;reload.hidden=true;
+  try{
+   const saved=await request(api,'POST',{expected:sku.packageWeightRevision??null,grams:text?Number(text):null});
+   sku.packageWeightGrams=saved.grams;sku.packageWeightRevision=saved.revision;
+   input.value=saved.grams==null?'':fa.format(saved.grams);updateLabel();
+   status.textContent=saved.grams==null?'وزن به‌عنوان نامشخص ذخیره شد.':'وزن بسته‌بندی ذخیره شد.';
+  }catch(e){status.textContent=e.message;reload.hidden=e.status!==409;}
+  finally{save.disabled=input.disabled=false;}
  });
 }
 function addStockControls(parent,api,sku,describe){

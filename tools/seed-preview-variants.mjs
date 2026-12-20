@@ -27,11 +27,20 @@ try{
     AND NOT EXISTS(SELECT 1 FROM commerce.audit_events a WHERE a.tenant_id=m.tenant_id AND a.store_id=m.store_id AND a.kind='shipping.seller_delivery.updated')`,[shop.tenant_id,shop.id]);
   const offer=randomUUID(),title='کتری آزمایشی دورنگ';
   const result=await c.query("INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,description,state) VALUES($1,$2,$3,'preview-two-colors',$4,$5,'نمونهٔ محلی برای آزمون سبد. قیمت و موجودی واقعی نیست.','published') ON CONFLICT(tenant_id,store_id,slug) DO NOTHING",[offer,shop.tenant_id,shop.id,title,searchText(title)]);
-  if(!result.rowCount)return;
+  if(!result.rowCount){
+   await c.query(`INSERT INTO commerce.local_sku_package_weights(tenant_id,store_id,sku_id,weight_g,revision)
+    SELECT k.tenant_id,k.store_id,k.id,CASE WHEN k.code='PREVIEW-COLOR-CREAM' THEN 1250 ELSE 1400 END,gen_random_uuid()
+    FROM commerce.skus k JOIN commerce.offers o ON o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
+    WHERE k.tenant_id=$1 AND k.store_id=$2 AND o.slug='preview-two-colors' AND k.code IN ('PREVIEW-COLOR-CREAM','PREVIEW-COLOR-BLUE')
+    ON CONFLICT DO NOTHING`,[shop.tenant_id,shop.id]);
+   return;
+  }
   for(const [code,label,price] of [['PREVIEW-COLOR-CREAM','کرم','12500000'],['PREVIEW-COLOR-BLUE','آبی','13600005']]){
    const sku=randomUUID();
    await c.query('INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr) VALUES($1,$2,$3,$4,$5,$6,$7)',[sku,shop.tenant_id,shop.id,offer,code,label,price]);
    await c.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand) VALUES($1,$2,$3,30)',[shop.tenant_id,shop.id,sku]);
+   await c.query('INSERT INTO commerce.local_sku_package_weights(tenant_id,store_id,sku_id,weight_g,revision) VALUES($1,$2,$3,$4,gen_random_uuid())',
+    [shop.tenant_id,shop.id,sku,code==='PREVIEW-COLOR-CREAM'?1250:1400]);
   }
  });
 }finally{await pool.end();}
