@@ -254,4 +254,34 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
  const afterExpire=await balances();
  assert.equal(afterExpire[offer.sku],beforeExpire[offer.sku]-1);assert.equal(afterExpire[second.id],beforeExpire[second.id]-1);
  assert.equal((await runtime.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
+ if(browser){
+  const expiryPage=await browser.newPage({viewport:{width:360,height:800}});
+  try{
+   await expiryPage.clock.install();
+   await expiryPage.goto(origin+productUrl);
+   await expiryPage.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).click();
+   await expiryPage.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
+   await expiryPage.getByRole('button',{name:'پرداخت',exact:true}).click();
+   await expiryPage.locator('#checkout-timer').waitFor({state:'visible'});
+   const {rows:[newest]}=await admin.query("SELECT id FROM commerce.local_cart_receipts WHERE store_id=$1 ORDER BY created_at DESC LIMIT 1",[store]);
+   await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[newest.id]);
+   await admin.query("UPDATE commerce.checkout_drafts d SET expires_at=clock_timestamp()-interval '1 second' FROM commerce.local_cart_receipts c, jsonb_array_elements(c.receipt->'lines') l(v) WHERE c.id=$1 AND d.id=(l.v->>'draftId')::uuid",[newest.id]);
+   const count=async ()=>(await admin.query("SELECT count(*)::int AS n FROM commerce.local_cart_receipts WHERE store_id=$1",[store])).rows[0].n;
+   const beforeClick=await count();
+   await expiryPage.clock.fastForward(901000);
+   await expiryPage.getByText('مهلت ۱۵ دقیقه‌ای پرداخت تمام شد. برای ادامه دوباره «پرداخت» را بزنید.',{exact:true}).waitFor();
+   const action=expiryPage.getByRole('button',{name:'پرداخت',exact:true});
+   assert.equal(await action.count(),1);
+   assert.equal(await expiryPage.locator('#checkout-timer').isVisible(),false);
+   assert.equal(await count(),beforeClick);
+   // The isolated application does not run the background expiry worker.
+   assert.equal((await runtime.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,1);
+   const attempt=expiryPage.waitForResponse(r=>r.request().method()==='POST'&&r.url()===origin+checkout+'/cart');
+   await action.click();
+   const response=await attempt;
+   assert.equal(response.status(),201);
+   await expiryPage.locator('#checkout-timer').waitFor({state:'visible'});
+   assert.equal(await count(),beforeClick+1);
+  }finally{await expiryPage.close();}
+ }
 });

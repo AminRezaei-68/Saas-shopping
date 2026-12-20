@@ -195,7 +195,7 @@ function cartPanel(slug,stage,shipping,coverage){
    ${cart?'<button id="cart-pay" type="button" disabled>پرداخت</button>':''}
    ${pay?'<p class="preview-note">پرداخت واقعی در نسخهٔ آزمایشی فعال نیست.</p>':''}
    <p id="checkout-timer" role="timer" aria-live="off" hidden></p><p id="cart-result" role="status"></p>
-   <button id="cart-reserve" type="button" hidden disabled>تلاش دوباره</button>
+   <button id="cart-reserve" type="button" hidden disabled>پرداخت</button>
    <section id="cart-recovery" hidden aria-labelledby="cart-recovery-title"><h3 id="cart-recovery-title">این کالاها در دسترس نیستند</h3>
     <ul id="cart-excluded"></ul><p id="cart-recovery-note"></p><button id="cart-available" type="button" hidden>پرداخت فقط برای اقلام موجود</button></section>
    <div id="checkout-demo" hidden><button id="cart-order" type="button" hidden>ثبت سفارش</button><button id="cart-cancel-order" class="secondary" type="button" hidden>لغو سفارش</button></div>

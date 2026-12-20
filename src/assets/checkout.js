@@ -59,6 +59,7 @@ if(cart){
  const intentKey=storage+':pay',pay=document.querySelector('#cart-pay'),demo=document.querySelector('#checkout-demo');
  const lines=document.querySelector('#cart-lines'), total=document.querySelector('#cart-total');
  const reserve=document.querySelector('#cart-reserve'), status=document.querySelector('#cart-result'),timer=document.querySelector('#checkout-timer');
+ const expiredMessage='مهلت ۱۵ دقیقه‌ای پرداخت تمام شد. برای ادامه دوباره «پرداخت» را بزنید.';
  const recoveryBox=document.querySelector('#cart-recovery'), excluded=document.querySelector('#cart-excluded');
  const recoveryNote=document.querySelector('#cart-recovery-note'), reserveAvailable=document.querySelector('#cart-available');
  const place=document.querySelector('#cart-order'), cancel=document.querySelector('#cart-cancel-order'), orderResult=document.querySelector('#cart-order-result');
@@ -158,7 +159,7 @@ if(cart){
   }else if(saved.hold){
    state.key=null;
    retryCheckout=inCheckout;
-   if(inCheckout)status.textContent='مهلت ۱۵ دقیقه‌ای تمام شد. برای رزرو تازه دوباره تسویه‌حساب را شروع کن.';
+   if(inCheckout)status.textContent=expiredMessage;
   }
  }
  function availability(){
@@ -415,7 +416,7 @@ if(cart){
   const seconds=Math.max(0,Math.ceil((state.hold.until-Date.now())/1000));
   if(!seconds){
    state.key=null;resetOrder();retryCheckout=inCheckout;persist();render();
-   status.textContent='مهلت ۱۵ دقیقه‌ای پرداخت تمام شد.';
+   status.textContent=expiredMessage;
    return;
   }
   if(inCheckout)timer.textContent='زمان باقی‌مانده برای پرداخت: '+fmt.format(Math.floor(seconds/60))+':'+new Intl.NumberFormat('fa-IR',{minimumIntegerDigits:2}).format(seconds%60);
@@ -547,10 +548,10 @@ if(cart){
     showRecovery(result.recovery);
     return;
    }
-   if(['expired','cancelled'].includes(result.status)){state.key=null;resetOrder();retryCheckout=true;persist();status.textContent=result.status==='cancelled'?'این رزرو لغو شده است.':'مهلت پرداخت تمام شد.';return;}
+   if(['expired','cancelled'].includes(result.status)){state.key=null;resetOrder();retryCheckout=true;persist();status.textContent=result.status==='cancelled'?'این رزرو لغو شده است.':expiredMessage;return;}
    if(receipt!==result.id)resetOrder();
    const remaining=Date.parse(result.expiresAt)-Date.parse(result.serverTime);
-   if(!variantId.test(result.id??'')||!Number.isFinite(remaining)||remaining<=0){state.key=null;resetOrder();retryCheckout=true;persist();status.textContent='مهلت این رزرو به پایان رسیده است.';return;}
+   if(!variantId.test(result.id??'')||!Number.isFinite(remaining)||remaining<=0){state.key=null;resetOrder();retryCheckout=true;persist();status.textContent=expiredMessage;return;}
    receipt=result.id;state.hold={id:receipt,until:Date.now()+Math.min(900000,remaining),shipping:validShipping(result.shipping)?result.shipping:null};persist();
    const end=new Intl.DateTimeFormat('fa-IR',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit'}).format(new Date(result.expiresAt));
    status.textContent='کالاها تا ساعت '+end+' برای شما کنار گذاشته شدند. هیچ پرداختی انجام نشده است.';
