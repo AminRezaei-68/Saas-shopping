@@ -148,7 +148,7 @@ function cartPanel(slug,inCheckout){
 }
 function shell(store,body,checkout=false,inCheckout=false){
  const preset=isTheme(store.preset)?store.preset:'general';
- return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(store.label)+'</title><link href="/assets/store.css" rel="stylesheet">'+(checkout?'<script defer src="/assets/checkout.js"></script>':'')+'<body class="theme-'+preset+'"><header><a href="/shop/'+esc(store.slug)+'">'+esc(store.label)+'</a></header><main>'+body+(checkout?cartPanel(store.slug,inCheckout):'')+'</main><footer>نسخهٔ محلی فروشگاه‌ساز • خرید و پرداخت فعال نیست</footer></body></html>';
+ return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(store.label)+'</title><link href="/assets/store.css?v=2" rel="stylesheet">'+(checkout?'<script defer src="/assets/checkout.js"></script>':'')+'<body class="theme-'+preset+'"><header><a href="/shop/'+esc(store.slug)+'">'+esc(store.label)+'</a></header><main>'+body+(checkout?cartPanel(store.slug,inCheckout):'')+'</main><footer>نسخهٔ محلی فروشگاه‌ساز • خرید و پرداخت فعال نیست</footer></body></html>';
 }
 const sorts={recent:'تازه‌ترین',low:'کمترین قیمت',high:'بیشترین قیمت'};
 function filterPrice(text){
@@ -225,3 +225,20 @@ export const css='*{box-sizing:border-box}body{margin:0;background:#f8f2e9;color
 export const themeCss='.local-cart{margin-top:2rem;padding:1rem;border:1px solid #6f766a;border-radius:.75rem}.local-cart li{margin-block:.5rem}.local-cart li button,#cart-add{margin-inline-start:.5rem;margin-block-start:.5rem}.local-cart button:disabled{opacity:.55} .theme-electronics{background:#edf4fa;color:#17283d}.theme-electronics .intro{background:#dbeafe;border-inline-start:5px solid #1d4ed8}.theme-electronics header,.theme-electronics footer{background:#142d4d;color:#fff}.theme-electronics button{background:#174399}.theme-electronics a:not(header a),.theme-electronics .price{color:#143f77}.theme-electronics article{border-color:#a8bed5;border-radius:.35rem}.theme-minimal{background:#faf9f6;color:#262324}.theme-minimal .intro{background:#f2eee9;border-radius:0;border-bottom:1px solid #65575a}.theme-minimal .grid{gap:1.75rem}.theme-minimal header,.theme-minimal footer{background:#392e31;color:#fff}.theme-minimal button{background:#5b3444}.theme-minimal a:not(header a),.theme-minimal .price{color:#652f48}.theme-minimal article{border-color:#cfc2bc;border-radius:.1rem}';
 
 export const catalogCss='.catalog-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.65rem;align-items:end}.catalog-filters input,.catalog-filters select{display:block;width:100%;font:inherit;border:1px solid #6b7165;border-radius:.5rem;padding:.45rem;background:#fff}.catalog-pages{display:flex;gap:1rem;flex-wrap:wrap;margin-block:1.5rem}';
+
+export const receiptCss=`
+#local-order-receipt{max-width:min(45rem,calc(100% - 1rem));max-height:90vh;padding:1rem;border:1px solid #777;border-radius:.6rem;background:#fff;color:#171717;overflow:auto}
+#local-order-receipt::backdrop{background:#0006}
+#local-order-receipt table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:.9em}
+#local-order-receipt caption{text-align:start;font-weight:bold;margin:.5rem 0}
+#local-order-receipt th,#local-order-receipt td{border:1px solid #888;padding:.3rem;overflow-wrap:anywhere;text-align:start;vertical-align:top}
+#local-order-receipt th:first-child{width:37%}
+#local-order-receipt bdi{overflow-wrap:anywhere}
+.receipt-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-block-start:1rem}
+@media print{
+ body:has(>#local-order-receipt[open])>:not(#local-order-receipt){display:none!important}
+ #local-order-receipt[open]{position:static;inset:auto;margin:0;max-width:none;width:auto;max-height:none;overflow:visible;border:0;padding:0}
+ #local-order-receipt::backdrop,.receipt-actions{display:none!important}
+ #local-order-receipt tr{break-inside:avoid}
+}
+`;

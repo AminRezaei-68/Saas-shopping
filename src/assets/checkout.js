@@ -121,24 +121,75 @@ if(cart){
   send.addEventListener('click',()=>void check(true));
   return {area,check};
  }
+ const historyDate=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'short',timeStyle:'short'});
+ const reservationStates={held:'رزرو فعال',expired:'رزرو منقضی',cancelled:'لغوشده'};
+ const shopLabel=document.querySelector('body > header a')?.textContent?.trim()||shop;
+ const receiptDialog=document.createElement('dialog'), receiptBody=document.createElement('article'), receiptHeading=document.createElement('h2');
+ const receiptActions=document.createElement('div'), closeReceipt=document.createElement('button'), printReceipt=document.createElement('button');
+ receiptDialog.id='local-order-receipt';receiptDialog.setAttribute('aria-labelledby','local-order-receipt-title');
+ receiptHeading.id='local-order-receipt-title';receiptHeading.textContent='رسید سفارش آزمایشی';
+ closeReceipt.type=printReceipt.type='button';closeReceipt.textContent='بستن رسید';printReceipt.textContent='چاپ رسید';
+ receiptActions.className='receipt-actions';receiptActions.append(printReceipt,closeReceipt);
+ receiptDialog.append(receiptHeading,receiptBody,receiptActions);document.body.append(receiptDialog);
+ closeReceipt.addEventListener('click',()=>receiptDialog.close());
+ receiptDialog.addEventListener('close',()=>receiptBody.replaceChildren());
+ printReceipt.addEventListener('click',()=>{if(receiptDialog.open)window.print();});
+ const ordersUrl='/api/local-checkout/'+encodeURIComponent(shop)+'/orders';
+ async function readHistory(){
+  const response=await fetch(ordersUrl,{headers:{'X-Guest-Token':buyer()}});
+  const rows=await response.json();
+  if(!response.ok||!Array.isArray(rows))throw new Error('history unavailable');
+  return rows;
+ }
+ function buildReceipt(row){
+  function element(tag,text){const node=document.createElement(tag);node.textContent=text;return node;}
+  const id=element('bdi',row.id);id.dir='ltr';
+  const reference=element('p','شمارهٔ سفارش: ');reference.append(id);
+  const scope=element('p','فروشگاه: '+shopLabel);
+  const date=element('p','ثبت سفارش: '+historyDate.format(new Date(row.created_at))+' (وقت تهران)');
+  const reservation=element('p','وضعیت رزرو: '+reservationStates[row.reservation_status]);
+  const warning=element('p','هیچ مبلغی پرداخت نشده است. این رسید فاکتور رسمی یا تأیید پرداخت نیست.');
+  const table=document.createElement('table'), header=table.createTHead().insertRow(), rows=table.createTBody();
+  table.createCaption().textContent='اقلام ثبت‌شدهٔ سفارش';
+  for(const label of ['کالا','تعداد','قیمت واحد','جمع ردیف']){
+   const th=element('th',label);th.scope='col';header.append(th);
+  }
+  for(const x of row.items){
+   const tr=rows.insertRow();
+   for(const text of [x.title,fmt.format(x.quantity),price(x.cashIrr),price(BigInt(x.cashIrr)*BigInt(x.quantity))])tr.append(element('td',text));
+  }
+  const total=element('p','جمع کالاها: '+price(row.goods_subtotal_irr));
+  return [warning,scope,reference,date,reservation,table,total];
+ }
+ async function openReceipt(button,id,feedback){
+  if(button.disabled||receiptDialog.open)return;
+  button.disabled=true;feedback.textContent='';
+  try{
+   const row=(await readHistory()).find(x=>x.id===id);
+   if(!button.isConnected||receiptDialog.open)return;
+   if(!row)throw new Error('receipt unavailable');
+   receiptBody.replaceChildren(...buildReceipt(row));receiptDialog.showModal();
+  }catch{feedback.textContent='رسید فعلاً در دسترس نیست. دوباره تلاش کن.';}
+  finally{button.disabled=false;}
+ }
  async function loadHistory(){
   if(refresh.disabled)return;
   refresh.disabled=true;historyStatus.textContent='در حال خواندن سوابق…';
   try{
-   const r=await fetch('/api/local-checkout/'+encodeURIComponent(shop)+'/orders',{headers:{'X-Guest-Token':buyer()}});
-   const data=await r.json();if(!r.ok||!Array.isArray(data))throw new Error('history unavailable');
+   const data=await readHistory();
    historyRows.replaceChildren();
-   const faDate=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'short',timeStyle:'short'});
-   const states={held:'رزرو فعال',expired:'رزرو منقضی',cancelled:'لغوشده'};
    for(const row of data){
     const li=document.createElement('li'), group=document.createElement('details'), label=document.createElement('summary');
-    label.textContent=states[row.reservation_status]+' • '+faDate.format(new Date(row.created_at))+' • '+price(row.goods_subtotal_irr);
+    label.textContent=reservationStates[row.reservation_status]+' • '+historyDate.format(new Date(row.created_at))+' • '+price(row.goods_subtotal_irr);
     const id=document.createElement('bdi');id.dir='ltr';id.textContent=row.id;
     const items=document.createElement('ul');
     for(const x of row.items){const line=document.createElement('li');line.textContent=x.title+' • '+fmt.format(x.quantity)+' عدد';items.append(line);}
+    const showReceipt=document.createElement('button'), feedback=document.createElement('p');
+    showReceipt.textContent='مشاهدهٔ رسید';showReceipt.type='button';feedback.setAttribute('role','status');
+    showReceipt.addEventListener('click',()=>void openReceipt(showReceipt,row.id,feedback));
     const support=orderSupport(row.id), returns=orderReturn(row.id);
     group.addEventListener('toggle',()=>{if(group.open){void support.check(false);void returns.check(false);}});
-    group.append(label,id,items,returns.area,support.area);li.append(group);historyRows.append(li);
+    group.append(label,id,items,showReceipt,feedback,returns.area,support.area);li.append(group);historyRows.append(li);
    }
    historyStatus.textContent=data.length?'':'سفارش آزمایشی برای این نشست یافت نشد.';
   }catch{historyRows.replaceChildren();historyStatus.textContent='سوابق فعلاً در دسترس نیستند.';}

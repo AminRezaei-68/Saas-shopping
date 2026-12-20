@@ -8,7 +8,7 @@ import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, ve
 import { activeAgreement, applications, apply, OnboardingError } from './onboarding.mjs';
 
 import { exportCatalog } from './catalog-export.mjs';
-import { css,themeCss,catalogCss,catalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,addDraftVariant,activateDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
+import { css,themeCss,catalogCss,receiptCss,catalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,addDraftVariant,activateDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
 
 import { adjust, stockHistory, InventoryError } from './inventory.mjs';
 
@@ -89,7 +89,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     return res.end(raw);
    }
    if(req.method==='GET' && path==='/assets/store.css'){
-    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(css+themeCss+catalogCss);
+    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(css+themeCss+catalogCss+receiptCss);
    }
    const picture=/^\/shop\/([^/]+)\/products\/([^/]+)\/media\/([^/]+)$/.exec(path);
    if(req.method==='GET' && picture && mediaRoot){
