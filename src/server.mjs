@@ -313,7 +313,11 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
     if(!actor)stop(401,'required');
     const scope={actor,tenant:installmentDrafts[1],store:installmentDrafts[2]};
-    if(req.method==='GET')return reply(res,200,await sellerInstallmentDrafts(pool,scope));
+    if(req.method==='GET'){
+     const view=url.searchParams.get('view')??'all';
+     if(!['all','waiting'].includes(view))stop(422,'invalid');
+     return reply(res,200,await sellerInstallmentDrafts(pool,scope,view==='waiting'));
+    }
     const {item,replayed}=await saveInstallmentDraft(pool,scope,await body(req));
     return reply(res,replayed?200:201,item);
    }

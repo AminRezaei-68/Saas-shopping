@@ -82,7 +82,9 @@
 <label for="installmentDraftCount">تعداد قسط طرح</label><input id="installmentDraftCount" name="count" inputmode="numeric" maxlength="2" value="۳" required>
 <button type="submit">ذخیرهٔ پیش‌نویس طرح</button>
 </form>
-<p id="installmentDraftStatus" role="status"></p><ul id="installmentDraftRows"></ul>
+<p id="installmentDraftStatus" role="status"></p>
+<label for="installmentDraftView">نمای نسخه‌ها</label><select id="installmentDraftView"><option value="all">همهٔ نسخه‌ها</option><option value="waiting">در انتظار بازبینی</option></select>
+<p id="installmentDraftQueue" role="status"></p><ul id="installmentDraftRows"></ul>
 </details>
 <dialog id="installmentCard" aria-labelledby="installment-card-title">
 <h3 id="installment-card-title">پیش‌نمایش کارت اقساط</h3>

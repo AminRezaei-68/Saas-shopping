@@ -116,6 +116,12 @@ test('seller payment readiness is store scoped, read-only and never reports live
   const base='/api/tenants/'+tenant+'/stores/'+store+'/installment-drafts';
   const {drafts:[current,old]}=await (await read(Cookie,base)).json();
   assert.equal(current.canSubmitReview,true);assert.equal(old.canSubmitReview,false);
+  const queuePath=base+'?view=waiting';
+  const empty=await (await read(Cookie,queuePath)).json();
+  assert.equal(empty.waitingCount,'0');assert.deepEqual(empty.drafts,[]);
+  assert.equal((await read(salesCookie,queuePath)).status,404);
+  assert.equal((await read(otherCookie,queuePath)).status,404);
+  assert.equal((await read(Cookie,base+'?view=other')).status,422);
   const review=(cookie,id)=>fetch(addr+base+'/'+id+'/review',{method:'POST',headers:{Origin:addr,Cookie:cookie}});
   assert.equal((await review(Cookie,old.id)).status,409);
   assert.equal((await review(salesCookie,current.id)).status,404);
@@ -128,6 +134,12 @@ test('seller payment readiness is store scoped, read-only and never reports live
   const submitted=(await (await read(Cookie,base)).json()).drafts[0];
   assert.equal(submitted.reviewState,'submitted');assert.equal(submitted.canSubmitReview,false);
   assert.equal(submitted.status,'draft');assert.equal(submitted.published,false);
+  const queued=await (await read(managerCookie,queuePath)).json();
+  assert.equal(queued.waitingCount,'1');assert.deepEqual(queued.drafts.map(x=>x.id),[current.id]);
+  await admin.query('UPDATE commerce.skus SET cash_irr=120010 WHERE id=$1',[sku]);
+  const stale=await (await read(Cookie,queuePath)).json();
+  assert.equal(stale.waitingCount,'0');assert.deepEqual(stale.drafts,[]);
+  await admin.query('UPDATE commerce.skus SET cash_irr=120000 WHERE id=$1',[sku]);
   assert.equal((await pool.query('SELECT draft_id FROM commerce.local_installment_review_submissions')).rowCount,0);
   const publicPage=await (await fetch(addr+'/shop/test-payment-visible/products/test-ready-item')).text();
   assert.doesNotMatch(publicPage,/بازبینی داخلی|طرح اقساط/);
@@ -152,6 +164,8 @@ test('seller payment readiness is store scoped, read-only and never reports live
   const {drafts:[after]}=await (await read(managerCookie,base)).json();
   assert.equal(after.reviewDecision,'checked');assert.equal(after.canDecideReview,false);
   assert.equal(after.status,'draft');assert.equal(after.published,false);
+  const cleared=await (await read(Cookie,base+'?view=waiting')).json();
+  assert.equal(cleared.waitingCount,'0');assert.deepEqual(cleared.drafts,[]);
   assert.equal((await pool.query('SELECT draft_id FROM commerce.local_installment_review_decisions')).rowCount,0);
  });
  await t.test('historical installment versions keep their price and due dates after catalog changes',async()=>{
@@ -244,8 +258,17 @@ test('seller payment readiness is store scoped, read-only and never reports live
    await newVersion.getByRole('button',{name:'ارسال برای بازبینی داخلی',exact:true}).waitFor({state:'hidden'});
    await newVersion.locator('summary').click();
    await newVersion.getByText('برای بازبینی داخلی ثبت شد؛ منتشر نشده است.',{exact:true}).waitFor();
+   await drafts.getByLabel('نمای نسخه‌ها',{exact:true}).selectOption('waiting');
+   await drafts.locator('#installmentDraftRows li').filter({hasText:'نسخهٔ ۲'}).waitFor({state:'hidden'});
+   await newVersion.locator('summary').waitFor();
+   assert.equal(await drafts.locator('#installmentDraftRows > li').count(),1);
+   await drafts.getByText('۱ طرح در انتظار بازبینی داخلی',{exact:true}).waitFor();
+   await newVersion.locator('summary').click();
    await newVersion.getByRole('button',{name:'نیازمند اصلاح',exact:true}).click();
    await newVersion.getByRole('button',{name:'نیازمند اصلاح',exact:true}).waitFor({state:'hidden'});
+   await drafts.getByText('طرح معتبری در انتظار بازبینی نیست.',{exact:true}).waitFor();
+   assert.equal(await drafts.locator('#installmentDraftRows > li').count(),0);
+   await drafts.getByLabel('نمای نسخه‌ها',{exact:true}).selectOption('all');
    await newVersion.locator('summary').click();
    await newVersion.getByText('نتیجهٔ داخلی این نسخه: نیازمند اصلاح؛ مجوز انتشار نیست.',{exact:true}).waitFor();
 

@@ -20,7 +20,7 @@ async function withStore(pool,scope,fn){
  });
 }
 
-export function sellerInstallmentDrafts(pool,scope){
+export function sellerInstallmentDrafts(pool,scope,onlyWaiting=false){
  return withStore(pool,scope,async(c,args,store)=>{
   const {rows:skus}=await c.query(`SELECT k.id,o.title,k.label,k.cash_irr::text AS "cashIrr",
    COALESCE((SELECT max(d.version) FROM commerce.local_installment_drafts d
@@ -28,18 +28,28 @@ export function sellerInstallmentDrafts(pool,scope){
    FROM commerce.skus k JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
    WHERE k.tenant_id=$1 AND k.store_id=$2 AND k.active AND k.cash_irr>0 AND o.state<>'archived'
    ORDER BY o.title,k.label,k.id LIMIT 100`,args);
-  const {rows}=await c.query(`SELECT ${fields('d.')},o.title,k.label,
-   CASE WHEN k.active AND k.cash_irr>0 AND o.state<>'archived' THEN k.cash_irr::text END AS "currentCashIrr",
-   NOT EXISTS(SELECT 1 FROM commerce.local_installment_drafts newer
-    WHERE newer.tenant_id=d.tenant_id AND newer.store_id=d.store_id AND newer.sku_id=d.sku_id AND newer.version>d.version) AS latest,
-   r.submitted_at AS "reviewSubmittedAt",v.decision AS "reviewDecision",v.decided_at AS "reviewDecidedAt"
-   FROM commerce.local_installment_drafts d
+  const latest=`NOT EXISTS(SELECT 1 FROM commerce.local_installment_drafts newer
+   WHERE newer.tenant_id=d.tenant_id AND newer.store_id=d.store_id AND newer.sku_id=d.sku_id AND newer.version>d.version)`;
+  const queue=`r.submitted_at IS NOT NULL AND v.draft_id IS NULL AND k.active AND k.cash_irr=d.cash_irr AND o.state<>'archived' AND ${latest}`;
+  const source=`FROM commerce.local_installment_drafts d
    LEFT JOIN commerce.skus k ON k.tenant_id=d.tenant_id AND k.store_id=d.store_id AND k.id=d.sku_id
    LEFT JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
    LEFT JOIN commerce.local_installment_review_submissions r ON r.tenant_id=d.tenant_id AND r.store_id=d.store_id AND r.draft_id=d.id
    LEFT JOIN commerce.local_installment_review_decisions v ON v.tenant_id=d.tenant_id AND v.store_id=d.store_id AND v.draft_id=d.id
-   WHERE d.tenant_id=$1 AND d.store_id=$2 ORDER BY d.created_at DESC,d.id LIMIT 25`,args);
-  return {skus,drafts:rows.map(row=>{
+   WHERE d.tenant_id=$1 AND d.store_id=$2`;
+  const {rows:sample}=await c.query(`
+   WITH counter AS (SELECT count(*)::text AS waiting ${source} AND ${queue}), chosen AS (
+    SELECT ${fields('d.')},o.title,k.label,d.created_at AS placed_at,
+     CASE WHEN $3::boolean THEN r.submitted_at END AS queue_at,
+     CASE WHEN k.active AND k.cash_irr>0 AND o.state<>'archived' THEN k.cash_irr::text END AS "currentCashIrr",
+     ${latest} AS latest,r.submitted_at AS "reviewSubmittedAt",v.decision AS "reviewDecision",v.decided_at AS "reviewDecidedAt"
+    ${source} AND (NOT $3::boolean OR (${queue}))
+    ORDER BY queue_at ASC,d.created_at DESC,d.id LIMIT 25
+   )
+   SELECT counter.waiting,chosen.* FROM counter LEFT JOIN chosen ON true
+   ORDER BY chosen.queue_at ASC,chosen.placed_at DESC,chosen.id`,[...args,onlyWaiting]);
+  const rows=sample.filter(row=>row.id!==null).map(({waiting,placed_at,queue_at,...row})=>row);
+  return {skus,waitingCount:sample[0].waiting,drafts:rows.map(row=>{
    const priceState=row.currentCashIrr===null?'unavailable':row.currentCashIrr===row.cashIrr?'matches':'changed';
    const current=row.latest&&priceState==='matches';
    return draft({...row,priceState,canSubmitReview:current&&!row.reviewSubmittedAt,

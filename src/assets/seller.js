@@ -2,7 +2,7 @@
 const by=(id)=>document.getElementById(id);
 const show=(message)=>{by('status').textContent=message??'';};
 let selected=undefined, agreement=undefined, shops=[], candidate=null, themeState=null, viewCounter=0;
-let needsCorrection=null,returnMetricsRevision=0,previewRevision=0;
+let needsCorrection=null,returnMetricsRevision=0,previewRevision=0,draftHistoryRevision=0;
 const stockIntents=new Map();
 const label={draft:'پیش‌نویس',published:'منتشرشده',archived:'بایگانی',submitted:'در صف بازبینی',needs_changes:'نیاز به اصلاح',approved:'تأییدشده',rejected:'ردشده'};
 async function request(path,method='GET',value,headers={}){
@@ -93,13 +93,22 @@ by('installmentCard').addEventListener('close',()=>by('installmentCardBody').rep
 async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred}={}){
  const box=by('installmentDraftBox'),form=by('installmentDraftForm'),message=by('installmentDraftStatus');
  const field=by('installmentDraftSku'),cash=by('installmentDraftCash'),rows=by('installmentDraftRows');
- const current=()=>view===viewCounter&&!by('workspace').hidden;
+ const filter=by('installmentDraftView'),queueStatus=by('installmentDraftQueue'),revision=++draftHistoryRevision;
+ const sameStore=()=>view===viewCounter&&!by('workspace').hidden;
+ const current=()=>sameStore()&&revision===draftHistoryRevision;
  const money=new Intl.NumberFormat('fa-IR');
  const toman=value=>{const n=BigInt(value);return money.format(n/10n)+(n%10n?'٫'+money.format(n%10n):'')+' تومان';};
  const path=prefix+'/installment-drafts';
  try{
-  const result=await request(path);if(!current())return;
-  const {skus,drafts}=result,names=new Map(skus.map(x=>[x.id,x]));
+  const queue=filter.value==='waiting';
+  const result=await request(path+(queue?'?view=waiting':''));if(!current())return;
+  const {skus,drafts,waitingCount}=result,names=new Map(skus.map(x=>[x.id,x]));
+  filter.onchange=()=>{
+   rows.replaceChildren();queueStatus.textContent='در حال به‌روزرسانی فهرست…';
+   void loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:field.value});
+  };
+  queueStatus.textContent=waitingCount==='0'?'طرح معتبری در انتظار بازبینی نیست.':
+   money.format(BigInt(waitingCount))+' طرح در انتظار بازبینی داخلی'+(drafts.length===25?' • نمایش حداکثر ۲۵ نسخه':'');
   field.replaceChildren(new Option('انتخاب کالا',''),...skus.map(x=>new Option(x.title+' • '+x.label,x.id)));
   if(preferred&&names.has(preferred))field.value=preferred;
   const updateCash=()=>{const x=names.get(field.value);cash.textContent=x?'قیمت نقدی کالا: '+toman(x.cashIrr):'';};
@@ -233,11 +242,11 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
     if(!current())return;
     message.textContent=error.message;
     if(error.status===409)await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.id});
-   }finally{if(current())for(const node of form.elements)node.disabled=false;}
+   }finally{if(sameStore())for(const node of form.elements)node.disabled=false;}
   };
  }catch(e){
   if(e.status===401||e.status===404||!current())return;
-  rows.replaceChildren();form.hidden=true;box.hidden=false;message.textContent='پیش‌نویس‌های اقساط فعلاً در دسترس نیستند.';
+  rows.replaceChildren();form.hidden=true;box.hidden=false;queueStatus.textContent='';message.textContent='پیش‌نویس‌های اقساط فعلاً در دسترس نیستند.';
  }
 }
 async function loadPaymentExercises(prefix,view){
@@ -347,6 +356,7 @@ async function loadOffers(){
  by('installmentPreviewStatus').textContent='';by('installmentPreviewRows').replaceChildren();
  by('installmentDraftBox').hidden=true;by('installmentDraftBox').open=false;
  if(by('installmentCard').open)by('installmentCard').close();
+ ++draftHistoryRevision;by('installmentDraftView').value='all';by('installmentDraftView').onchange=null;by('installmentDraftQueue').textContent='';
  by('installmentDraftStatus').textContent='';by('installmentDraftRows').replaceChildren();by('installmentDraftCash').textContent='';
  const draftForm=by('installmentDraftForm');draftForm.hidden=true;draftForm.onsubmit=null;draftForm.reset();
  for(const x of draftForm.elements)x.disabled=false;
