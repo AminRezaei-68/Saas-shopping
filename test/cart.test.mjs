@@ -96,11 +96,13 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   const initial=await (await shipRead(settingsB,outsiderCookie)).json();
   const {cities,...savedDefaults}=initial.find(x=>x.method==='seller_delivery');
   assert.equal(cities.tehran,'تهران');
-  assert.deepEqual(savedDefaults,{method:'seller_delivery',cashIrr:null,enabled:false,revision:null,coverage:null,cityRates:{}});
+  assert.deepEqual(savedDefaults,{method:'seller_delivery',cashIrr:null,enabled:false,revision:null,coverage:null,cityRates:{},freeAboveIrr:null});
   const badCity=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,coverage:['unknown']});
   assert.equal(badCity.status,422);
   const badRate=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,coverage:['tehran'],cityRates:{karaj:'120000'}});
   assert.equal(badRate.status,422);
+  const badThreshold=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,freeAboveIrr:'0'});
+  assert.equal(badThreshold.status,422);
   const configured=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null});
   assert.equal(configured.status,200);
   const version=(await configured.json()).revision;
@@ -238,8 +240,8 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
  });
  await t.test('delivery choice and price are checked before stock changes',async()=>{
-  await admin.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr,coverage,city_rates)
-   VALUES($1,$2,'pickup',0,NULL,'{}'),($1,$2,'seller_delivery',430000,ARRAY['tehran'],'{"tehran":"450000"}')`,[a,store]);
+  await admin.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr,coverage,city_rates,free_above_irr)
+   VALUES($1,$2,'pickup',0,NULL,'{}',NULL),($1,$2,'seller_delivery',430000,ARRAY['tehran'],'{"tehran":"450000"}',327010)`,[a,store]);
   const secret=token(), requestId=randomUUID();
   await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first]}),{status:409,code:'shipping_required'});
   await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first],shipping:{method:'seller_delivery',cashIrr:'1',city:'tehran'}}),{status:409,code:'shipping_changed'});
@@ -252,6 +254,19 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal((await pool.query('SELECT * FROM commerce.public_local_shipping($1)',['test-cart-b'])).rowCount,0);
   assert.deepEqual((await pool.query('SELECT * FROM commerce.public_local_shipping($1)',['test-cart-a'])).rows,
    [{method:'pickup',cash_irr:'0'},{method:'seller_delivery',cash_irr:'430000'}]);
+  const free={method:'seller_delivery',cashIrr:'0',city:'tehran'};
+  const exact=[{...first,quantity:2},second];
+  await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first,second],shipping:free}),{status:409,code:'shipping_changed'});
+  assert.deepEqual(await balances(),[0,0,0]);
+  const qualified=await makeCart(pool,'test-cart-a',secret,requestId,{items:exact,shipping:free});
+  assert.equal(qualified.totalIrr,'327010');assert.deepEqual(qualified.shipping,free);
+  assert.deepEqual(await balances(),[2,1,0]);
+  assert.deepEqual((await makeCart(pool,'test-cart-a',secret,requestId,{items:exact,shipping:free})).shipping,free);
+  await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=ANY($1::uuid[])",
+   [qualified.lines.map(x=>x.draftId)]);
+  await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE id=$1",[qualified.id]);
+  assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,2);
+  assert.deepEqual(await balances(),[0,0,0]);
  });
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
@@ -280,7 +295,13 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    assert.equal(await method.locator('option[value=seller_delivery]').isDisabled(),true);
    await city.selectOption('tehran');
    await method.selectOption('seller_delivery');
+   assert.match(await page.locator('#shipping-free-note').textContent(),/۹٬۹۰۰٫۵ تومان تا ارسال رایگان/);
+   await page.getByRole('button',{name:'افزایش تعداد محصول اول'}).click();
+   await page.getByText('این سفارش مشمول ارسال رایگان است.',{exact:true}).waitFor();
+   assert.match(await page.locator('#shipping-total').textContent(),/۳۲٬۷۰۱ تومان/);
+   await page.getByRole('button',{name:'کاهش تعداد محصول اول'}).click();
    assert.match(await page.locator('#shipping-total').textContent(),/۶۷٬۸۰۰٫۵ تومان/);
+
    assert.deepEqual(await balances(),[0,0,0]);
    await page.getByRole('button',{name:'پرداخت',exact:true}).click();
    await page.getByText('هیچ پرداختی انجام نشده است.',{exact:false}).waitFor();

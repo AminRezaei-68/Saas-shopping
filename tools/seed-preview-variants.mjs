@@ -20,6 +20,11 @@ try{
    WHERE m.tenant_id=$1 AND m.store_id=$2 AND m.method='seller_delivery' AND m.enabled
     AND m.cash_irr=450000 AND m.coverage=ARRAY['tehran','karaj'] AND m.city_rates='{}'::jsonb
     AND NOT EXISTS(SELECT 1 FROM commerce.audit_events a WHERE a.tenant_id=m.tenant_id AND a.store_id=m.store_id AND a.kind='shipping.seller_delivery.updated')`,[shop.tenant_id,shop.id]);
+  await c.query(`UPDATE commerce.local_shipping_methods m SET free_above_irr=25000000,revision=gen_random_uuid()
+   WHERE m.tenant_id=$1 AND m.store_id=$2 AND m.method='seller_delivery' AND m.enabled
+    AND m.cash_irr=450000 AND m.coverage=ARRAY['tehran','karaj'] AND m.city_rates='{"karaj":"650000"}'::jsonb
+    AND m.free_above_irr IS NULL
+    AND NOT EXISTS(SELECT 1 FROM commerce.audit_events a WHERE a.tenant_id=m.tenant_id AND a.store_id=m.store_id AND a.kind='shipping.seller_delivery.updated')`,[shop.tenant_id,shop.id]);
   const offer=randomUUID(),title='کتری آزمایشی دورنگ';
   const result=await c.query("INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,description,state) VALUES($1,$2,$3,'preview-two-colors',$4,$5,'نمونهٔ محلی برای آزمون سبد. قیمت و موجودی واقعی نیست.','published') ON CONFLICT(tenant_id,store_id,slug) DO NOTHING",[offer,shop.tenant_id,shop.id,title,searchText(title)]);
   if(!result.rowCount)return;

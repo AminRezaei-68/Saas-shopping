@@ -43,6 +43,9 @@ if(cart){
  const place=document.querySelector('#cart-order'), cancel=document.querySelector('#cart-cancel-order'), orderResult=document.querySelector('#cart-order-result');
  const add=document.querySelector('#cart-add'), productNote=document.querySelector('#local-result'), productCart=document.querySelector('#product-cart-link');
  const delivery=document.querySelector('#shipping-method'), shipCost=document.querySelector('#shipping-cost'), shipTotal=document.querySelector('#shipping-total');
+ const freeNote=document.querySelector('#shipping-free-note');
+ const subtotal=items=>items.reduce((sum,x)=>sum+BigInt(x.expectedCashIrr)*BigInt(x.quantity),0n);
+ const amountPattern=/^(?:0|[1-9][0-9]{0,17})$/;
  const citySelect=document.querySelector('#shipping-city'), cityNote=document.querySelector('#shipping-city-note');
  const eligibleCities=new Set(citySelect?.dataset.covered.split(',')??[]);
  const cityNames={tehran:'تهران',karaj:'کرج',isfahan:'اصفهان',shiraz:'شیراز',mashhad:'مشهد',tabriz:'تبریز',qom:'قم'};
@@ -59,6 +62,8 @@ if(cart){
     !saved.items.some(x=>!x.skuId&&saved.items.filter(y=>y.product===x.product).length>1)){
   state.items=saved.items;
   if(validShipping(saved.shipping))state.shipping=saved.shipping;
+  if(typeof saved.deliveryRule?.base==='string'&&amountPattern.test(saved.deliveryRule.base)&&
+   typeof saved.deliveryRule.threshold==='string'&&/^[1-9][0-9]{0,17}$/.test(saved.deliveryRule.threshold))state.deliveryRule=saved.deliveryRule;
   if(Object.hasOwn(cityNames,saved.city)||saved.city==='other')state.city=saved.city;
   if(variantId.test(saved.key??''))state.key=saved.key;
   state.pending=Boolean(state.key&&saved.pending===true);
@@ -73,37 +78,42 @@ if(cart){
   }
  }
  function availability(){
-  if(!citySelect||!delivery)return;
+  if(!delivery)return;
   const option=[...delivery.options].find(x=>x.value==='seller_delivery');
-  if(option){
-   option.disabled=!eligibleCities.has(citySelect.value);
-   const rates=JSON.parse(option.dataset.rates);
-   option.dataset.cash=Object.hasOwn(rates,citySelect.value)?rates[citySelect.value]:option.dataset.base;
-   option.textContent=shipNames.seller_delivery+(option.disabled?'':' • '+shipText({cashIrr:option.dataset.cash}));
-  }
-  cityNote.textContent=!citySelect.value?'برای بررسی امکان ارسال، شهر را انتخاب کنید. اگر حضوری تحویل می‌گیرید، انتخاب شهر لازم نیست.':
-   option?.disabled?'ارسال فروشگاه به این شهر فعال نیست.':'ارسال فروشگاه به این شهر در دسترس است.';
+  if(!option)return;
+  option.disabled=Boolean(citySelect&&!eligibleCities.has(citySelect.value));
+  const rates=JSON.parse(option.dataset.rates), city=citySelect?.value??'';
+  const base=Object.hasOwn(rates,city)?rates[city]:option.dataset.base, threshold=option.dataset.freeAbove;
+  option.dataset.cityBase=base;
+  option.dataset.cash=threshold&&subtotal(state.items)>=BigInt(threshold)?'0':base;
+  option.textContent=shipNames.seller_delivery+(option.disabled?'':' • '+shipText({cashIrr:option.dataset.cash}));
+  if(cityNote)cityNote.textContent=!city?'برای بررسی امکان ارسال، شهر را انتخاب کنید. اگر حضوری تحویل می‌گیرید، انتخاب شهر لازم نیست.':
+   option.disabled?'ارسال فروشگاه به این شهر فعال نیست.':'ارسال فروشگاه به این شهر در دسترس است.';
  }
- if(citySelect){citySelect.value=state.city??'';availability();}
- if(delivery&&state.shipping){
+ function refreshSelectedQuote(){
+  const option=delivery?.selectedOptions[0];
+  const next=option&&!option.disabled?{method:option.value,cashIrr:option.dataset.cash,...(citySelect&&option.value==='seller_delivery'?{city:citySelect.value}:{})}:null;
+  state.shipping=validShipping(next)?next:null;
+  state.deliveryRule=state.shipping?.method==='seller_delivery'&&option.dataset.freeAbove?
+   {base:option.dataset.cityBase,threshold:option.dataset.freeAbove}:null;
+ }
+ if(citySelect)citySelect.value=state.city??'';
+ availability();
+ if(delivery&&state.shipping&&!state.hold){
   const option=[...delivery.options].find(x=>x.value===state.shipping.method&&x.dataset.cash===state.shipping.cashIrr&&!x.disabled&&(x.value!=='seller_delivery'||state.shipping.city===(citySelect?citySelect.value:undefined)));
   if(option)delivery.value=option.value;
-  else if(!state.hold){state.shipping=null;state.key=null;state.pending=false;}
+  else{state.shipping=null;state.key=null;state.pending=false;}
  }
- if(stage==='cart'&&!delivery&&!state.hold)state.shipping=null;
+ if(stage==='cart'&&!state.hold)refreshSelectedQuote();
  citySelect?.addEventListener('change',()=>{
   if(state.hold||busy)return;
   state.city=citySelect.value;
-  availability();
-  if(state.shipping?.method==='seller_delivery'){state.shipping=null;delivery.value='';state.key=null;resetOrder();}
-  persist();render();
+  if(state.shipping?.method==='seller_delivery'){delivery.value='';state.key=null;resetOrder();}
+  render();persist();
  });
  delivery?.addEventListener('change',()=>{
   if(state.hold||busy)return;
-  const option=delivery.selectedOptions[0];
-  const next=option&&!option.disabled?{method:option.value,cashIrr:option.dataset.cash,...(citySelect&&option.value==='seller_delivery'?{city:citySelect.value}:{})}:null;
-  state.shipping=validShipping(next)?next:null;
-  state.key=null;resetOrder();status.textContent='';persist();render();
+  state.key=null;resetOrder();status.textContent='';render();persist();
  });
  function persist(){
   try{sessionStorage.setItem(storage,JSON.stringify(state));return true;}
@@ -307,6 +317,7 @@ if(cart){
   }
  }
  function render(){
+  if(stage==='cart'&&!state.hold){availability();refreshSelectedQuote();}
   lines.replaceChildren();
   let sum=0n;
   for(const item of state.items){
@@ -322,7 +333,7 @@ if(cart){
     step.addEventListener('click',()=>{
      if(step.disabled)return;
      const index=[...lines.children].indexOf(li);
-     item.quantity+=delta;state.key=null;resetOrder();clearRecovery();status.textContent='';persist();render();
+     item.quantity+=delta;state.key=null;resetOrder();clearRecovery();status.textContent='';render();persist();
      const row=lines.children[index], target=row?.querySelector(delta===-1?'button:first-child':'button:nth-of-type(2)');
      if(target&&!target.disabled)target.focus();else row?.querySelector('button:not(:disabled)')?.focus();
     });
@@ -332,7 +343,7 @@ if(cart){
    remove.type='button';remove.textContent='حذف';remove.setAttribute('aria-label','حذف '+item.title+' از سبد');remove.disabled=busy||Boolean(state.hold);
    remove.addEventListener('click',()=>{
     if(busy||state.hold)return;
-    state.items=state.items.filter(x=>lineKey(x)!==lineKey(item));state.key=null;resetOrder();clearRecovery();status.textContent='';persist();render();
+    state.items=state.items.filter(x=>lineKey(x)!==lineKey(item));state.key=null;resetOrder();clearRecovery();status.textContent='';render();persist();
    });
    if(stage==='cart'){remove.className='secondary';controls.append(remove);}lines.append(li);sum+=BigInt(item.expectedCashIrr)*BigInt(item.quantity);
   }
@@ -343,6 +354,12 @@ if(cart){
   reserve.disabled=reserve.hidden||busy||!state.items.length;
   const shipping=state.hold?state.hold.shipping:state.shipping;
   shipCost.hidden=!units;shipTotal.hidden=!units||!shipping;
+  const rule=state.deliveryRule;
+  const freeHint=Boolean(stage==='cart'&&units&&shipping?.method==='seller_delivery'&&rule&&rule.base!=='0');
+  freeNote.hidden=!freeHint;
+  freeNote.textContent=!freeHint?'':sum>=BigInt(rule.threshold)?'این سفارش مشمول ارسال رایگان است.':
+   price(BigInt(rule.threshold)-sum)+' تا ارسال رایگان';
+
   shipCost.textContent=shipping?'هزینهٔ تحویل: '+shipText(shipping)+(inCheckout?' • '+shipNames[shipping.method]:''):
    delivery?'یک روش تحویل انتخاب کنید.':'هزینهٔ ارسال هنوز مشخص نیست.';
   shipTotal.textContent=shipping?'جمع کالاها و تحویل: '+price(sum+BigInt(shipping.cashIrr)):'';
@@ -420,6 +437,12 @@ if(cart){
   state.items=subset;subset=null;state.key=null;resetOrder();
   reserveAvailable.hidden=true;
   recoveryNote.textContent='اقلام بالا از این رزرو کنار گذاشته شدند.';
+  if(state.shipping?.method==='seller_delivery'&&state.deliveryRule?.base!=='0'&&state.deliveryRule?.threshold&&
+     state.shipping.cashIrr==='0'&&subtotal(state.items)<BigInt(state.deliveryRule.threshold)){
+   state.shipping=null;state.deliveryRule=null;state.pending=false;retryCheckout=false;persist();render();
+   status.textContent='با حذف کالاهای ناموجود، ارسال دیگر رایگان نیست. برای دیدن و تأیید هزینه به سبد خرید برگردید.';
+   return;
+  }
   void reserveCart();
  });
  place.addEventListener('click',async()=>{

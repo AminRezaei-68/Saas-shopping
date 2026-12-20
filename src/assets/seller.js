@@ -111,9 +111,14 @@ async function loadShipping(prefix,view){
    const toggle=document.createElement('input'), toggleLabel=document.createElement('label');
    toggle.type='checkbox';toggle.checked=entry.enabled;toggleLabel.append(toggle,' نمایش در سبد خرید');
    const fee=document.createElement('input'), feeLabel=document.createElement('label');
+   const free=document.createElement('input'), freeLabel=document.createElement('label');
    fee.type='text';fee.inputMode='decimal';fee.maxLength=28;
    fee.value=entry.cashIrr===null?'':amount(entry.cashIrr);
    feeLabel.textContent='هزینهٔ ارسال (تومان)';feeLabel.append(fee);
+   free.inputMode='decimal';free.maxLength=28;
+   free.placeholder='خالی: بدون ارسال رایگان';
+   free.value=entry.freeAboveIrr===null?'':amount(entry.freeAboveIrr);
+   freeLabel.textContent='حداقل مبلغ برای ارسال رایگان (تومان)';freeLabel.append(free);
    const button=document.createElement('button');button.type='submit';button.textContent='ذخیرهٔ '+names[entry.method];
    const note=document.createElement('p');note.setAttribute('role','status');
    const reload=document.createElement('button');reload.type='button';reload.hidden=true;reload.textContent='بارگیری دوبارهٔ تنظیمات';
@@ -135,7 +140,7 @@ async function loadShipping(prefix,view){
     c.addEventListener('change',()=>{rateLabel.hidden=!c.checked;});
     cityList.append(l,rateLabel);choices.push(c);rates.set(code,rate);
    }
-   if(entry.method==='seller_delivery')field.append(feeLabel,limitedLabel,cityList);
+   if(entry.method==='seller_delivery')field.append(feeLabel,freeLabel,limitedLabel,cityList);
    else{const free=document.createElement('p');free.textContent='تحویل حضوری رایگان است.';field.append(free);}
    field.append(button,reload,note);form.append(field);rows.append(form);
    form.addEventListener('submit',async e=>{
@@ -155,9 +160,11 @@ async function loadShipping(prefix,view){
      if(parsed===null){note.textContent='تعرفهٔ شهر را به تومان، حداکثر با یک رقم اعشار وارد کنید.';rate.focus();return;}
      cityRates[code]=parsed;
     }
+    const freeAboveIrr=free.value.trim()?parseToman(free.value):null;
+    if(free.value.trim()&&(!freeAboveIrr||freeAboveIrr==='0')){note.textContent='برای ارسال رایگان، حداقل مبلغی بیشتر از صفر وارد کنید.';free.focus();return;}
     field.disabled=true;reload.hidden=true;
     try{
-     const saved=await request(path+'/'+entry.method,'POST',{enabled:toggle.checked,cashIrr,expected:current.revision,...(entry.method==='seller_delivery'?{coverage,cityRates}:{})});
+     const saved=await request(path+'/'+entry.method,'POST',{enabled:toggle.checked,cashIrr,expected:current.revision,...(entry.method==='seller_delivery'?{coverage,cityRates,freeAboveIrr}:{})});
      current=saved;if(view!==viewCounter)return;
      fee.value=amount(saved.cashIrr);note.textContent=saved.enabled?'ذخیره شد؛ در سبد خرید دیده می‌شود.':'ذخیره شد؛ در سبد خرید دیده نمی‌شود.';
     }catch(e){if(view===viewCounter){note.textContent=e.message;reload.hidden=e.status!==409;}}
