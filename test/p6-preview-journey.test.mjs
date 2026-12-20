@@ -226,6 +226,39 @@ test('P6 local preview takes one plan from manager draft to owner review without
    (SELECT count(*)::int FROM commerce.local_orders WHERE store_id=$1) AS orders,
    (SELECT reserved FROM commerce.stock_balances WHERE store_id=$1 AND sku_id=$2) AS reserved`,[store,sku])).rows[0];
   assert.deepEqual(finalCounters,{orders:0,reserved:0});
+  const comparisonStore=randomUUID();
+  await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label) VALUES($1,$2,'zz-phase-six-empty','فروشگاه دوم آزمایشی')",[comparisonStore,tenant]);
+  await ownerPage.reload();
+  await ownerPanel.locator(':scope > summary').click();
+  await ownerPage.locator('#offers > li > details > summary').filter({hasText:'کالای نمونهٔ اقساط'}).click();
+  await ownerPage.getByText('گونه‌ها و قیمت‌ها',{exact:true}).click();
+  const freshEdit=ownerPage.getByText('ویرایش قیمت آبی',{exact:true});
+  await freshEdit.click();
+  const freshForm=freshEdit.locator('..');
+  await freshForm.getByLabel('قیمت جدید به تومان',{exact:true}).fill('۱٬۲۰۰');
+  let signalPending, releasePending;
+  const delayed=new Promise(resolve=>{signalPending=resolve;});
+  const release=new Promise(resolve=>{releasePending=resolve;});
+  const pathMatcher=url=>url.href===draftPath;
+  await ownerPage.route(pathMatcher,async route=>{
+   const response=await route.fetch();
+   signalPending();
+   await release;
+   await route.fulfill({response});
+  },{times:1});
+  try{
+   await freshForm.getByRole('button',{name:'ذخیرهٔ قیمت',exact:true}).click();
+   await Promise.race([delayed,new Promise((_,reject)=>{const timeout=setTimeout(()=>reject(new Error('Missing delayed draft response')),8000);timeout.unref();})]);
+   await ownerPage.locator('#stores').selectOption(comparisonStore);
+   await ownerPanel.locator(':scope > summary').click();
+   await ownerPanel.getByText('هنوز کالایی با گونهٔ فعال و مبلغ نقدی مشخص برای طرح وجود ندارد.',{exact:true}).waitFor();
+   const finished=ownerPage.waitForResponse(r=>r.url()===draftPath);
+   releasePending();
+   await finished;
+   assert.equal(await ownerPage.locator('#stores').inputValue(),comparisonStore);
+   assert.equal(await ownerPanel.locator('#installmentDraftRows li').count(),0);
+   assert.equal(await ownerPanel.getByText('کالای نمونهٔ اقساط',{exact:false}).count(),0);
+  }finally{releasePending();}
   assert.deepEqual(remote,[]);
  }finally{await browser.close();}
 });
