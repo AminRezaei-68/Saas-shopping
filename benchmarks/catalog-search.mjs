@@ -137,6 +137,13 @@ try{
  assert.deepEqual(after,before);
  console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:searchCategory,
   errors:0,p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300}));
+ if(process.env.COMMERCE_LOAD_TEXT_COMPARE==='1'){
+  assert.equal(searchCategory,'home','Use the same mixed, categorized fixture');
+  const {compareTextCandidate}=await import('./catalog-text-candidate.mjs');
+  const textResult=await compareTextCandidate({admin,runtime,url,search,concurrency,rounds});
+  assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify(textResult));
+ }
  if(process.env.COMMERCE_LOAD_RECENT_COMPARE==='1'){
   assert.ok(mixed,'Use the multi-variant fixture');
   const firstSql='SELECT * FROM commerce.public_catalog_first_page($1)';
