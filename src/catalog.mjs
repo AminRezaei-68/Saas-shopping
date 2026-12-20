@@ -13,11 +13,17 @@ export const validPrice=(x)=>typeof x==='string' && /^(?:0|[1-9][0-9]{0,18})$/.t
 export class CatalogError extends Error{constructor(status,code){super(code);this.status=status;this.code=code;}}
 function validLabel(text,max){return typeof text==='string'&&text.trim()&&[...text.trim()].length<=max;}
 const fail=(s,c)=>{throw new CatalogError(s,c);};
+export async function catalogCategories(pool){
+ return (await pool.query(`
+  SELECT c.slug,c.label,p.slug AS parent_slug FROM commerce.categories c
+  LEFT JOIN commerce.categories p ON p.id=c.parent_id ORDER BY c.label,c.slug LIMIT 100
+ `)).rows;
+}
 export async function listOffers(pool,scope){
  return transaction(pool,scope,async(c)=>{
   const allowed=await c.query('SELECT id FROM commerce.stores WHERE id=$1 AND tenant_id=$2',[scope.store,scope.tenant]);
   if(!allowed.rowCount)fail(404,'missing');
-  return (await c.query('SELECT id,slug,title,description,state FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2 ORDER BY created_at DESC,id LIMIT 100',[scope.tenant,scope.store])).rows;
+  return (await c.query('SELECT o.id,o.slug,o.title,o.description,o.state,c.label AS category_label FROM commerce.offers o LEFT JOIN commerce.categories c ON c.id=o.category_id WHERE o.tenant_id=$1 AND o.store_id=$2 ORDER BY o.created_at DESC,o.id LIMIT 100',[scope.tenant,scope.store])).rows;
  });
 }
 export function validateOffer(v){
@@ -27,9 +33,16 @@ export function validateOffer(v){
 export async function insertDraft(c,scope,v){
  validateOffer(v);
  const offer=randomUUID(), sku=randomUUID();
+ let category=null;
+ if(v.categorySlug!==undefined&&v.categorySlug!==''){
+  if(!slugOk(v.categorySlug))fail(422,'category_invalid');
+  category=(await c.query('SELECT id FROM commerce.categories WHERE slug=$1',[v.categorySlug])).rows[0]?.id;
+  if(!category)fail(422,'category_invalid');
+ }
+
  try{
-  await c.query('INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,description) VALUES($1,$2,$3,$4,$5,$6,$7)',
-   [offer,scope.tenant,scope.store,v.slug,v.title.trim(),searchText(v.title),v.description.trim()]);
+  await c.query('INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,description,category_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+   [offer,scope.tenant,scope.store,v.slug,v.title.trim(),searchText(v.title),v.description.trim(),category]);
   await c.query('INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr) VALUES($1,$2,$3,$4,$5,$6,$7)',
    [sku,scope.tenant,scope.store,offer,v.sku.trim(),v.variant.trim(),v.cashIrr]);
   await c.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id) VALUES($1,$2,$3)',[scope.tenant,scope.store,sku]);
@@ -61,18 +74,18 @@ function filterPrice(text){
  return irr;
 }
 export function catalogFilters(params){
- const q=params.get('q')??'', sort=params.get('sort')||'recent';
+ const q=params.get('q')??'', sort=params.get('sort')||'recent', category=params.get('cat')||null;
  const lower=params.get('min')??'', upper=params.get('max')??'', pageText=params.get('p')??'1';
- if(q.length>80||lower.length>20||upper.length>20||!Object.hasOwn(sorts,sort)||!/^\d{1,3}$/.test(pageText)||
+ if((category!==null&&!slugOk(category))||q.length>80||lower.length>20||upper.length>20||!Object.hasOwn(sorts,sort)||!/^\d{1,3}$/.test(pageText)||
     Number(pageText)<1||Number(pageText)>250)fail(422,'filters_invalid');
  const min=filterPrice(lower),max=filterPrice(upper);
  if(min!==null&&max!==null&&BigInt(min)>BigInt(max))fail(422,'filters_invalid');
- return {q,sort,page:Number(pageText),lower,upper,min,max};
+ return {q,sort,page:Number(pageText),lower,upper,min,max,category};
 }
 function catalogNav(key,f,more){
  const base='/shop/'+encodeURIComponent(key);
  const href=page=>{
-  const params=new URLSearchParams({q:f.q,sort:f.sort,min:f.lower,max:f.upper,p:String(page)});
+  const params=new URLSearchParams({q:f.q,sort:f.sort,min:f.lower,max:f.upper,cat:f.category??'',p:String(page)});
   return esc(base+'?'+params.toString());
  };
  return '<nav class="catalog-pages" aria-label="صفحه‌های کالاها">'+
@@ -92,13 +105,21 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
   return item?shell(store,'<nav><a href="/shop/'+esc(key)+'">همه کالاها</a></nav><article><h1>'+esc(item.title)+'</h1><p class="price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p>'+gallery+local+'</article>',localCheckout):null;
  }
  const f=filters;
- const results=(await pool.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6)',
-  [key,searchText(f.q),f.sort,f.min,f.max,f.page])).rows;
+ const [categoryResult,pageResult]=await Promise.all([
+  pool.query('SELECT * FROM commerce.public_shop_categories($1)',[key]),
+  pool.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)',[key,searchText(f.q),f.sort,f.min,f.max,f.page,f.category])
+ ]);
+ const cats=categoryResult.rows;
+ const categoryLabels=new Map(cats.map(x=>[x.slug,x.label]));
+ const results=pageResult.rows;
  const list=results.slice(0,24);
  const form='<form method="get" class="catalog-filters">'+
   '<label for="q">جست‌وجوی کالا<input id="q" name="q" maxlength="80" value="'+esc(f.q)+'"></label>'+
   '<label for="price-min">کمترین قیمت (تومان)<input id="price-min" name="min" inputmode="decimal" maxlength="20" value="'+esc(f.lower)+'"></label>'+
   '<label for="price-max">بیشترین قیمت (تومان)<input id="price-max" name="max" inputmode="decimal" maxlength="20" value="'+esc(f.upper)+'"></label>'+
+  (cats.length||f.category?'<label for="catalog-category">دسته<select id="catalog-category" name="cat"><option value="">همهٔ دسته‌ها</option>'+
+   (f.category&&!categoryLabels.has(f.category)?'<option value="'+esc(f.category)+'" selected>دستهٔ در دسترس نیست</option>':'')+
+   cats.map(x=>'<option value="'+esc(x.slug)+'"'+(x.slug===f.category?' selected':'')+'>'+esc((categoryLabels.has(x.parent_slug)?categoryLabels.get(x.parent_slug)+' / ':'')+x.label)+'</option>').join('')+'</select></label>':'')+
   '<label for="catalog-sort">مرتب‌سازی<select id="catalog-sort" name="sort">'+Object.entries(sorts).map(([k,v])=>'<option value="'+k+'"'+(k===f.sort?' selected':'')+'>'+v+'</option>').join('')+'</select></label>'+
   '<button>جست‌وجو</button><a href="/shop/'+esc(key)+'">پاک‌کردن فیلترها</a></form>';
  return shell(store,'<section class="intro"><h1>'+esc(store.label)+'</h1><p>'+esc(store.headline||'کالاهای منتشرشدهٔ این فروشگاه')+'</p>'+form+'</section>'+

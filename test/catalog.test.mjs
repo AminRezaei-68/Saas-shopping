@@ -74,13 +74,14 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByRole('heading',{name:'وضعیت فروشگاه',exact:true}).waitFor();
    await page.getByText('فروش و وجه وصولی: به درگاه واقعی متصل نیست.').waitFor();
    await page.getByLabel('نام کالا',{exact:true}).fill('کتری مرورگر');
+   await page.getByLabel('دستهٔ کالا (اختیاری)',{exact:true}).selectOption('kitchen-appliances');
    await page.getByLabel('نشانی کالا',{exact:true}).fill('browser-kettle');
    await page.getByLabel('کد کالا',{exact:true}).fill('BR-55');
    await page.getByLabel('نوع یا مشخصه',{exact:true}).fill('معمولی');
    await page.getByLabel('قیمت نقدی (تومان)',{exact:true}).fill('۱٬۲۰۰٬۰۰۰');
    await page.getByRole('button',{name:'ذخیرهٔ پیش‌نویس',exact:true}).click();
    await page.getByText('کالا به صورت پیش‌نویس ذخیره شد.').waitFor();
-   await page.getByText('کتری مرورگر • پیش‌نویس').waitFor();
+   await page.getByText('کتری مرورگر • پیش‌نویس • لوازم برقی آشپزخانه').waitFor();
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.getByRole('link',{name:'مشاهدهٔ ویترین عمومی فروشگاه'}).click();
    await page.getByRole('heading',{name:'فروشگاه آزمایش',exact:true}).waitFor();

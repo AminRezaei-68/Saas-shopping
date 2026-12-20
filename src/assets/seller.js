@@ -40,13 +40,14 @@ async function loadOffers(){
  const chosen=selected;
  const billing=loadBilling(chosen);
  const theme=loadTheme(chosen,view);
+ const categories=loadCategories(view);
  if(chosen.published){const a=document.createElement('a');a.textContent='مشاهدهٔ ویترین عمومی فروشگاه';a.href='/shop/'+encodeURIComponent(chosen.slug);goTo.append(a);}
  else goTo.textContent='ویترین این فروشگاه هنوز منتشر نشده است.';
  const prefix='/api/tenants/'+chosen.tenant+'/stores/'+chosen.id;
  const localOrders=loadLocalOrders(prefix,view);
  const support=loadSupport(prefix,view);
  const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
- const [offers,stats]=await Promise.all([request(prefix+'/offers'),report,billing,theme,localOrders,support]);
+ const [offers,stats]=await Promise.all([request(prefix+'/offers'),report,billing,theme,localOrders,support,categories]);
  if(selected?.id!==chosen.id)return;
  renderOffers(offers,prefix);
  by('dashboard').hidden=!stats;
@@ -67,6 +68,16 @@ async function loadOffers(){
   title.textContent=localDay.format(new Date(x.day+'T12:00:00Z'))+': '+fa.format(BigInt(x.reservations));
   m.min=0;m.max=max;m.value=Number(x.reservations);m.setAttribute('aria-label',title.textContent);li.append(title,m);by('draftTrend').append(li);
  }
+}
+async function loadCategories(view){
+ const field=by('offerCategory');field.selectedIndex=0;
+ try{
+  const rows=await request('/api/seller/catalog-categories');
+  if(view!==viewCounter||by('workspace').hidden)return;
+  const labels=new Map(rows.map(x=>[x.slug,x.label]));
+  field.replaceChildren(new Option('بدون دسته',''));
+  for(const x of rows)field.append(new Option((labels.has(x.parent_slug)?labels.get(x.parent_slug)+' / ':'')+x.label,x.slug));
+ }catch(e){if(view===viewCounter)show('فهرست دسته‌ها فعلاً در دسترس نیست.');}
 }
 async function loadSupport(prefix,view){
  try{
@@ -186,7 +197,7 @@ function renderOffers(items,prefix){
  const el=by('offers');el.replaceChildren();
  for(const x of items){
   const li=document.createElement('li'),details=document.createElement('details'),summary=document.createElement('summary');
-  summary.textContent=x.title+' • '+(label[x.state]??x.state);
+  summary.textContent=x.title+' • '+(label[x.state]??x.state)+(x.category_label?' • '+x.category_label:'');
   details.append(summary);li.append(details);el.append(li);
   const api=prefix+'/offers/'+x.id+'/media';
   const display=document.createElement('ul'),form=document.createElement('form'),file=document.createElement('input'),cap=document.createElement('input'),save=document.createElement('button');

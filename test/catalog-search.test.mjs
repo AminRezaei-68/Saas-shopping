@@ -18,6 +18,9 @@ test('public price filters and pagination show only published shop offers', {ski
   await admin.query('INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr) VALUES($1,$2,$3,$4,$5,$6,$7)',
    [randomUUID(),tenant,store,id,'FILTER-'+i,'نمونه',i*1000+5]);
  }
+ await admin.query(`UPDATE commerce.offers o SET category_id=(SELECT id FROM commerce.categories WHERE slug=
+  CASE WHEN o.slug IN ('filter-item-1','filter-item-2') THEN 'kitchen-appliances' ELSE 'digital-accessories' END)
+  WHERE slug IN ('filter-item-1','filter-item-2','filter-item-27','filter-item-28')`);
  const server=application(pool,{warn:e=>t.diagnostic(e)});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  t.after(()=>new Promise(resolve=>server.close(resolve)));
@@ -34,6 +37,12 @@ test('public price filters and pagination show only published shop offers', {ski
  assert.equal((await fetch(path+'?min=30&max=20')).status,422);
  assert.equal((await fetch(path+'?sort=bad')).status,422);
  assert.equal((await fetch(path+'?p=251')).status,422);
+ const home=await(await fetch(path+'?cat=home')).text();
+ assert.deepEqual(list(home).sort(),[1,2]);assert.match(home,/لوازم برقی آشپزخانه/);
+ assert.doesNotMatch(home,/لوازم جانبی دیجیتال/);
+ const combined=await(await fetch(path+'?cat=kitchen-appliances&min=200')).text();assert.deepEqual(list(combined),[2]);
+ assert.deepEqual(list(await(await fetch(path+'?cat=electronics')).text()),[]);
+
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
@@ -46,6 +55,11 @@ test('public price filters and pagination show only published shop offers', {ski
    assert.match(page.url(),/sort=low/);assert.match(page.url(),/p=2/);
    assert.equal(await page.locator('section[aria-label="کالاها"] article').count(),2);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   await page.locator('#catalog-category').selectOption('home');
+   await page.getByRole('button',{name:'جست‌وجو',exact:true}).click();
+   await page.waitForURL(/cat=home/);
+   assert.equal(await page.locator('section[aria-label="کالاها"] article').count(),2);
+
   }finally{await browser.close();}
  }
 });

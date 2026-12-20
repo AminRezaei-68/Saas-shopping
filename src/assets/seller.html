@@ -53,6 +53,7 @@
 <button type="button" class="secondary" id="themeRestore" disabled>بازگشت به نسخهٔ انتخاب‌شده</button>
 <p id="themeMessage" role="status"></p></details>
 <form id="newOffer" hidden>
+<label for="offerCategory">دستهٔ کالا (اختیاری)</label><select id="offerCategory" name="categorySlug"><option value="">بدون دسته</option></select>
 <label for="title">نام کالا</label><input id="title" name="title" maxlength="160" required>
 <label for="offerSlug">نشانی کالا</label><input id="offerSlug" name="slug" dir="ltr" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" maxlength="63" required>
 <label for="desc">توضیحات</label><textarea id="desc" name="description" rows="3" maxlength="3000"></textarea>
