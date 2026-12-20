@@ -154,9 +154,10 @@ function cartPanel(slug,stage,shipping,coverage){
  const delivery=shipping.length?`<label for="shipping-method">روش تحویل</label><select id="shipping-method"><option value="">انتخاب روش تحویل</option>${shipping.map(x=>`<option value="${esc(x.method)}" data-cash="${esc(x.cash_irr)}" data-base="${esc(x.cash_irr)}" data-weighted="${x.weight_per_kg_irr?'yes':''}" data-eta-min="${esc(x.eta_min_days??'')}" data-eta-max="${esc(x.eta_max_days??'')}" data-free-above="${esc(x.free_above_irr??'')}" data-rates="${esc(JSON.stringify(x.city_rates))}">${names[x.method]}${x.coverage||x.weight_per_kg_irr?'':' • '+(x.cash_irr==='0'?'رایگان':toman(x.cash_irr))}</option>`).join('')}</select>`:'';
  return `<section class="local-cart" data-local-cart data-stage="${stage}" data-shop="${esc(slug)}"${pay||cart||orders?'':' hidden'}>
  ${pay||cart?'<h1 id="cart-heading" tabindex="-1">'+(pay?'پرداخت':'سبد خرید')+'</h1>':''}
+ <section id="cart-review"${cart?'':' hidden'} aria-label="بررسی قیمت و موجودی"><p id="cart-review-status" role="status"></p><ul id="cart-review-lines"></ul></section>
  <div class="buy-layout"${pay||cart?'':' hidden'}>
   <section class="buy-card" aria-label="کالاهای سبد"><ul id="cart-lines"></ul><a href="${pay?base+'/cart':base}">${pay?'بازگشت به سبد خرید':'ادامهٔ خرید'}</a></section>
-  <aside class="buy-card buy-summary"><h2>خلاصهٔ سفارش</h2><p id="cart-total" role="status" aria-atomic="true"></p>
+  <aside class="buy-card buy-summary"><h2>خلاصهٔ سفارش</h2><p id="cart-total" role="status" aria-atomic="true" tabindex="-1"></p>
    ${cart?cities+delivery:''}<p id="shipping-cost" role="status"></p><p id="shipping-free-note" role="status" hidden></p><p id="shipping-total"></p><p id="shipping-eta" role="status" hidden></p>
    ${cart?'<button id="cart-pay" type="button" disabled>پرداخت</button>':''}
    ${pay?'<p class="preview-note">پرداخت واقعی در نسخهٔ آزمایشی فعال نیست.</p>':''}

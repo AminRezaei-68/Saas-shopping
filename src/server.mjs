@@ -12,7 +12,7 @@ import { css,themeCss,catalogCss,receiptCss,shoppingCss,catalogFilters,invalidCa
 
 import { adjust, stockHistory, InventoryError } from './inventory.mjs';
 
-import { makeDraft, makeCart, expirationWorker, CheckoutError } from './checkout.mjs';
+import { makeDraft, makeCart, previewCart, expirationWorker, CheckoutError } from './checkout.mjs';
 
 import { overview,operationsHtml,ReportError,stockAlerts } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
@@ -100,6 +100,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
  }):null;
  const byEmail=new LoginBudget(), byAddress=new LoginBudget({limit:40});
  const quoteBudget=new LoginBudget({limit:90,window:10*60_000});
+ const cartPreviewBudget=new LoginBudget({limit:120,window:10*60_000});
  const buyerBudget=new LoginBudget({limit:30,window:10*60_000});
  const supportBudget=new LoginBudget({limit:20,window:10*60_000});
  const historyBudget=new LoginBudget({limit:60,window:10*60_000});
@@ -215,6 +216,12 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     if(!quoteBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
     const {items,city}=await body(req);
     return reply(res,200,await shippingProvider.quote({shop:weightQuote[1],items,city}));
+   }
+   const cartPreview=/^\/api\/local-checkout\/([^/]+)\/cart-preview$/.exec(path);
+   if(req.method==='POST'&&cartPreview&&localCheckout){
+    if(!slugOk(cartPreview[1]))stop(404,'missing');
+    if(!cartPreviewBudget.take(req.socket.remoteAddress??'local'))stop(429,'busy');
+    return reply(res,200,await previewCart(pool,cartPreview[1],await body(req)));
    }
    const cart=/^\/api\/local-checkout\/([^/]+)\/cart$/.exec(path);
    if(req.method==='POST' && cart && localCheckout){

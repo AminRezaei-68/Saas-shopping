@@ -33,6 +33,14 @@ export async function quoteWeightedShipping(pool,shop,input){
  if(result.code)stop(result.code==='invalid'?422:409,result.code);
  return result;
 }
+export async function previewCart(pool,shop,input){
+ if(!Object.keys(input).every(k=>k==='items'))stop(422,'invalid');
+ const items=cartItems(input);
+ const {rows:[{result}]}=await pool.query('SELECT commerce.preview_cart_lines($1,$2) AS result',[shop,JSON.stringify(items)]);
+ if(result.code==='missing')stop(404,'missing');
+ if(result.code)stop(422,'invalid');
+ return result;
+}
 export async function makeCart(pool,shop,guest,key,input){
  if(!tokenFormat(guest)||!uuid(key))stop(422,'invalid');
  const items=cartItems(input);

@@ -150,6 +150,8 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await selectNext.selectOption(second.id);await addNext.click();
   assert.equal((await one(second.id,'15505')).status,201);
   await next.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
+  await next.locator('#cart-review-lines').getByText('کالای دونوعی • رنگ دوم • برای تعداد انتخاب‌شده موجود نیست.',{exact:true}).waitFor();
+  assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:4,[hidden.id]:0});
   await next.getByRole('button',{name:'پرداخت',exact:true}).click();
   await next.locator('#cart-excluded').getByText('کالای دونوعی • رنگ دوم — برای تعداد انتخاب‌شده موجود نیست',{exact:true}).waitFor();
   assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:4,[hidden.id]:0});
