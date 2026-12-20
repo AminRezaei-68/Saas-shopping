@@ -33,8 +33,16 @@ test('public price filters and pagination show only published shop offers', {ski
  assert.deepEqual(list(low),Array.from({length:24},(_,i)=>i+1));assert.match(low,/rel="next"/);
  const second=await(await fetch(path+'?sort=low&p=2')).text();
  assert.deepEqual(list(second),[25,26]);assert.match(second,/rel="prev"/);assert.doesNotMatch(second,/rel="next"/);
+ await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr,active)
+  SELECT gen_random_uuid(),tenant_id,store_id,id,'EXACT-'||slug,'گونهٔ دیگر',26005,true
+  FROM commerce.offers WHERE store_id=$1 AND slug IN ('filter-item-25','filter-item-26')`,[one]);
  const exact=await(await fetch(path+'?'+new URLSearchParams({min:'۲۶۰۰٫۵',max:'۲۶۰۰٫۵'}))).text();
  assert.deepEqual(list(exact),[26]);assert.match(exact,/۲٬۶۰۰٫۵ تومان/);
+ const role=(await admin.query(`SELECT pg_get_userbyid(proowner) AS owner,prosecdef AS definer,
+  has_function_privilege('commerce_runtime',oid,'EXECUTE') AS app,
+  has_function_privilege('commerce_catalog_moderator',oid,'EXECUTE') AS moderator
+  FROM pg_catalog.pg_proc WHERE oid='commerce.public_catalog_exact_price(text,text,bigint,integer,text)'::regprocedure`)).rows[0];
+ assert.deepEqual(role,{owner:'commerce_public_reader',definer:true,app:true,moderator:false});
  const reverse=await(await fetch(path+'?sort=high')).text();assert.equal(list(reverse)[0],26);
  const invalidFilters=await fetch(path+'?min=300&max=200&q='+encodeURIComponent('کتری'));
  assert.equal(invalidFilters.status,422);

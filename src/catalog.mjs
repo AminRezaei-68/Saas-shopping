@@ -285,6 +285,7 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
  const [categoryResult,pageResult]=await Promise.all([
   pool.query('SELECT * FROM commerce.public_shop_categories($1)',[key]),
   f.validationError?{rows:[]}:firstPage?pool.query('SELECT * FROM commerce.public_catalog_first_page($1)',[key])
+   :f.min!==null&&f.min===f.max?pool.query('SELECT * FROM commerce.public_catalog_exact_price($1,$2,$3,$4,$5)',[key,searchText(f.q),f.min,f.page,f.category])
    :pool.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)',[key,searchText(f.q),f.sort,f.min,f.max,f.page,f.category])
  ]);
  const cats=categoryResult.rows;

@@ -41,7 +41,14 @@ const facade={query:async (...args)=>{
 const scale=process.env.COMMERCE_LOAD_SCALE==='1';
 assert.ok(!scale||mixed,'Use the mixed fixture for capacity comparison');
 const scaleAdmission=scale?catalogAdmission({activeLimit:8,waitingLimit:25,waitMs:1000}):null;
-const server=application(profiling?facade:runtime,{warn:x=>console.error(x),listingAdmission:scaleAdmission});
+const harnessPool=profiling?facade:runtime;
+const baselineRangePool=process.env.COMMERCE_LOAD_BOUNDED_PRICE==='1'?{query:(sql,args)=>{
+ // The bounded-price experiment compares both shapes inside the original generic function.
+ if(sql==='SELECT * FROM commerce.public_catalog_exact_price($1,$2,$3,$4,$5)')
+  return harnessPool.query("SELECT * FROM commerce.public_catalog_page($1,$2,'low',$3,$3,$4,$5)",args);
+ return harnessPool.query(sql,args);
+}}:harnessPool;
+const server=application(baselineRangePool,{warn:x=>console.error(x),listingAdmission:scaleAdmission});
 const [tenant,store,otherTenant,otherStore]=Array.from({length:4},()=>randomUUID());
 const concurrency=25, rounds=4, offersPerStore=Number(process.env.COMMERCE_LOAD_OFFER_COUNT??1500);
 assert.ok([1500,5000].includes(offersPerStore)&& (scale||offersPerStore===1500));
@@ -154,6 +161,13 @@ try{
  console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:searchCategory,
   errors:0,successes:completed.length,temporaryRejections:timings.length-completed.length,
   p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300,scale,host}));
+ if(process.env.COMMERCE_LOAD_EXACT_PRICE==='1'){
+  assert.ok(scale&&offersPerStore===5000);
+  const {compareExactPrice}=await import('./catalog-exact-price.mjs');
+  const result=await compareExactPrice({admin,runtime,url,concurrency,rounds});
+  assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify(result));
+ }
  if(process.env.COMMERCE_LOAD_BOUNDED_PRICE==='1'){
   assert.ok(scale&&offersPerStore===5000);
   const {compareBoundedPrice}=await import('./catalog-bounded-price.mjs');
