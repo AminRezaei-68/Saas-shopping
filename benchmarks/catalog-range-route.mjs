@@ -5,6 +5,7 @@ import { cpus, loadavg } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { application } from '../src/server.mjs';
 import { catalogAdmission } from '../src/catalog-admission.mjs';
+import { useBroadLowPrice } from '../src/catalog-broad-range.mjs';
 
 const bounded='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
 const generic='SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)';
@@ -83,9 +84,7 @@ async function installTieVariant(admin,base){
 }
 
 function prefixEligible([,,ordering,minimum,maximum,page]){
- if(ordering!=='low'||(page!==1&&page!==2)||minimum===null||maximum===null)return false;
- const lo=BigInt(minimum),hi=BigInt(maximum);
- return lo>=0n&&hi>lo&&4n*(hi-lo)>=lo;
+ return useBroadLowPrice(ordering,minimum,maximum,page);
 }
 
 function hostMeter(){

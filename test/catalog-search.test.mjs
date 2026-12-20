@@ -23,7 +23,9 @@ test('public price filters and pagination show only published shop offers', {ski
   CASE WHEN o.slug IN ('filter-item-1','filter-item-2') THEN 'kitchen-appliances' ELSE 'digital-accessories' END)
   WHERE slug IN ('filter-item-1','filter-item-2','filter-item-27','filter-item-28')`);
  const listingAdmission=catalogAdmission({activeLimit:1,waitingLimit:0,waitMs:1000});
- const server=application(pool,{warn:e=>t.diagnostic(e),listingAdmission});
+ const chosenQueries=[];
+ const recordPool={query:(sql,args)=>{chosenQueries.push(sql);return pool.query(sql,args);},connect:()=>pool.connect()};
+ const server=application(recordPool,{warn:e=>t.diagnostic(e),listingAdmission,broadPricePreview:true});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const addr='http://127.0.0.1:'+server.address().port;
@@ -40,6 +42,28 @@ test('public price filters and pagination show only published shop offers', {ski
  assert.deepEqual(list(exact),[26]);assert.match(exact,/۲٬۶۰۰٫۵ تومان/);
  const boundedPath=path+'?'+new URLSearchParams({min:'۲۶۰۰',max:'۲۶۰۱',sort:'high'});
  assert.deepEqual(list(await(await fetch(boundedPath)).text()),[26]);
+ const fastParams=['filter-shop-a','کتری','low','1000','30000',1,null];
+ const publicRange='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
+ const fastRange='SELECT * FROM commerce.public_catalog_broad_low_price($1,$2,$3,$4,$5,$6,$7)';
+ for(const page of [1,2,3]){
+  const args=[...fastParams];args[5]=page;
+  const ordinary=(await pool.query(publicRange,args)).rows;
+  assert.deepEqual((await pool.query(fastRange,args)).rows,ordinary);
+  const started=chosenQueries.length;
+  const html=await(await fetch(path+'?'+new URLSearchParams({q:'کتری',min:'100',max:'3000',sort:'low',p:page}))).text();
+  assert.deepEqual(list(html),ordinary.slice(0,24).map(x=>Number(x.slug.slice('filter-item-'.length))));
+  assert.ok(chosenQueries.slice(started).includes(page<=2?fastRange:publicRange));
+  assert.equal(chosenQueries.slice(started).includes(fastRange),page<=2);
+ }
+ const started=chosenQueries.length;
+ assert.equal((await fetch(path+'?min=2600&max=2601&sort=low')).status,200);
+ assert.ok(chosenQueries.slice(started).includes(publicRange));
+ assert.ok(!chosenQueries.slice(started).includes(fastRange));
+ const {rows:[helperRole]}=await admin.query(`SELECT prosecdef AS definer,
+  has_function_privilege('commerce_runtime',oid,'EXECUTE') AS app,
+  has_function_privilege('commerce_catalog_moderator',oid,'EXECUTE') AS moderator
+  FROM pg_catalog.pg_proc WHERE oid='commerce.catalog_top_tied_offers(text,text,bigint,integer,text)'::regprocedure`);
+ assert.deepEqual(helperRole,{definer:false,app:false,moderator:false});
  const readBounds=target=>pool.query('SELECT * FROM commerce.'+target+"('filter-shop-a','','high',2000,26005,2,NULL)");
  const current=(await readBounds('public_catalog_bounded_price')).rows;
  assert.deepEqual(current,(await readBounds('public_catalog_page')).rows);

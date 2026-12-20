@@ -26,8 +26,13 @@ const runtimeLimit=split?reserveConnections:5,readLimit=split?5-reserveConnectio
 const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:runtimeLimit,application_name:'checkout-fixture-runtime'});
 const reader=split?new pg.Pool({user:'commerce_runtime',max:readLimit}):null;
 const allowedRead=new Set(['public_store','public_shop_categories','public_catalog_page']);
+let broadReads=0;
+function noteBroadRead(sql){
+ if(typeof sql==='string'&&sql.includes('commerce.public_catalog_broad_low_price('))broadReads++;
+}
 const routed={query:async(sql,args)=>{
  const name=typeof sql==='string'?sql.match(/commerce[.]([a-z_]+)\(/)?.[1]:null;
+ noteBroadRead(sql);
  if(reader&&args?.[0]==='read-pressure'&&allowedRead.has(name))return reader.query(sql,args);
  if(!instrument||!measuringWrites||name!=='reserve_cart_with_local_shipping')return runtime.query(sql,args);
  const at=performance.now(),client=await runtime.connect(),connected=performance.now();
@@ -38,7 +43,12 @@ const routed={query:async(sql,args)=>{
   reserveStats.push({queue:connected-at,roundTrip:performance.now()-connected});
   client.release(err);
  }
-},connect:()=>runtime.connect()};
+},connect:async()=>{
+ const client=await runtime.connect();
+ if(!broadPricePreview)return client;
+ return {processID:client.processID,query:(...args)=>{noteBroadRead(args[0]);return client.query(...args);},
+  release:(...args)=>client.release(...args)};
+}};
 const listingLimit=Number(process.env.COMMERCE_CHECKOUT_LISTING_LIMIT??0);
 const listingWaiting=Number(process.env.COMMERCE_CHECKOUT_LISTING_WAITING??25);
 assert.ok([0,5,8,12].includes(listingLimit)&&[12,25,28].includes(listingWaiting));
@@ -55,7 +65,9 @@ const cancelListingQuery=control?async pid=>{
  const {rows:[row]}=await control.query('SELECT pg_catalog.pg_cancel_backend($1) AS cancelled',[pid]);
  if(row.cancelled)cancellationSignals++;
 }:null;
-const server=application(split||instrument?routed:runtime,{localCheckout:true,listingAdmission,cancelListingQuery,reuseListingClient});
+const broadPricePreview=process.env.COMMERCE_CHECKOUT_BROAD_RANGE==='1';
+assert.ok(!broadPricePreview||searchPressure&&listingAdmission&&!split);
+const server=application(split||instrument||broadPricePreview?routed:runtime,{localCheckout:true,listingAdmission,cancelListingQuery,reuseListingClient,broadPricePreview});
 const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const concurrency=25,stock=12;
 const stagger=process.env.COMMERCE_CHECKOUT_STAGGER==='1';
@@ -260,6 +272,7 @@ try{
  if(searchWorkers===25)assert.equal(responses.length,searchPressure?200:0);
  else assert.ok(responses.length>=searchWorkers&&responses.length<=searchWorkers*8&&temporaryRejections>0);
  if(!listingAdmission)assert.equal(temporaryRejections,0);
+ assert.ok(!broadPricePreview||broadReads>=readsMs.length);
  assert.equal(reserveStats.length,instrument?writeCount:0);
  const timings=attempts.map(x=>x.ms);
  const reservationWaves=Array.from({length:searchOnly?0:stagger?5:1},(_,wave)=>{
@@ -269,7 +282,7 @@ try{
    activeSearchAtSubmit:Math.min(...selected.map(x=>x.cooperativeReads)),maxMs:percentile(selected.map(x=>x.ms),1)};
  });
  console.log(JSON.stringify({concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
-  orders:0,paymentEnabled:false,searchPressure,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
+  orders:0,paymentEnabled:false,searchPressure,broadPricePreview,broadReads,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
   searchWorkers:searchPressure?searchWorkers:0,readerOffers:searchPressure?readerOffers:0,searches:responses.length,temporaryRejections,searchRecovered,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
