@@ -112,6 +112,23 @@ test('seller payment readiness is store scoped, read-only and never reports live
   assert.doesNotMatch(publicPage,/طرح اقساط|پیش‌نویس|۱۷٬۰۰۰/);
   assert.equal((await admin.query(`SELECT count(*)::int AS n FROM commerce.audit_events WHERE store_id=$1 AND kind='installment.draft.created'`,[store])).rows[0].n,2);
  });
+ await t.test('historical installment versions keep their price and due dates after catalog changes',async()=>{
+  const draftsPath='/api/tenants/'+tenant+'/stores/'+store+'/installment-drafts';
+  const get=async()=>(await (await read(Cookie,draftsPath)).json());
+  const before=await get();
+  assert.ok(before.drafts.every(x=>x.priceState==='matches'));
+  await admin.query('UPDATE commerce.skus SET cash_irr=125010 WHERE id=$1',[sku]);
+  const repriced=await get();
+  assert.ok(repriced.drafts.every(x=>x.priceState==='changed'&&x.cashIrr==='120000'&&x.currentCashIrr==='125010'));
+  assert.deepEqual(repriced.drafts.map(x=>x.schedule),before.drafts.map(x=>x.schedule));
+  const priceSnapshot=repriced.drafts.map(x=>x.cashIrr);
+  await admin.query('UPDATE commerce.skus SET active=false WHERE id=$1',[sku]);
+  const inactive=await get();
+  assert.ok(inactive.drafts.every(x=>x.priceState==='unavailable'&&x.currentCashIrr===null));
+  assert.deepEqual(inactive.drafts.map(x=>x.cashIrr),priceSnapshot);
+  assert.equal(inactive.skus.length,0);
+  await admin.query('UPDATE commerce.skus SET active=true WHERE id=$1',[sku]);
+ });
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
@@ -147,12 +164,21 @@ test('seller payment readiness is store scoped, read-only and never reports live
    const drafts=page.locator('#installmentDraftBox');
    await drafts.locator('summary').click();
    await drafts.getByLabel('رنگ یا مدل کالا برای طرح اقساط',{exact:true}).selectOption(sku);
-   await drafts.getByText('قیمت نقدی کالا: ۱۲٬۰۰۰ تومان',{exact:true}).waitFor();
+   await drafts.getByText('قیمت نقدی کالا: ۱۲٬۵۰۱ تومان',{exact:true}).waitFor();
+   const oldVersion=drafts.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۱'});
+   await oldVersion.locator('summary').click();
+   await oldVersion.getByText('قیمت نقدی کالا عوض شده است؛ این نسخه با قیمت پیشین نگه داشته شد.',{exact:true}).waitFor();
+   await oldVersion.getByText('قیمت نقدی ثبت‌شده در این نسخه: ۱۲٬۰۰۰ تومان',{exact:true}).waitFor();
+   await oldVersion.getByText('قیمت نقدی امروز: ۱۲٬۵۰۱ تومان',{exact:true}).waitFor();
+   assert.equal(await oldVersion.getByRole('list',{name:'جدول اقساط این نسخه'}).locator('li').count(),3);
    await drafts.getByLabel('مبلغ کل طرح (تومان)',{exact:true}).fill('۱۶٬۰۰۰');
    await drafts.getByLabel('پیش‌پرداخت طرح (تومان)',{exact:true}).fill('۲٬۰۰۰');
    await drafts.getByRole('button',{name:'ذخیرهٔ پیش‌نویس طرح',exact:true}).click();
    await drafts.getByText('نسخهٔ ۳ ذخیره شد؛ در ویترین منتشر نشده است.',{exact:true}).waitFor();
-   await drafts.locator('#installmentDraftRows li').filter({hasText:'نسخهٔ ۳'}).waitFor();
+   const newVersion=drafts.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۳'});
+   await newVersion.locator('summary').click();
+   await newVersion.getByText('قیمت نقدی این نسخه با قیمت امروز یکسان است.',{exact:true}).waitFor();
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 
 
   }finally{await browser.close();}

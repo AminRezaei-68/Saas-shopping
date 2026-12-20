@@ -82,11 +82,27 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
   const updateCash=()=>{const x=names.get(field.value);cash.textContent=x?'قیمت نقدی کالا: '+toman(x.cashIrr):'';};
   field.onchange=updateCash;updateCash();
   rows.replaceChildren();
-  list(rows,drafts,x=>{
-   const sku=names.get(x.skuId);
-   return (sku?sku.title+' • '+sku.label:'گونهٔ خارج از فهرست فعلی')+' • نسخهٔ '+money.format(x.version)+
-    ' • '+money.format(x.count)+' قسط • '+toman(x.totalIrr)+' • منتشر نشده';
-  });
+  for(const x of drafts){
+   const item=document.createElement('li'), details=document.createElement('details'), summary=document.createElement('summary');
+   const title=x.title&&x.label?x.title+' • '+x.label:'گونهٔ خارج از فهرست فعلی';
+   summary.textContent=title+' • نسخهٔ '+money.format(x.version)+' • '+toman(x.totalIrr)+' • منتشر نشده';
+   details.append(summary);
+   const amounts=document.createElement('ul'), dates=document.createElement('ol');
+   list(amounts,[
+    'قیمت نقدی ثبت‌شده در این نسخه: '+toman(x.cashIrr),
+    'قیمت نقدی امروز: '+(x.currentCashIrr===null?'در دسترس نیست':toman(x.currentCashIrr)),
+    'مبلغ کل طرح: '+toman(x.totalIrr),
+    'پیش‌پرداخت: '+toman(x.downIrr),
+    'تفاوت با قیمت نقدی همین نسخه: '+toman(BigInt(x.totalIrr)-BigInt(x.cashIrr))
+   ],y=>y);
+   const note=document.createElement('p');
+   note.textContent=x.priceState==='changed'?'قیمت نقدی کالا عوض شده است؛ این نسخه با قیمت پیشین نگه داشته شد.':
+    x.priceState==='unavailable'?'این گونه فعلاً قیمت نقدیِ قابل استفاده برای طرح تازه ندارد.':'قیمت نقدی این نسخه با قیمت امروز یکسان است.';
+   const label=document.createElement('p');label.textContent='سررسیدهای نمونه در زمان ساخت نسخه؛ قرارداد یا پرداختی ثبت نشده است.';
+   dates.setAttribute('aria-label','جدول اقساط این نسخه');
+   list(dates,x.schedule,line=>'قسط '+money.format(line.sequence)+' • '+toman(line.unitsIrr)+' • '+line.jalali.replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[n]).replaceAll('-','/'));
+   details.append(amounts,note,label,dates);item.append(details);rows.append(item);
+  }
   form.hidden=!skus.length;box.hidden=false;
   if(!preserveStatus)message.textContent=skus.length?'':'هنوز کالایی با گونهٔ فعال و مبلغ نقدی مشخص برای طرح وجود ندارد.';
   let retry=null;

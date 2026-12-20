@@ -6,7 +6,9 @@ import { uuid } from './security.mjs';
 import { CheckoutError } from './checkout.mjs';
 
 const stop=(status,code)=>{throw new CheckoutError(status,code);};
-const exposed='id,sku_id AS "skuId",version,cash_irr::text AS "cashIrr",total_irr::text AS "totalIrr",down_irr::text AS "downIrr",installment_count AS count,schedule,reference_at AS "referenceAt"';
+const fields=(p='')=>`${p}id,${p}sku_id AS "skuId",${p}version,${p}cash_irr::text AS "cashIrr",${p}total_irr::text AS "totalIrr",
+ ${p}down_irr::text AS "downIrr",${p}installment_count AS count,${p}schedule,${p}reference_at AS "referenceAt"`;
+const exposed=fields();
 const draft=row=>({...row,status:'draft',published:false,contractCreated:false,moneyReceived:false});
 async function withStore(pool,scope,fn){
  return transaction(pool,scope,async(c)=>{
@@ -25,9 +27,14 @@ export function sellerInstallmentDrafts(pool,scope){
    FROM commerce.skus k JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
    WHERE k.tenant_id=$1 AND k.store_id=$2 AND k.active AND k.cash_irr>0 AND o.state<>'archived'
    ORDER BY o.title,k.label,k.id LIMIT 100`,args);
-  const {rows}=await c.query(`SELECT ${exposed} FROM commerce.local_installment_drafts
-   WHERE tenant_id=$1 AND store_id=$2 ORDER BY created_at DESC,id LIMIT 25`,args);
-  return {skus,drafts:rows.map(draft)};
+  const {rows}=await c.query(`SELECT ${fields('d.')},o.title,k.label,
+   CASE WHEN k.active AND k.cash_irr>0 AND o.state<>'archived' THEN k.cash_irr::text END AS "currentCashIrr"
+   FROM commerce.local_installment_drafts d
+   LEFT JOIN commerce.skus k ON k.tenant_id=d.tenant_id AND k.store_id=d.store_id AND k.id=d.sku_id
+   LEFT JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
+   WHERE d.tenant_id=$1 AND d.store_id=$2 ORDER BY d.created_at DESC,d.id LIMIT 25`,args);
+  return {skus,drafts:rows.map(row=>draft({...row,priceState:row.currentCashIrr===null?'unavailable':
+   row.currentCashIrr===row.cashIrr?'matches':'changed'}))};
  });
 }
 
