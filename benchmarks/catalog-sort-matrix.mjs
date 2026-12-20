@@ -10,6 +10,7 @@ const general='SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)'
 const bounded='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
 const highFloor='SELECT * FROM commerce.benchmark_high_floor($1,$2,$3,$4,$5,$6,$7)';
 const highProof='SELECT * FROM commerce.benchmark_high_page_proof($1,$2,$3,$4,$5,$6,$7)';
+const highBand='SELECT * FROM commerce.benchmark_high_band($1,$2,$3,$4,$5,$6,$7)';
 const shapes=[
  {name:'high-with-text',sort:'high',q:'کتری',p:1,bounds:true},
  {name:'high-without-text',sort:'high',q:'',p:1,bounds:true},
@@ -27,11 +28,14 @@ function p95(samples){
 export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
+ const compareBand=process.env.COMMERCE_LOAD_SORT_HIGH_BAND==='1';
  const compareFloor=process.env.COMMERCE_LOAD_SORT_HIGH_FLOOR==='1';
  const compareProof=process.env.COMMERCE_LOAD_SORT_HIGH_PAGE_PROOF==='1';
- assert.ok(!compareProof||compareFloor);
- const candidateSql=compareProof?highProof:highFloor;
- if(compareFloor)await admin.query(await readFile(new URL(compareProof?'./catalog-high-page-proof.sql':'./catalog-high-floor.sql',import.meta.url),'utf8'));
+ assert.ok((!compareProof||compareFloor)&&!(compareBand&&compareFloor));
+ const compareHigh=compareBand||compareFloor;
+ const candidateSql=compareBand?highBand:compareProof?highProof:highFloor;
+ const candidateName=compareBand?'band':compareProof?'page-proof':'floor';
+ if(compareHigh)await admin.query(await readFile(new URL(compareBand?'./catalog-high-band.sql':compareProof?'./catalog-high-page-proof.sql':'./catalog-high-floor.sql',import.meta.url),'utf8'));
  await admin.query(`UPDATE commerce.skus k SET cash_irr=
   CASE WHEN k.code LIKE '%-blue' THEN CASE WHEN n.product%11=0 THEN n.base-200000 ELSE 2400000 END
    ELSE n.base END
@@ -43,26 +47,26 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    AND k.tenant_id=$1 AND k.active`,[tenant]);
  await admin.query('ANALYZE commerce.skus');
  if(process.env.COMMERCE_LOAD_SORT_SQL_PLAN==='1'){
-  assert.ok(!compareFloor&&process.env.COMMERCE_LOAD_PRICED_ANCHOR!=='1');
+  assert.ok(!compareHigh&&process.env.COMMERCE_LOAD_PRICED_ANCHOR!=='1');
   const {inspectPriceSort}=await import('./catalog-price-sort-plan.mjs');
   await inspectPriceSort({admin,runtime});
   return;
  }
  if(process.env.COMMERCE_LOAD_PRICED_ANCHOR==='1'){
-  assert.ok(!compareFloor);
+  assert.ok(!compareHigh);
   const {comparePricedAnchors}=await import('./catalog-priced-anchor.mjs');
   await comparePricedAnchors({admin,runtime,tenant});
   return;
  }
  let useFloor=false;
- const queryPool=compareFloor?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded&&args[2]==='high'?candidateSql:sql,args)}:runtime;
+ const queryPool=compareHigh?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded&&args[2]==='high'?candidateSql:sql,args)}:runtime;
  const server=application(queryPool,{broadPricePreview:true,narrowPricePreview:true,
   listingAdmission:catalogAdmission({activeLimit:5,waitingLimit:28,waitMs:1000})});
  try{
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
   const cases=new Map();
-  const selected=compareFloor?[
+  const selected=compareHigh?[
    ...shapes.slice(0,2),
    {name:'high-second-with-text',sort:'high',q:'کتری',p:2,bounds:true},
   ]:shapes;
@@ -71,7 +75,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    const expected=(await runtime.query(general,args)).rows;
    assert.equal(expected.length,25);
    if(bounds)assert.deepEqual((await runtime.query(bounded,args)).rows,expected);
-   if(compareFloor)assert.deepEqual((await runtime.query(candidateSql,args)).rows,expected);
+   if(compareHigh)assert.deepEqual((await runtime.query(candidateSql,args)).rows,expected);
    if(!bounds)assert.deepEqual((await runtime.query("SELECT * FROM commerce.public_catalog_recent_page('benchmark-shop',$1)",[p])).rows,expected);
    const options=new URLSearchParams({sort,q,p:String(p),...(bounds?{min:'80000',max:'300000'}:{})});
    cases.set(name,{url:origin+'/shop/benchmark-shop?'+options,expected:expected.slice(0,24).map(x=>x.slug)});
@@ -93,7 +97,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    assert.match(html,/rel="next"/);
    return {pass:true,ms};
   }
-  if(compareFloor)for(const args of [
+  if(compareHigh)for(const args of [
    ['benchmark-shop','کتری','high','800000','3000000',20,null],
    ['benchmark-shop','کتری','high','800000','3000000',1,'home'],
    ['benchmark-shop','متن پیدا نمی‌شود','high','800000','3000000',1,null],
@@ -117,9 +121,15 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
     await admin.query("UPDATE commerce.skus SET cash_irr=$2 WHERE tenant_id=$1 AND code=$3",[tenant,price,code]);
    await admin.query("UPDATE commerce.offers SET created_at=$2 WHERE tenant_id=$1 AND slug='own-4'",[tenant,saved.created]);
   }
+  if(compareBand){
+   for(const [q,p] of [['',1],['کتری',1],['کتری',2],['متن پیدا نمی‌شود',1]]){
+    const window=(await runtime.query(bounded,['benchmark-shop',q,'high','2450000','3000000',p,null])).rowCount;
+    console.log(JSON.stringify({bandProof:q==='متن پیدا نمی‌شود'?'no-match':q?'with-text':'without-text',page:p,window,usesBand:window===25}));
+   }
+  }
   const names=[...cases.keys()];
   for(const name of names)assert.equal((await get(name)).pass,true);
-  const waves=compareFloor?names.flatMap(name=>[false,true,true,false].map(flag=>[name,flag])):
+  const waves=compareHigh?names.flatMap(name=>[false,true,true,false].map(flag=>[name,flag])):
    [...names,...names.toReversed()].map(name=>[name,false]);
   for(const [name,flag] of waves){
    useFloor=flag;
@@ -128,7 +138,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    const successful=all.filter(x=>x.pass);
    assert.ok(successful.length);
    assert.equal((await get(name)).pass,true);
-   console.log(JSON.stringify({name,...(compareFloor?{useFloor,variant:compareProof?'page-proof':'floor'}:{}),concurrency:25,requested:all.length,successful:successful.length,
+   console.log(JSON.stringify({name,...(compareHigh?{useFloor,variant:candidateName}:{}),concurrency:25,requested:all.length,successful:successful.length,
     temporary:all.length-successful.length,p95Ms:p95(successful.map(x=>x.ms)),loadStart,loadEnd:loadavg()[0]}));
   }
  }finally{
