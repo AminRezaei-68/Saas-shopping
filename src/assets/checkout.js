@@ -75,7 +75,12 @@ if(cart){
  function availability(){
   if(!citySelect||!delivery)return;
   const option=[...delivery.options].find(x=>x.value==='seller_delivery');
-  if(option)option.disabled=!eligibleCities.has(citySelect.value);
+  if(option){
+   option.disabled=!eligibleCities.has(citySelect.value);
+   const rates=JSON.parse(option.dataset.rates);
+   option.dataset.cash=Object.hasOwn(rates,citySelect.value)?rates[citySelect.value]:option.dataset.base;
+   option.textContent=shipNames.seller_delivery+(option.disabled?'':' • '+shipText({cashIrr:option.dataset.cash}));
+  }
   cityNote.textContent=!citySelect.value?'برای بررسی امکان ارسال، شهر را انتخاب کنید. اگر حضوری تحویل می‌گیرید، انتخاب شهر لازم نیست.':
    option?.disabled?'ارسال فروشگاه به این شهر فعال نیست.':'ارسال فروشگاه به این شهر در دسترس است.';
  }

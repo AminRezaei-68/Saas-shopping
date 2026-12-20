@@ -98,6 +98,12 @@ async function loadShipping(prefix,view){
    const r=BigInt(value);
    return n.format(r/10n)+(r%10n?'٫'+n.format(r%10n):'');
   };
+  const parseToman=value=>{
+   const normalized=value.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'').replace('٫','.');
+   if(!/^\d{1,17}(?:\.\d)?$/.test(normalized))return null;
+   const [whole,decimal='0']=normalized.split('.');
+   return String(BigInt(whole)*10n+BigInt(decimal));
+  };
   for(const entry of settings){
    let current=entry;
    const form=document.createElement('form'), field=document.createElement('fieldset'), legend=document.createElement('legend');
@@ -118,9 +124,16 @@ async function loadShipping(prefix,view){
    limited.type='checkbox';limited.checked=Array.isArray(entry.coverage);limitedLabel.append(limited,' ارسال فقط به شهرهای انتخاب‌شده');
    cityLegend.textContent='شهرهای تحت پوشش';cityList.append(cityLegend);cityList.hidden=!limited.checked;
    limited.addEventListener('change',()=>{cityList.hidden=!limited.checked;});
+   const rates=new Map();
    for(const [code,label] of Object.entries(entry.cities??{})){
-    const c=document.createElement('input'), l=document.createElement('label');c.type='checkbox';c.value=code;
-    c.checked=entry.coverage?.includes(code)??false;l.append(c,' '+label);cityList.append(l);choices.push(c);
+    const c=document.createElement('input'), l=document.createElement('label'), rate=document.createElement('input'), rateLabel=document.createElement('label');
+    c.type='checkbox';c.value=code;c.checked=entry.coverage?.includes(code)??false;l.append(c,' '+label);
+    rate.inputMode='decimal';rate.type='text';rate.maxLength=28;
+    rate.placeholder='پیش‌فرض فروشگاه';
+    rate.value=Object.hasOwn(entry.cityRates??{},code)?amount(entry.cityRates[code]):'';
+    rateLabel.textContent='تعرفهٔ '+label+' (تومان)';rateLabel.append(rate);rateLabel.hidden=!c.checked;
+    c.addEventListener('change',()=>{rateLabel.hidden=!c.checked;});
+    cityList.append(l,rateLabel);choices.push(c);rates.set(code,rate);
    }
    if(entry.method==='seller_delivery')field.append(feeLabel,limitedLabel,cityList);
    else{const free=document.createElement('p');free.textContent='تحویل حضوری رایگان است.';field.append(free);}
@@ -129,16 +142,22 @@ async function loadShipping(prefix,view){
     e.preventDefault();note.textContent='';
     let cashIrr='0';
     if(entry.method==='seller_delivery'){
-     const normalized=fee.value.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'').replace('٫','.');
-     if(!normalized&&!toggle.checked){cashIrr=current.cashIrr??'0';}
-     else if(!/^\d{1,17}(?:\.\d)?$/.test(normalized)){note.textContent='هزینه را به تومان، حداکثر با یک رقم اعشار وارد کنید.';return;}
-     else{const [whole,decimal='0']=normalized.split('.');cashIrr=String(BigInt(whole)*10n+BigInt(decimal));}
+     cashIrr=!fee.value.trim()&&!toggle.checked?(current.cashIrr??'0'):parseToman(fee.value);
+     if(cashIrr===null){note.textContent='هزینه را به تومان، حداکثر با یک رقم اعشار وارد کنید.';return;}
     }
     const coverage=limited.checked?choices.filter(x=>x.checked).map(x=>x.value):null;
     if(coverage?.length===0){note.textContent='دست‌کم یک شهر را انتخاب کنید.';return;}
+    const cityRates={};
+    for(const code of coverage??[]){
+     const rate=rates.get(code);
+     if(!rate.value.trim())continue;
+     const parsed=parseToman(rate.value);
+     if(parsed===null){note.textContent='تعرفهٔ شهر را به تومان، حداکثر با یک رقم اعشار وارد کنید.';rate.focus();return;}
+     cityRates[code]=parsed;
+    }
     field.disabled=true;reload.hidden=true;
     try{
-     const saved=await request(path+'/'+entry.method,'POST',{enabled:toggle.checked,cashIrr,expected:current.revision,...(entry.method==='seller_delivery'?{coverage}:{})});
+     const saved=await request(path+'/'+entry.method,'POST',{enabled:toggle.checked,cashIrr,expected:current.revision,...(entry.method==='seller_delivery'?{coverage,cityRates}:{})});
      current=saved;if(view!==viewCounter)return;
      fee.value=amount(saved.cashIrr);note.textContent=saved.enabled?'ذخیره شد؛ در سبد خرید دیده می‌شود.':'ذخیره شد؛ در سبد خرید دیده نمی‌شود.';
     }catch(e){if(view===viewCounter){note.textContent=e.message;reload.hidden=e.status!==409;}}

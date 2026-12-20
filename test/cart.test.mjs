@@ -96,9 +96,11 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   const initial=await (await shipRead(settingsB,outsiderCookie)).json();
   const {cities,...savedDefaults}=initial.find(x=>x.method==='seller_delivery');
   assert.equal(cities.tehran,'تهران');
-  assert.deepEqual(savedDefaults,{method:'seller_delivery',cashIrr:null,enabled:false,revision:null,coverage:null});
+  assert.deepEqual(savedDefaults,{method:'seller_delivery',cashIrr:null,enabled:false,revision:null,coverage:null,cityRates:{}});
   const badCity=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,coverage:['unknown']});
   assert.equal(badCity.status,422);
+  const badRate=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null,coverage:['tehran'],cityRates:{karaj:'120000'}});
+  assert.equal(badRate.status,422);
   const configured=await shipWrite(settingsB,outsiderCookie,{enabled:false,cashIrr:'260000',expected:null});
   assert.equal(configured.status,200);
   const version=(await configured.json()).revision;
@@ -236,8 +238,8 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
  });
  await t.test('delivery choice and price are checked before stock changes',async()=>{
-  await admin.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr,coverage)
-   VALUES($1,$2,'pickup',0,NULL),($1,$2,'seller_delivery',450000,ARRAY['tehran'])`,[a,store]);
+  await admin.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr,coverage,city_rates)
+   VALUES($1,$2,'pickup',0,NULL,'{}'),($1,$2,'seller_delivery',430000,ARRAY['tehran'],'{"tehran":"450000"}')`,[a,store]);
   const secret=token(), requestId=randomUUID();
   await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first]}),{status:409,code:'shipping_required'});
   await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first],shipping:{method:'seller_delivery',cashIrr:'1',city:'tehran'}}),{status:409,code:'shipping_changed'});
@@ -245,9 +247,11 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.deepEqual(await balances(),[0,0,0]);
   await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first],shipping:{method:'seller_delivery',cashIrr:'450000',city:'karaj'}}),{status:409,code:'shipping_changed'});
   assert.deepEqual(await balances(),[0,0,0]);
+  await assert.rejects(makeCart(pool,'test-cart-a',secret,requestId,{items:[first],shipping:{method:'seller_delivery',cashIrr:'430000',city:'tehran'}}),{status:409,code:'shipping_changed'});
+  assert.deepEqual(await balances(),[0,0,0]);
   assert.equal((await pool.query('SELECT * FROM commerce.public_local_shipping($1)',['test-cart-b'])).rowCount,0);
   assert.deepEqual((await pool.query('SELECT * FROM commerce.public_local_shipping($1)',['test-cart-a'])).rows,
-   [{method:'pickup',cash_irr:'0'},{method:'seller_delivery',cash_irr:'450000'}]);
+   [{method:'pickup',cash_irr:'0'},{method:'seller_delivery',cash_irr:'430000'}]);
  });
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
@@ -304,6 +308,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    const managedCities=seller.getByRole('group',{name:'شهرهای تحت پوشش',exact:true});
    await managedCities.getByRole('checkbox',{name:'تهران',exact:true}).uncheck();
    await managedCities.getByRole('checkbox',{name:'کرج',exact:true}).check();
+   await managedCities.getByLabel('تعرفهٔ کرج (تومان)',{exact:true}).fill('۶۵٬۰۰۰٫۵');
    await seller.getByRole('button',{name:'ذخیرهٔ ارسال توسط فروشگاه',exact:true}).click();
    await seller.getByText('ذخیره شد؛ در سبد خرید دیده می‌شود.',{exact:true}).waitFor();
    const newBuyer=await browser.newPage({viewport:{width:390,height:844}});
@@ -314,7 +319,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    assert.equal(await pricedOption.isDisabled(),true);
    await newBuyerCity.selectOption('karaj');
    assert.equal(await pricedOption.isDisabled(),false);
-   assert.match(await pricedOption.textContent(),/۵۵٬۰۰۰٫۵ تومان/);
+   assert.match(await pricedOption.textContent(),/۶۵٬۰۰۰٫۵ تومان/);
    await seller.getByRole('group',{name:'ارسال توسط فروشگاه',exact:true}).getByRole('checkbox',{name:'نمایش در سبد خرید',exact:true}).uncheck();
    await seller.getByRole('button',{name:'ذخیرهٔ ارسال توسط فروشگاه',exact:true}).click();
    await seller.getByText('ذخیره شد؛ در سبد خرید دیده نمی‌شود.',{exact:true}).waitFor();

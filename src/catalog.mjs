@@ -148,7 +148,7 @@ function cartPanel(slug,stage,shipping,coverage){
  const base='/shop/'+esc(slug), pay=stage==='checkout', cart=stage==='cart', orders=stage==='orders';
  const names={pickup:'تحویل حضوری',seller_delivery:'ارسال توسط فروشگاه'};
  const cities=coverage?.length?`<label for="shipping-city">شهر تحویل</label><select id="shipping-city" data-covered="${esc(coverage.join(','))}"><option value="">انتخاب شهر</option>${Object.entries(shippingCities).map(([v,label])=>`<option value="${v}">${label}</option>`).join('')}<option value="other">سایر شهرها</option></select><p id="shipping-city-note" role="status"></p>`:'';
- const delivery=shipping.length?`<label for="shipping-method">روش تحویل</label><select id="shipping-method"><option value="">انتخاب روش تحویل</option>${shipping.map(x=>`<option value="${esc(x.method)}" data-cash="${esc(x.cash_irr)}">${names[x.method]} • ${x.cash_irr==='0'?'رایگان':toman(x.cash_irr)}</option>`).join('')}</select>`:'';
+ const delivery=shipping.length?`<label for="shipping-method">روش تحویل</label><select id="shipping-method"><option value="">انتخاب روش تحویل</option>${shipping.map(x=>`<option value="${esc(x.method)}" data-cash="${esc(x.cash_irr)}" data-base="${esc(x.cash_irr)}" data-rates="${esc(JSON.stringify(x.city_rates))}">${names[x.method]}${x.coverage?'':' • '+(x.cash_irr==='0'?'رایگان':toman(x.cash_irr))}</option>`).join('')}</select>`:'';
  return `<section class="local-cart" data-local-cart data-stage="${stage}" data-shop="${esc(slug)}"${pay||cart||orders?'':' hidden'}>
  ${pay||cart?'<h1 id="cart-heading">'+(pay?'پرداخت':'سبد خرید')+'</h1>':''}
  <div class="buy-layout"${pay||cart?'':' hidden'}>
@@ -213,11 +213,8 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
  if(stage){
   if(!localCheckout)return null;
   if(stage!=='cart')return shell(store,'',true,stage);
-  const [shipping,coverage]=await Promise.all([
-   pool.query('SELECT * FROM commerce.public_local_shipping($1)',[key]),
-   pool.query('SELECT commerce.public_local_shipping_coverage($1) AS cities',[key])
-  ]);
-  return shell(store,'',true,stage,shipping.rows,coverage.rows[0].cities);
+  const {rows:shipping}=await pool.query('SELECT * FROM commerce.public_local_shipping_quote($1)',[key]);
+  return shell(store,'',true,stage,shipping,shipping.find(x=>x.method==='seller_delivery')?.coverage??null);
  }
  if(product){
   const item=(await pool.query('SELECT * FROM commerce.public_offer($1,$2)',[key,product])).rows[0];
