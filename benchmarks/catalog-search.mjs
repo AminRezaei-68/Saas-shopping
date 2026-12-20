@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
-import { performance } from 'node:perf_hooks';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
+import { cpus, loadavg } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
@@ -16,14 +17,24 @@ const profiling=process.env.COMMERCE_LOAD_PROFILE==='1';
 const mixed=process.env.COMMERCE_LOAD_MIXED==='1';
 const searchCategory=mixed&&process.env.COMMERCE_LOAD_GENERAL!=='1'?'home':null;
 let measuring=false;
+const roundMs=n=>Number(n.toFixed(1));
+const eventLoop=monitorEventLoopDelay({resolution:10});
+const cpuSnapshot=()=>cpus().reduce(({total,idle},{times})=>({
+ total:total+Object.values(times).reduce((a,b)=>a+b,0),idle:idle+times.idle
+}),{total:0,idle:0});
 const facade={query:async (...args)=>{
  if(!profiling||!measuring)return runtime.query(...args);
- const t=performance.now();
- try{return await runtime.query(...args);}
+ const start=performance.now(), client=await runtime.connect(), connected=performance.now();
+ let err;
+ try{return await client.query(...args);}
+ catch(error){err=error;throw error;}
  finally{
-  const name=args[0].match(/commerce[.]([a-z_]+)\(/)?.[1]??'other';
+  const end=performance.now();
+  client.release(err);
+  const detected=args[0].match(/commerce[.]([a-z_]+)\(/)?.[1]??'other';
+  const name=detected==='public_store'&&args[0].includes('commerce.public_store_theme')?'store_and_theme':detected;
   if(!queryStats.has(name))queryStats.set(name,[]);
-  queryStats.get(name).push(performance.now()-t);
+  queryStats.get(name).push({queue:connected-start,query:end-connected,total:end-start});
  }
 }};
 const server=application(profiling?facade:runtime,{warn:x=>console.error(x)});
@@ -99,10 +110,26 @@ try{
   return elapsed;
  }
  // Exclude one warm-up from the four measured bursts.
+ if(profiling){
+  const sockets=await Promise.all(Array.from({length:5},()=>runtime.connect()));
+  for(const socket of sockets)socket.release();
+ }
  await search();
+ const loadStart=profiling?loadavg()[0]:null,cpuStart=profiling?cpuSnapshot():null;
+ if(profiling)eventLoop.enable();
  measuring=true;
  const timings=[];
  for(let wave=0;wave<rounds;wave++)timings.push(...await Promise.all(Array.from({length:concurrency},()=>search())));
+ measuring=false;
+ let host;
+ if(profiling){
+  eventLoop.disable();
+  const cpuEnd=cpuSnapshot();
+  const total=cpuEnd.total-cpuStart.total;
+  host={load1Start:roundMs(loadStart),load1End:roundMs(loadavg()[0]),
+   logicalCpus:cpus().length,cpuBusyPercent:total>0?roundMs(100*(1-(cpuEnd.idle-cpuStart.idle)/total)):null,
+   nodeLoopP95Ms:roundMs(eventLoop.percentile(95)/1e6)};
+ }
  timings.sort((a,b)=>a-b);
  const percentile=p=>Number(timings[Math.ceil(timings.length*p)-1].toFixed(1));
  const after=await counts();
@@ -313,22 +340,16 @@ try{
   console.log(JSON.stringify({capacity,targetP95Ms:300}));
  }
  if(profiling){
-  const sequential=[];
-  for(const [name,args] of [
-   ['public_store',['benchmark-shop']],
-   ['public_store_theme',['benchmark-shop']],
-   ['public_shop_categories',['benchmark-shop']],
-   ['public_catalog_page',['benchmark-shop','کتری','low',1000000,3000000,1,searchCategory]]
-  ]){
-   const sql='SELECT * FROM commerce.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+')';
-   const samples=[];
-   for(let i=0;i<12;i++){
-    const t=performance.now();await runtime.query(sql,args);if(i>0)samples.push(performance.now()-t);
-   }
-   const p95=values=>Number([...values].sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1].toFixed(1));
-   sequential.push({name,p95IdleMs:p95(samples),p95WithQueueMs:p95(queryStats.get(name)??[]),samplesWithQueue:queryStats.get(name)?.length??0});
+  const p95=values=>roundMs([...values].sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1]);
+  const profile=[];
+  for(const [name,stats] of queryStats){
+   profile.push({name,requests:stats.length,
+    queueP95Ms:p95(stats.map(r=>r.queue)),queryRoundTripP95Ms:p95(stats.map(r=>r.query)),totalP95Ms:p95(stats.map(r=>r.total))});
   }
-  console.log(JSON.stringify({profile:sequential}));
+  assert.equal(profile.length,3);
+  assert.ok(profile.every(x=>x.requests===rounds*concurrency));
+  console.log(JSON.stringify({profile,host}));
+
  }
 }finally{
  if(server.listening)await new Promise(resolve=>server.close(resolve));
