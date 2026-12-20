@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { performance } from 'node:perf_hooks';
 import { loadavg } from 'node:os';
@@ -7,6 +8,7 @@ import { catalogAdmission } from '../src/catalog-admission.mjs';
 
 const general='SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)';
 const bounded='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
+const highFloor='SELECT * FROM commerce.benchmark_high_floor($1,$2,$3,$4,$5,$6,$7)';
 const shapes=[
  {name:'high-with-text',sort:'high',q:'کتری',p:1,bounds:true},
  {name:'high-without-text',sort:'high',q:'',p:1,bounds:true},
@@ -24,6 +26,8 @@ function p95(samples){
 export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
+ const compareFloor=process.env.COMMERCE_LOAD_SORT_HIGH_FLOOR==='1';
+ if(compareFloor)await admin.query(await readFile(new URL('./catalog-high-floor.sql',import.meta.url),'utf8'));
  await admin.query(`UPDATE commerce.skus k SET cash_irr=
   CASE WHEN k.code LIKE '%-blue' THEN CASE WHEN n.product%11=0 THEN n.base-200000 ELSE 2400000 END
    ELSE n.base END
@@ -34,18 +38,25 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
    AND k.tenant_id=$1 AND k.active`,[tenant]);
  await admin.query('ANALYZE commerce.skus');
- const server=application(runtime,{broadPricePreview:true,narrowPricePreview:true,
+ let useFloor=false;
+ const queryPool=compareFloor?{query:(sql,args)=>runtime.query(useFloor&&sql===bounded&&args[2]==='high'?highFloor:sql,args)}:runtime;
+ const server=application(queryPool,{broadPricePreview:true,narrowPricePreview:true,
   listingAdmission:catalogAdmission({activeLimit:5,waitingLimit:28,waitMs:1000})});
  try{
   server.listen(0,'127.0.0.1');await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
   const cases=new Map();
-  for(const {name,sort,q,p,bounds} of shapes){
+  const selected=compareFloor?[
+   ...shapes.slice(0,2),
+   {name:'high-second-with-text',sort:'high',q:'کتری',p:2,bounds:true},
+  ]:shapes;
+  for(const {name,sort,q,p,bounds} of selected){
    const args=['benchmark-shop',q,sort,bounds?'800000':null,bounds?'3000000':null,p,null];
    const expected=(await runtime.query(general,args)).rows;
    assert.equal(expected.length,25);
    if(bounds)assert.deepEqual((await runtime.query(bounded,args)).rows,expected);
-   else assert.deepEqual((await runtime.query("SELECT * FROM commerce.public_catalog_recent_page('benchmark-shop',$1)",[p])).rows,expected);
+   if(compareFloor)assert.deepEqual((await runtime.query(highFloor,args)).rows,expected);
+   if(!bounds)assert.deepEqual((await runtime.query("SELECT * FROM commerce.public_catalog_recent_page('benchmark-shop',$1)",[p])).rows,expected);
    const options=new URLSearchParams({sort,q,p:String(p),...(bounds?{min:'80000',max:'300000'}:{})});
    cases.set(name,{url:origin+'/shop/benchmark-shop?'+options,expected:expected.slice(0,24).map(x=>x.slug)});
   }
@@ -66,15 +77,25 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    assert.match(html,/rel="next"/);
    return {pass:true,ms};
   }
+  if(compareFloor)for(const args of [
+   ['benchmark-shop','کتری','high','800000','3000000',20,null],
+   ['benchmark-shop','کتری','high','800000','3000000',1,'home'],
+   ['benchmark-shop','متن پیدا نمی‌شود','high','800000','3000000',1,null],
+   ['benchmark-other','کتری','high','800000','3000000',2,null],
+   ['benchmark-shop','کتری','high','1010000','1040000',1,null],
+  ])assert.deepEqual((await runtime.query(highFloor,args)).rows,(await runtime.query(bounded,args)).rows);
   const names=[...cases.keys()];
   for(const name of names)assert.equal((await get(name)).pass,true);
-  for(const name of [...names,...names.toReversed()]){
+  const waves=compareFloor?names.flatMap(name=>[false,true,true,false].map(flag=>[name,flag])):
+   [...names,...names.toReversed()].map(name=>[name,false]);
+  for(const [name,flag] of waves){
+   useFloor=flag;
    const all=[], loadStart=loadavg()[0];
    for(let wave=0;wave<2;wave++)all.push(...await Promise.all(Array.from({length:25},()=>get(name))));
    const successful=all.filter(x=>x.pass);
    assert.ok(successful.length);
    assert.equal((await get(name)).pass,true);
-   console.log(JSON.stringify({name,concurrency:25,requested:all.length,successful:successful.length,
+   console.log(JSON.stringify({name,...(compareFloor?{useFloor}:{}),concurrency:25,requested:all.length,successful:successful.length,
     temporary:all.length-successful.length,p95Ms:p95(successful.map(x=>x.ms)),loadStart,loadEnd:loadavg()[0]}));
   }
  }finally{
