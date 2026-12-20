@@ -15,6 +15,7 @@ const cases={
 };
 const singleScan='SELECT * FROM commerce.benchmark_range_single_scan($1,$2,$3,$4,$5,$6,$7)';
 const pricePrefix='SELECT * FROM commerce.benchmark_range_price_prefix($1,$2,$3,$4,$5,$6,$7)';
+const tieSql='SELECT * FROM commerce.benchmark_range_price_ties($1,$2,$3,$4,$5,$6,$7)';
 
 async function installSingleScan(admin){
  const raw=await readFile(new URL('../db/053_public_catalog_bounded_price.sql',import.meta.url),'utf8');
@@ -51,6 +52,36 @@ async function checkBoundaries({admin,runtime,skuScope,alternateSql}){
  assert.deepEqual(await projected(alternateSql),await projected(bounded));
 }
 
+async function installTieVariant(admin,base){
+ const helper=await readFile(new URL('./catalog-price-tie-head.sql',import.meta.url),'utf8');
+ const grant='GRANT CREATE ON SCHEMA commerce TO commerce_public_reader;';
+ const pivot='SELECT max(prefix.cash_irr) AS price';
+ const focused='), focused AS MATERIALIZED (';
+ const current='SELECT x.* FROM (SELECT price FROM cap WHERE price<maximum OFFSET 0) p';
+ for(const marker of [grant,pivot,focused,current])assert.equal(base.split(marker).length,2);
+ const candidate=base.replaceAll('benchmark_range_price_prefix','benchmark_range_price_ties')
+  .replace(grant,()=>grant+'\n'+helper)
+  .replace(pivot,pivot+', min(prefix.cash_irr) AS first_price, count(*) AS sampled')
+  .replace(focused,`), ties AS MATERIALIZED (
+  SELECT x.* FROM (
+   SELECT price FROM cap WHERE price=first_price AND sampled>=128 OFFSET 0
+  ) t
+  CROSS JOIN LATERAL commerce.benchmark_top_tied_offers(key,needle,t.price,page,category)
+   WITH ORDINALITY AS x
+ `+focused)
+  .replace(current,`SELECT t.* FROM ties t WHERE (SELECT count(*) FROM ties)=25
+  UNION ALL
+  SELECT x.* FROM (
+   SELECT price FROM cap WHERE price<maximum AND (SELECT count(*) FROM ties)<25 OFFSET 0
+  ) p`);
+ await admin.query(candidate);
+ const {rows:[helperRole]}=await admin.query(`SELECT prosecdef AS definer,
+  has_function_privilege('commerce_runtime',oid,'EXECUTE') AS app,
+  has_function_privilege('commerce_catalog_moderator',oid,'EXECUTE') AS moderator
+  FROM pg_catalog.pg_proc WHERE oid='commerce.benchmark_top_tied_offers(text,text,bigint,integer,text)'::regprocedure`);
+ assert.deepEqual(helperRole,{definer:false,app:false,moderator:false});
+}
+
 function prefixEligible([,,ordering,minimum,maximum,page]){
  if(ordering!=='low'||(page!==1&&page!==2)||minimum===null||maximum===null)return false;
  const lo=BigInt(minimum),hi=BigInt(maximum);
@@ -74,8 +105,10 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  const prototype=process.env.COMMERCE_LOAD_RANGE_SINGLE_SCAN==='1';
  const prefix=process.env.COMMERCE_LOAD_RANGE_PREFIX==='1';
  const guard=process.env.COMMERCE_LOAD_RANGE_PREFIX_GUARD==='1';
+ const ties=process.env.COMMERCE_LOAD_RANGE_TIES==='1';
  assert.ok(!prefix||!prototype);
  assert.ok(!guard||prefix);
+ assert.ok(!ties||guard&&prefix);
  if(guard){
   const check=(ordering,minimum,maximum,page)=>prefixEligible(['x','',ordering,minimum,maximum,page,null]);
   assert.equal(check('low','1000000','3000000',1),true);
@@ -84,20 +117,23 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
   assert.equal(check('low','1000000','3000000',3),false);
   assert.equal(check('low','9223372036854775806','9223372036854775807',1),false);
  }
- const alternative=prefix?'pricePrefix':prototype?'singleScan':'generic';
- const alternateSql=prefix?pricePrefix:prototype?singleScan:generic;
+ const control=ties?'basePrefix':'bounded';
+ const alternative=ties?'priceTies':prefix?'pricePrefix':prototype?'singleScan':'generic';
+ const alternateSql=ties?tieSql:prefix?pricePrefix:prototype?singleScan:generic;
  if(prototype)await installSingleScan(admin);
  if(prefix){
-  await admin.query(await readFile(new URL('./catalog-price-prefix.sql',import.meta.url),'utf8'));
+  const base=await readFile(new URL('./catalog-price-prefix.sql',import.meta.url),'utf8');
+  await admin.query(base);
+  if(ties)await installTieVariant(admin,base);
   const {rows:[privileges]}=await admin.query(`SELECT pg_get_userbyid(proowner) AS owner,prosecdef AS definer,
    has_function_privilege('commerce_runtime',oid,'EXECUTE') AS app,
    has_function_privilege('commerce_catalog_moderator',oid,'EXECUTE') AS moderator
    FROM pg_catalog.pg_proc WHERE oid='commerce.benchmark_range_price_prefix(text,text,text,bigint,bigint,integer,text)'::regprocedure`);
   assert.deepEqual(privileges,{owner:'commerce_public_reader',definer:true,app:true,moderator:false});
  }
- const waveOrder=['bounded',alternative,alternative,'bounded'];
+ const waveOrder=[control,alternative,alternative,control];
  const servers={};
- const calls={bounded:0,[alternative]:0};
+ const calls={[control]:0,[alternative]:0};
  let prefixCalls=0;
  try{
   for(const path of Object.keys(calls)){
@@ -106,7 +142,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
     calls[path]++;
     const useAlternative=path===alternative&&(!guard||prefixEligible(args));
     if(useAlternative&&prefix)prefixCalls++;
-    return runtime.query(useAlternative?alternateSql:bounded,args);
+    return runtime.query(useAlternative?alternateSql:ties&&path===control&&prefixEligible(args)?pricePrefix:bounded,args);
    }};
    const instance=application(pool,{warn:error=>console.error(error),listingAdmission:catalogAdmission({
     activeLimit:5,waitingLimit:28,waitMs:1000,
@@ -149,13 +185,29 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
     expected[name]=[];
     for(const context of [{sort:'low',page:'1'},{sort:prefix?'low':'high',page:'1',...(prefix?{cat:'home'}:{})},{sort:'low',page:'2',cat:'home'}]){
      const params={...filters,...context};
-     const first=(await get('bounded',params)).html;
+     const first=(await get(control,params)).html;
      const second=(await get(alternative,params)).html;
      assert.ok(first&&second);
      assert.equal(first,second,`${distribution}/${name}: byte-identical result, price, sorting and pagination`);
      if(context.page==='1')assert.match(first,/\/products\/own-\d+/);
      expected[name].push({params,html:first});
     }
+   }
+   if(ties&&distribution==='uniform'){
+    // The full first and second pages are reached by the ties shortcut.
+    const helper='SELECT * FROM commerce.benchmark_top_tied_offers($1,$2,$3,$4,$5)';
+    const conn=await admin.connect();
+    try{
+     await conn.query('BEGIN READ ONLY');
+     await conn.query('SET LOCAL ROLE commerce_public_reader');
+     for(const [needle,page,category,expectedSize] of [['کتری',1,null,25],['کتری',2,'home',25],['پیدا نمی‌شود',1,null,0]]){
+      const params=['benchmark-shop',needle,'2000000',page,category];
+      const {rows}=await conn.query(helper,params);
+      assert.equal(rows.length,expectedSize);
+      assert.deepEqual(rows,(await conn.query(bounded,[params[0],needle,'low','1000000','3000000',page,category])).rows);
+     }
+     await conn.query('ROLLBACK');
+    }finally{conn.release(true);}
    }
    if(prefix){
     for(const args of [
@@ -164,7 +216,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
      ['benchmark-shop','کتری','low',1000000,3000000,250,null],
      ['benchmark-shop','عبارت بدون نتیجه','low',1000000,3000000,1,null],
      ['missing','کتری','low',1000000,3000000,1,null],
-    ])assert.deepEqual((await runtime.query(pricePrefix,args)).rows,(await runtime.query(bounded,args)).rows);
+    ])assert.deepEqual((await runtime.query(alternateSql,args)).rows,(await runtime.query(bounded,args)).rows);
    }
    for(const name of (distribution==='uniform'?['broad','narrow']:['narrow','broad'])){
     for(const path of waveOrder){
