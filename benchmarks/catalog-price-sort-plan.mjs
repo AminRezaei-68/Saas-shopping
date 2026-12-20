@@ -27,7 +27,7 @@ function costNodes(node){
  },...children.flatMap(costNodes)];
 }
 
-export async function inspectPriceSort({admin,runtime}){
+export async function inspectPriceSort({admin,runtime,variant='existing-policy'}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
  const signature='commerce.public_catalog_bounded_price(text,text,text,bigint,bigint,integer,text)';
@@ -61,7 +61,7 @@ export async function inspectPriceSort({admin,runtime}){
    const root=median.Plan, hitters=costNodes(root);
    const expensive=hitters.toSorted((a,b)=>b.approxSelfMs-a.approxSelfMs).slice(0,6);
    const repeated=hitters.toSorted((a,b)=>b.loops-a.loops).slice(0,3);
-   console.log(JSON.stringify({name,rounds,rows:expected.length,minimumSqlMs:ms(plans[0]['Execution Time']),
+   console.log(JSON.stringify({variant,name,rounds,rows:expected.length,minimumSqlMs:ms(plans[0]['Execution Time']),
     medianSqlMs:ms(median['Execution Time']),maximumSqlMs:ms(plans.at(-1)['Execution Time']),
     planningMs:ms(median['Planning Time']),hits:root['Shared Hit Blocks'],reads:root['Shared Read Blocks'],
     tempWrites:root['Temp Written Blocks']??0,loadStart:start,loadEnd:loadavg()[0],expensive,repeated}));

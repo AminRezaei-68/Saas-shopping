@@ -53,6 +53,12 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
    AND k.tenant_id=$1 AND k.active`,[tenant]);
  await admin.query('ANALYZE commerce.skus');
+ if(process.env.COMMERCE_LOAD_SORT_POLICY_PLAN==='1'){
+  assert.ok(!compareHigh&&process.env.COMMERCE_LOAD_PRICED_ANCHOR!=='1');
+  const {inspectPriceVisibilityPolicy}=await import('./catalog-price-policy-plan.mjs');
+  await inspectPriceVisibilityPolicy({admin,runtime,tenant});
+  return;
+ }
  if(process.env.COMMERCE_LOAD_SORT_SQL_PLAN==='1'){
   assert.ok(!compareHigh&&process.env.COMMERCE_LOAD_PRICED_ANCHOR!=='1');
   const {inspectPriceSort}=await import('./catalog-price-sort-plan.mjs');
