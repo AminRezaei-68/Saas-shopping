@@ -190,6 +190,7 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
   assert.equal(final.payment_state,'disabled');assert.ok(final.cancelled_at);
   assert.equal(final.shipment_steps,0);assert.equal(final.exercise_state,'needs_reconciliation');
 
+  await admin.query("INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr) VALUES($1,$2,'pickup',0)",[tenant,store]);
   await stranger.goto(shop+'/products/'+product);
   await stranger.locator('#choice-sku').selectOption(blue);
   await stranger.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).click();
@@ -206,8 +207,7 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
   await stranger.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
   const review=stranger.locator('#cart-review-lines');
   await review.getByText(/قیمت قبلی: ۱٬۲۵۰٬۰۰۰ تومان.*قیمت جدید: ۱٬۲۶۰٬۰۰۰ تومان/).waitFor();
-  await stranger.getByLabel('شهر تحویل',{exact:true}).selectOption('tehran');
-  await stranger.getByLabel('روش تحویل',{exact:true}).selectOption('seller_delivery');
+  await stranger.getByLabel('روش تحویل',{exact:true}).selectOption('pickup');
   const stalePay=stranger.getByRole('button',{name:'پرداخت',exact:true});
   assert.equal(await stalePay.isDisabled(),true);
   await review.getByRole('button',{name:/پذیرش قیمت جدید.*آبی/}).click();
@@ -217,6 +217,16 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
   assert.equal(await review.locator('li').count(),0);
   assert.deepEqual(await stock(),{on_hand:2,reserved:0});
   assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.local_cart_receipts WHERE store_id=$1',[store])).rows[0].n,1);
+  await admin.query('UPDATE commerce.skus SET cash_irr=12700000 WHERE id=$1',[blue]);
+  await stalePay.click();
+  await stranger.getByText('قیمت تغییر کرد و هیچ قلمی رزرو نشد. برای دیدن و پذیرش قیمت جدید به سبد خرید برگردید.',{exact:true}).waitFor();
+  assert.equal(await stranger.locator('#checkout-timer').isVisible(),false);
+  assert.deepEqual(await stock(),{on_hand:2,reserved:0});
+  await stranger.getByRole('link',{name:'بازگشت به سبد خرید',exact:true}).click();
+  await review.getByText(/قیمت قبلی: ۱٬۲۶۰٬۰۰۰ تومان.*قیمت جدید: ۱٬۲۷۰٬۰۰۰ تومان/).waitFor();
+  assert.equal(await stalePay.isDisabled(),true);
+  assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.local_cart_receipts WHERE store_id=$1',[store])).rows[0].n,1);
+
   await admin.query('UPDATE commerce.stock_balances SET on_hand=0 WHERE sku_id=$1',[blue]);
   await buyer.goto(shop+'/products/'+product);
   await variants.selectOption(black);

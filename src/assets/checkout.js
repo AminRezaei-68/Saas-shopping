@@ -539,7 +539,7 @@ if(cart){
    state.pending=false;
    if(!r.ok){
     persist();
-    if(result.code==='checkout_price_changed')status.textContent='قیمت تغییر کرده. صفحهٔ کالا را دوباره باز کن و آن را به سبد اضافه کن. هیچ قلمی رزرو نشد.';
+    if(result.code==='checkout_price_changed')status.textContent='قیمت تغییر کرد و هیچ قلمی رزرو نشد. برای دیدن و پذیرش قیمت جدید به سبد خرید برگردید.';
     else if(result.code==='checkout_unavailable'||result.code==='missing')status.textContent='یکی از کالاها موجود یا قابل فروش نیست. هیچ قلمی از این درخواست رزرو نشد.';
     else status.textContent=result.message??'رزرو سبد انجام نشد.';
     retryCheckout=!['shipping_changed','shipping_required','shipping_weight_unavailable'].includes(result.code);
