@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { installOrderedPriceSnapshot,snapshotQueries } from './catalog-ordered-price-snapshot.mjs';
+
+export async function checkOrderedPriceSync({admin,runtime,tenant}){
+ assert.equal(process.env.COMMERCE_PG_TEST,'1');
+ assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
+ await installOrderedPriceSnapshot(admin);
+ await admin.query(await readFile(new URL('./catalog-ordered-price-sync.sql',import.meta.url),'utf8'));
+ const cases=[
+  ['benchmark-shop','کتری','high','800000','3500000',1,null],
+  ['benchmark-shop','','low','800000','3500000',150,null],
+  ['benchmark-other','','high','800000','3500000',1,null],
+ ];
+ async function compare(){
+  for(const args of cases){
+   const expected=(await runtime.query('SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)',args)).rows;
+   assert.deepEqual((await runtime.query(snapshotQueries[args[2]],args)).rows,expected);
+  }
+ }
+ const {rows:[focus]}=await admin.query("SELECT id,store_id FROM commerce.offers WHERE tenant_id=$1 AND slug='own-4'",[tenant]);
+ assert.ok(focus);
+ const home=focus.store_id;
+ const pair=async connection=>(await connection.query(`
+  SELECT (SELECT min(cash_irr)::text FROM commerce.skus WHERE tenant_id=$1 AND store_id=$2 AND offer_id=$3 AND active) AS current,
+   (SELECT cash_irr::text FROM commerce.benchmark_ordered_prices WHERE tenant_id=$1 AND store_id=$2 AND offer_id=$3) AS recorded
+ `,[tenant,home,focus.id])).rows[0];
+ const initial=await pair(admin);
+ assert.equal(initial.recorded,initial.current);
+ assert.ok(initial.current);
+ await compare();
+ const first=await admin.connect(),second=await admin.connect();
+ try{
+  await first.query('BEGIN');await second.query('BEGIN');
+  await first.query("UPDATE commerce.skus SET cash_irr=2500000 WHERE tenant_id=$1 AND store_id=$2 AND code='own-4'",[tenant,home]);
+  assert.deepEqual(await pair(admin),initial);
+  let done=false;
+  const pending=second.query("UPDATE commerce.skus SET cash_irr=2700000 WHERE tenant_id=$1 AND store_id=$2 AND code='own-4-blue'",[tenant,home])
+   .then(()=>{done=true;});
+  pending.catch(()=>{});
+  await delay(40);assert.equal(done,false);
+  await first.query('COMMIT');await pending;
+  assert.deepEqual(await pair(second),{current:'2500000',recorded:'2500000'});
+  await second.query('COMMIT');
+  assert.deepEqual(await pair(admin),{current:'2500000',recorded:'2500000'});
+  await compare();
+
+  await first.query('BEGIN');
+  await first.query('UPDATE commerce.skus SET active=false WHERE tenant_id=$1 AND store_id=$2 AND offer_id=$3',[tenant,home,focus.id]);
+  assert.deepEqual(await pair(first),{current:null,recorded:null});
+  assert.deepEqual(await pair(admin),{current:'2500000',recorded:'2500000'});
+  await first.query('ROLLBACK');
+  assert.deepEqual(await pair(admin),{current:'2500000',recorded:'2500000'});
+
+  await admin.query("UPDATE commerce.offers SET state='draft' WHERE id=$1",[focus.id]);
+  assert.deepEqual(await pair(admin),{current:'2500000',recorded:null});
+  await compare();
+  await admin.query("UPDATE commerce.offers SET state='published',search_title='کتری عنوان تازه آزمایش' WHERE id=$1",[focus.id]);
+  assert.deepEqual(await pair(admin),{current:'2500000',recorded:'2500000'});
+  const renamed=['benchmark-shop','عنوان تازه آزمایش','high','800000','3500000',1,null];
+  const found=(await runtime.query(snapshotQueries.high,renamed)).rows;
+  assert.deepEqual(found,(await runtime.query('SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)',renamed)).rows);
+  assert.deepEqual(found.map(x=>x.slug),['own-4']);
+  await admin.query('UPDATE commerce.stores SET published=false WHERE id=$1',[home]);
+  assert.deepEqual((await runtime.query(snapshotQueries.high,renamed)).rows,[]);
+  assert.equal((await pair(admin)).recorded,'2500000');
+  await admin.query('UPDATE commerce.stores SET published=true WHERE id=$1',[home]);
+  await compare();
+  await assert.rejects(runtime.query('SELECT * FROM commerce.benchmark_ordered_prices'),{code:'42501'});
+  console.log(JSON.stringify({concurrentSkuChanges:true,rolledBackUncommittedDeactivation:true,offerPublication:true,
+   changedSearchTitle:true,hiddenStoreDenied:true,storeReopened:true,directProjectionReadDenied:true,fixtureOnly:true}));
+ }finally{
+  try{await first.query('ROLLBACK');await second.query('ROLLBACK');}finally{first.release(true);second.release(true);}
+ }
+}

@@ -31,6 +31,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  const compareVisibility=process.env.COMMERCE_LOAD_SORT_POLICY_HTTP==='1';
  const compareLean=process.env.COMMERCE_LOAD_SORT_UNFILTERED_PRICE==='1';
  const compareSnapshot=process.env.COMMERCE_LOAD_SORT_FROZEN_SNAPSHOT==='1';
+ const checkSnapshotSync=process.env.COMMERCE_LOAD_SORT_SYNC_SNAPSHOT==='1';
  const maintenanceTrial=process.env.COMMERCE_LOAD_SORT_MAINTENANCE==='1';
  const leanQuery='SELECT * FROM commerce.benchmark_unfiltered_price_page($1,$2,$3)';
  const compareGrouped=process.env.COMMERCE_LOAD_SORT_POLICY_GROUPED==='1';
@@ -93,6 +94,12 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
    AND k.tenant_id=$1 AND k.active`,[tenant]);
  await admin.query('ANALYZE commerce.skus');
+ if(checkSnapshotSync){
+  assert.ok(!compareSnapshot&&!compareVisibility&&!compareHigh&&!compareLean&&!maintenanceTrial);
+  const {checkOrderedPriceSync}=await import('./catalog-ordered-price-sync.mjs');
+  await checkOrderedPriceSync({admin,runtime,tenant});
+  return;
+ }
  let snapshotQueries;
  if(compareSnapshot){
   const experiment=await import('./catalog-ordered-price-snapshot.mjs');
