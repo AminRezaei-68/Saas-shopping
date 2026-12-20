@@ -1,12 +1,13 @@
 import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {insertDraft,validateOffer,slugOk} from './catalog.mjs';
+import {insertDraft,validateOffer,slugOk,productBarcode} from './catalog.mjs';
 import {transaction} from './db.mjs';
 
 const legacy=['slug','title','description','sku','variant','cash_irr'];
-export const columns=[...legacy,'category_slug'];
-export const sample='\ufeff'+columns.join(',')+'\r\nexample-sensor,کالای نمونه,فقط برای نمایش ساختار,EX-001,استاندارد,12500000,digital-accessories\r\n';
+const withCategory=[...legacy,'category_slug'];
+export const columns=[...withCategory,'barcode'];
+export const sample='\ufeff'+columns.join(',')+'\r\nexample-sensor,کالای نمونه,فقط برای نمایش ساختار,EX-001,استاندارد,12500000,digital-accessories,00001796\r\n';
 export class ImportError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(s,c)=>{throw new ImportError(s,c);};
 function parseDetailed(value){
@@ -32,7 +33,7 @@ function parseDetailed(value){
  if(phase==='quoted')stop(422,'import_invalid');
  if(field||row.length||phase==='closing')newline();
  const first=rows[0]?.cells.join(',');
- if(rows.length<2||![columns.join(','),legacy.join(',')].includes(first))stop(422,'import_header');
+ if(rows.length<2||![columns,withCategory,legacy].some(fields=>fields.join(',')===first))stop(422,'import_header');
  return {rows:rows.slice(1),arity:rows[0].cells.length};
 }
 export function parseCsv(value){return parseDetailed(value).rows.map(x=>x.cells);
@@ -40,16 +41,20 @@ export function parseCsv(value){return parseDetailed(value).rows.map(x=>x.cells)
 }
 export function previewRows(value){return previewDetailed(parseDetailed(value));}
 function previewDetailed({rows,arity}){
- const errors=[], valid=[], rowNumbers=[], slugs=new Set(), skus=new Set();
+ const errors=[], valid=[], rowNumbers=[], slugs=new Set(), skus=new Set(), barcodes=new Set();
  for(const {cells,line,error} of rows){
   if(error){errors.push({row:line,code:error});continue;}
   if(cells.length!==arity){errors.push({row:line,code:'column_count'});continue;}
-  const [slug,title,description,sku,variant,cashIrr,categorySlug]=cells.map(x=>x.trim());
+  const [slug,title,description,sku,variant,cashIrr,categorySlug,barcodeText]=cells.map(x=>x.trim());
   const item={slug,title,description,sku,variant,cashIrr,...(categorySlug?{categorySlug}:{})};
   try{validateOffer(item);}catch{errors.push({row:line,code:'invalid_fields'});continue;}
   if(categorySlug&&!slugOk(categorySlug)){errors.push({row:line,code:'category_invalid'});continue;}
-  if(slugs.has(slug)||skus.has(sku)){errors.push({row:line,code:'duplicate_in_file'});continue;}
-  slugs.add(slug);skus.add(sku);valid.push(item);rowNumbers.push(line);
+  let barcode;
+  try{barcode=productBarcode(barcodeText);}catch{errors.push({row:line,code:'barcode_invalid'});continue;}
+  if(slugs.has(slug)||skus.has(sku)||(barcode&&barcodes.has(barcode))){errors.push({row:line,code:'duplicate_in_file'});continue;}
+  slugs.add(slug);skus.add(sku);
+  if(barcode){barcodes.add(barcode);item.barcode=barcode;}
+  valid.push(item);rowNumbers.push(line);
  }
  return {valid,errors,total:rows.length,rowNumbers};
 }
@@ -92,8 +97,15 @@ export function stage(pool,scope,value,workbook=false){
   const p=workbook?await previewWorkbook(value):previewRows(value);
   const slugs=[...new Set(p.valid.map(x=>x.categorySlug).filter(Boolean))];
   const known=slugs.length?new Map((await c.query('SELECT slug,label FROM commerce.categories WHERE slug=ANY($1::text[])',[slugs])).rows.map(x=>[x.slug,x.label])):new Map();
+  const codes=p.valid.map(x=>x.barcode).filter(Boolean);
+  const registered=codes.length?new Set((await c.query(
+   'SELECT barcode FROM commerce.skus WHERE tenant_id=$1 AND store_id=$2 AND barcode=ANY($3::text[])',
+   [scope.tenant,scope.store,codes])).rows.map(x=>x.barcode)):new Set();
   const errors=[...p.errors];
-  p.valid.forEach((x,i)=>{if(x.categorySlug&&!known.has(x.categorySlug))errors.push({row:p.rowNumbers[i],code:'category_invalid'});});
+  p.valid.forEach((x,i)=>{
+   if(x.categorySlug&&!known.has(x.categorySlug))errors.push({row:p.rowNumbers[i],code:'category_invalid'});
+   if(x.barcode&&registered.has(x.barcode))errors.push({row:p.rowNumbers[i],code:'barcode_conflict'});
+  });
   errors.sort((a,b)=>a.row-b.row);
   const items=p.valid.slice(0,20).map(x=>({...x,categoryLabel:known.get(x.categorySlug)??null}));
   if(errors.length)return {total:p.total,errors,batch:null,items};

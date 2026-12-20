@@ -54,6 +54,13 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const created=await r(api,'POST',cookie,product);assert.equal(created.status,201);
  const {id,sku}=await created.json();
  const variantsPath=api+'/'+id+'/variants';
+ const importPath='/api/tenants/'+a+'/stores/'+store+'/catalog-imports';
+ const clashing=['slug,title,description,sku,variant,cash_irr,category_slug,barcode','some-new,نمونه,,CSV-CLASH,عادی,1000,,۰۰۰۱۲۳۴۵۶'].join('\n');
+ const clashingResult=await r(importPath,'POST',cookie,{csv:clashing});
+ assert.equal(clashingResult.status,200);
+ const clashingPreview=await clashingResult.json();
+ assert.equal(clashingPreview.batch,null);
+ assert.deepEqual(clashingPreview.errors,[{row:2,code:'barcode_conflict'}]);
  assert.equal((await (await r(variantsPath,'GET',cookie)).json())[0].barcode,'000123456');
  assert.equal((await r(variantsPath,'GET',foreignCookie)).status,404);
  const barcodePath='/api/tenants/'+a+'/stores/'+store+'/skus/'+sku+'/barcode';
@@ -224,11 +231,13 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByText(/کاهش ۳.*بازگشت آزمایشی/).waitFor();
    await page.getByRole('button',{name:'ثبت گروهی کالا',exact:true}).click();
    assert.equal(await page.locator('#importBox').evaluate(x=>x.open),true);
-   await page.locator('#importFile').setInputFiles({name:'category.csv',mimeType:'text/csv',buffer:Buffer.from('slug,title,description,sku,variant,cash_irr,category_slug\nbrowser-csv,کتری گروهی,,B-CSV,عادی,1200,kitchen-appliances')});
+   await page.locator('#importFile').setInputFiles({name:'category.csv',mimeType:'text/csv',buffer:Buffer.from('slug,title,description,sku,variant,cash_irr,category_slug,barcode\nbrowser-csv,کتری گروهی,,B-CSV,عادی,1200,kitchen-appliances,000043')});
    await page.getByRole('button',{name:'پیش‌نمایش فایل',exact:true}).click();
    await page.locator('#importRows').getByText(/کتری گروهی.*لوازم برقی آشپزخانه/).waitFor();
    await page.locator('#applyImport').click();
    await page.getByText('کتری گروهی • پیش‌نویس • لوازم برقی آشپزخانه').waitFor();
+   const imported=(await (await r(api,'GET',cookie)).json()).find(x=>x.slug==='browser-csv');
+   assert.equal((await (await r(api+'/'+imported.id+'/variants','GET',cookie)).json())[0].barcode,'000043');
    if(!await page.locator('#importBox').evaluate(x=>x.open))await page.getByText('ثبت گروهی کالا با Excel یا CSV',{exact:true}).click();
    const workbookDownload=page.waitForEvent('download');
    await page.getByRole('link',{name:'دانلود نمونهٔ Excel (XLSX)',exact:true}).click();
@@ -236,7 +245,7 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    const webWorkbook=await r('/assets/catalog-template.xlsx');
    await page.locator('#importFile').setInputFiles({name:'catalog.xlsx',mimeType:xlsxType,buffer:Buffer.from(await webWorkbook.arrayBuffer())});
    await page.getByRole('button',{name:'پیش‌نمایش فایل',exact:true}).click();
-   await page.locator('#importRows').getByText(/کتری نمونه.*000017.*لوازم برقی آشپزخانه/).waitFor();
+   await page.locator('#importRows').getByText(/کتری نمونه.*000017.*لوازم برقی آشپزخانه.*00001796/).waitFor();
 
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    // Adding a one-variant product needs no web address or extra variant typing.

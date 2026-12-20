@@ -1308,9 +1308,9 @@ onForm('importForm',async()=>{
   result=await r.json();if(!r.ok)throw new Error(result.message??'پیش‌نمایش انجام نشد.');
  }else result=await request(base,'POST',{csv:await source.text()});
  if(view!==viewCounter||selected?.id!==shop.id)return;
- const errors={category_invalid:'کد دستهٔ مرکزی معتبر نیست.',invalid_fields:'فیلدهای کالا معتبر نیستند.',duplicate_in_file:'کد کالا یا نشانی در فایل تکراری است.',column_count:'تعداد ستون‌های ردیف درست نیست.',formula_not_allowed:'فرمول مجاز نیست؛ مقدار ثابت وارد کن.',text_cell_required:'این سلول باید متن باشد؛ مبلغ ریالیِ عددی فقط تا ۱۵ رقم پذیرفته می‌شود.'};
+ const errors={barcode_invalid:'بارکد باید بین ۳ تا ۲۴ رقم باشد.',barcode_conflict:'بارکد در همین فروشگاه ثبت شده است.',category_invalid:'کد دستهٔ مرکزی معتبر نیست.',invalid_fields:'فیلدهای کالا معتبر نیستند.',duplicate_in_file:'کد کالا یا نشانی در فایل تکراری است.',column_count:'تعداد ستون‌های ردیف درست نیست.',formula_not_allowed:'فرمول مجاز نیست؛ مقدار ثابت وارد کن.',text_cell_required:'این سلول باید متن باشد؛ مبلغ ریالیِ عددی فقط تا ۱۵ رقم پذیرفته می‌شود.'};
  by('importResult').textContent=result.errors.length?'فایل ثبت نشد. ردیف‌های خطا را اصلاح کن.':('پیش‌نمایش '+result.total+' کالا؛ هیچ کالایی هنوز ثبت نشده است.');
- list(by('importRows'),result.errors.length?result.errors:result.items,result.errors.length?(x=>'ردیف '+x.row+': '+(errors[x.code]??x.code)):(x=>x.title+' • '+x.sku+(x.categoryLabel?' • '+x.categoryLabel:'')));
+ list(by('importRows'),result.errors.length?result.errors:result.items,result.errors.length?(x=>'ردیف '+x.row+': '+(errors[x.code]??x.code)):(x=>x.title+' • '+x.sku+(x.categoryLabel?' • '+x.categoryLabel:'')+(x.barcode?' • بارکد: '+x.barcode:'')));
  if(result.batch){candidate={base,batch:result.batch,shopId:shop.id};by('applyImport').hidden=false;}
 });
 by('applyImport').addEventListener('click',async e=>{

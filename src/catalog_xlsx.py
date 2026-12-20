@@ -12,7 +12,7 @@ S = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 R = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
 PACKAGE = '{http://schemas.openxmlformats.org/package/2006/relationships}'
 CT = '{http://schemas.openxmlformats.org/package/2006/content-types}'
-HEADERS = ['slug', 'title', 'description', 'sku', 'variant', 'cash_irr', 'category_slug']
+HEADERS = ['slug', 'title', 'description', 'sku', 'variant', 'cash_irr', 'category_slug', 'barcode']
 MAX_FILE = 256 * 1024
 MAX_XML = 512 * 1024
 
@@ -113,7 +113,7 @@ def parse(data):
             prior = int(line)
             entries, error = {}, None
             for cell in row.findall(S + 'c'):
-                address = re.fullmatch(r'([A-G])([1-9][0-9]{0,5})', cell.get('r', ''))
+                address = re.fullmatch(r'([A-H])([1-9][0-9]{0,5})', cell.get('r', ''))
                 if address is None:
                     if cell.find(S + 'v') is None and cell.find(S + 'is') is None and cell.find(S + 'f') is None:
                         continue
@@ -132,7 +132,7 @@ def parse(data):
                 continue
             if header is None:
                 header = [entries.get(i, '') for i in range(last + 1)]
-                if error or header not in (HEADERS, HEADERS[:-1]):
+                if error or header not in (HEADERS, HEADERS[:-1], HEADERS[:-2]):
                     reject('import_header')
                 continue
             if last >= len(header):
