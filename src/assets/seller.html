@@ -30,6 +30,15 @@
 <p>دریافت وجه و اعمال سقف‌های پلن هنوز فعال نیست.</p></section>
 <section id="dashboard" hidden aria-labelledby="dashboard-title">
 <h3 id="dashboard-title">وضعیت فروشگاه</h3><div id="metrics" class="metric-grid"></div>
+<details id="stockAlerts" hidden><summary>کالاهای کم‌موجود و ناموجود</summary>
+<p>گونه‌های فعالِ دارای حداکثر ۳ واحد موجودی آزاد. موجودی آزاد برابر موجودی فیزیکی منهای رزرو است.</p>
+<label for="stockAlertsFilter">وضعیت موجودی آزاد</label>
+<select id="stockAlertsFilter"><option value="all">کم‌موجود و ناموجود</option><option value="empty">ناموجود</option><option value="low">کم‌موجود</option></select>
+<p id="stockAlertsStatus" role="status"></p><ul id="stockAlertsRows" aria-label="گونه‌های کم‌موجود و ناموجود"></ul>
+<button type="button" class="secondary" id="stockAlertsPrev" hidden>صفحهٔ قبل</button>
+<button type="button" class="secondary" id="stockAlertsNext" hidden>صفحهٔ بعد</button>
+<button type="button" class="secondary" id="stockAlertsRefresh">به‌روزرسانی فهرست</button>
+</details>
 <h4>رزروهای آزمایشی ۷ روز اخیر</h4><ol id="draftTrend"></ol>
 <p><a id="opsReport" href="/seller" target="_blank" rel="noopener">گزارش قابل چاپ عملیات همین فروشگاه</a></p>
 <p><a id="catalogExport" href="/seller" download hidden>دانلود گزارش CSV کاتالوگ همین فروشگاه</a></p>

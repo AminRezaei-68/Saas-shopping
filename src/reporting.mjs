@@ -58,6 +58,34 @@ export async function overview(pool,{actor,tenant,store}){
  });
 }
 
+export async function stockAlerts(pool,scope,filter,page){
+ return transaction(pool,scope,async(c)=>{
+  const args=[scope.tenant,scope.store];
+  const {rows:[access]}=await c.query("SELECT EXISTS(SELECT 1 FROM commerce.stores WHERE tenant_id=$1 AND id=$2 AND commerce.can_access(tenant_id,id,ARRAY['owner','manager'])) AS allowed",args);
+  if(!access.allowed)throw new ReportError(404,'missing');
+  if(!['all','empty','low'].includes(filter)||!/^[1-9][0-9]{0,4}$/.test(page))throw new ReportError(422,'invalid');
+  const size=25;
+  const {rows:[result]}=await c.query(`
+   WITH stock AS MATERIALIZED (
+    SELECT o.title,k.label,k.code,b.on_hand::text AS stock,b.reserved::text AS "reservedStock",
+     (b.on_hand-b.reserved)::text AS "availableStock",b.on_hand-b.reserved AS free,k.id
+    FROM commerce.stock_balances b
+    JOIN commerce.skus k ON k.tenant_id=b.tenant_id AND k.store_id=b.store_id AND k.id=b.sku_id
+    JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
+    WHERE b.tenant_id=$1 AND b.store_id=$2 AND k.active AND o.state<>'archived'
+      AND b.on_hand-b.reserved BETWEEN 0 AND 3
+   ), matches AS (
+    SELECT * FROM stock WHERE CASE $3 WHEN 'empty' THEN free=0 WHEN 'low' THEN free>0 ELSE true END
+   ), shown AS (
+    SELECT * FROM matches ORDER BY free,title,label,id LIMIT $4 OFFSET $5
+   )
+   SELECT (SELECT count(*)::text FROM matches) AS total,
+    COALESCE((SELECT jsonb_agg(to_jsonb(shown)-'id'-'free' ORDER BY free,title,label,id) FROM shown),'[]'::jsonb) AS items
+  `,[...args,filter,size,(Number(page)-1)*size]);
+  return {filter,page:Number(page),pageSize:size,...result};
+ });
+}
+
 const fa=new Intl.NumberFormat('fa-IR');
 export function operationsHtml(x){
  const r=x.operations.returns;

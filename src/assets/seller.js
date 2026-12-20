@@ -119,6 +119,37 @@ function showInstallmentCard(x,title,toman,money){
 by('closeInstallmentCard').addEventListener('click',()=>by('installmentCard').close());
 by('installmentCard').addEventListener('close',()=>by('installmentCardBody').replaceChildren());
 
+function setupStockAlerts(prefix,view){
+ const box=by('stockAlerts'),filter=by('stockAlertsFilter'),rows=by('stockAlertsRows'),status=by('stockAlertsStatus');
+ const prev=by('stockAlertsPrev'),next=by('stockAlertsNext'),refresh=by('stockAlertsRefresh');
+ const fa=new Intl.NumberFormat('fa-IR');
+ const same=()=>view===viewCounter&&!by('workspace').hidden;
+ let revision=0,page=1;
+ box.hidden=false;filter.value='all';prev.hidden=next.hidden=true;rows.replaceChildren();status.textContent='';
+ const load=async requested=>{
+  if(!same()||!box.open)return;
+  page=requested;
+  const sent=++revision;
+  rows.replaceChildren();prev.hidden=next.hidden=true;status.textContent='در حال بارگیری موجودی…';
+  try{
+   const result=await request(prefix+'/stock-alerts?'+new URLSearchParams({filter:filter.value,page:String(requested)}));
+   if(!same()||sent!==revision||!box.open)return;
+   const total=BigInt(result.total);
+   if(!result.items.length&&requested>1){void load(1);return;}
+   status.textContent=total===0n?'گونه‌ای در این وضعیت نیست.':
+    'صفحهٔ '+fa.format(requested)+' • '+fa.format(total)+' گونه';
+   list(rows,result.items,x=>x.title+' • '+x.label+' • کد '+x.code+' • موجودی فیزیکی: '+fa.format(BigInt(x.stock))+
+    ' • رزروشده: '+fa.format(BigInt(x.reservedStock))+' • آزاد: '+fa.format(BigInt(x.availableStock)));
+   prev.hidden=requested===1;next.hidden=BigInt(requested*result.pageSize)>=total;
+  }catch(error){if(same()&&sent===revision&&box.open)status.textContent=error.message;}
+ };
+ box.ontoggle=()=>{if(box.open)void load(1);else revision++;};
+ filter.onchange=()=>void load(1);
+ prev.onclick=()=>{if(!prev.hidden)void load(page-1);};
+ next.onclick=()=>{if(!next.hidden)void load(page+1);};
+ refresh.onclick=()=>void load(page);
+}
+
 async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred}={}){
  const box=by('installmentDraftBox'),form=by('installmentDraftForm'),message=by('installmentDraftStatus');
  const field=by('installmentDraftSku'),cash=by('installmentDraftCash'),rows=by('installmentDraftRows');
@@ -479,6 +510,7 @@ async function loadOffers(){
  by('paymentRunnerScenario').value='approve';by('paymentRunnerScenario').disabled=false;
  by('paymentRunnerOrder').disabled=false;by('paymentRunnerForm').querySelector('button').disabled=false;
  by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
+ by('stockAlerts').hidden=true;by('stockAlerts').open=false;by('stockAlerts').ontoggle=null;
  by('returnMetrics').hidden=true;by('returnMetricCells').replaceChildren();
  by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
@@ -503,7 +535,7 @@ async function loadOffers(){
  if(!stats)return;
  by('opsReport').href=prefix+'/overview.html';
  by('catalogExport').hidden=!stats.canExportCatalog;
- if(stats.canExportCatalog)by('catalogExport').href=prefix+'/catalog-export.csv';
+ if(stats.canExportCatalog){by('catalogExport').href=prefix+'/catalog-export.csv';setupStockAlerts(prefix,view);}
  const fa=new Intl.NumberFormat('fa-IR');
  const raw=BigInt(stats.inventory.catalog_valuation_irr), rem=raw%10n;
  const worth=fa.format(raw/10n)+(rem?'٫'+fa.format(rem):'')+' تومان';

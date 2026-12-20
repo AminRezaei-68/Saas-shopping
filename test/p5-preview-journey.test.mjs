@@ -77,6 +77,24 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
   await seller.locator('#email').fill(email);
   await seller.locator('#password').fill(password);
   await seller.locator('#login button').click();
+  const alerts=seller.locator('#stockAlerts');
+  await alerts.waitFor();
+  const alertUrl=addr+'/api/tenants/'+tenant+'/stores/'+store+'/stock-alerts';
+  assert.equal((await buyer.request.get(alertUrl)).status(),401);
+  assert.equal((await seller.request.get(alertUrl.replace(tenant,randomUUID()))).status(),404);
+  assert.equal((await seller.request.get(alertUrl+'?page=0')).status(),422);
+  await alerts.locator(':scope > summary').click();
+  const blackRow=alerts.getByRole('listitem').filter({hasText:'P5-BLACK'});
+  const blueRow=alerts.getByRole('listitem').filter({hasText:'P5-BLUE'});
+  await blackRow.waitFor();await blueRow.waitFor();
+  assert.match(await blueRow.textContent(),/موجودی فیزیکی: ۲.*رزروشده: ۱.*آزاد: ۱/);
+  await alerts.getByLabel('وضعیت موجودی آزاد',{exact:true}).selectOption('empty');
+  await blackRow.waitFor();
+  assert.equal(await blueRow.count(),0);
+  await alerts.getByLabel('وضعیت موجودی آزاد',{exact:true}).selectOption('low');
+  await blueRow.waitFor();
+  assert.equal(await blackRow.count(),0);
+
   const panel=seller.locator('#paymentReadiness');
   await panel.locator('summary').click();
   await panel.getByLabel('سفارش آزمایشی',{exact:true}).selectOption(orderId);
@@ -103,6 +121,9 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
   const [cancelled]=await Promise.all([buyer.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/cancel'),{timeout:10000}),
    buyer.getByRole('button',{name:'لغو سفارش',exact:true}).click()]);
   assert.equal(cancelled.status(),200);
+  await alerts.getByRole('button',{name:'به‌روزرسانی فهرست',exact:true}).click();
+  await alerts.getByText(/P5-BLUE.*موجودی فیزیکی: ۲.*رزروشده: ۰.*آزاد: ۲/).waitFor();
+
   assert.deepEqual(await stock(),{on_hand:2,reserved:0});
   const final=(await admin.query(`SELECT o.payment_state,o.cancelled_at,
     (SELECT count(*)::int FROM commerce.local_fulfillment_events WHERE order_id=o.id) AS shipment_steps,
