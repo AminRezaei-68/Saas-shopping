@@ -12,15 +12,37 @@ function list(el,items,render){
  for(const x of items){const li=document.createElement('li');li.textContent=render(x);el.append(li);}
 }
 function openWorkspace(signedIn){by('sign-in').hidden=signedIn;by('workspace').hidden=!signedIn;}
+const billingStates={not_configured:'هنوز پلنی ثبت نشده است.',scheduled:'اشتراک برای آینده ثبت شده است.',trial:'دورهٔ آزمایشی',active:'فعال',grace:'مهلت تمدید',expired:'منقضی',cancelled:'لغوشده'};
+async function loadBilling(chosen){
+ try{
+  const result=await request('/api/tenants/'+chosen.tenant+'/subscription');
+  if(selected?.id!==chosen.id||by('workspace').hidden)return;
+  by('billingState').textContent=billingStates[result.state]??'وضعیت نامشخص';
+  const date=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'medium',timeStyle:'short'});
+  const amount=new Intl.NumberFormat('fa-IR');
+  const current=result.current;
+  const value=current&&BigInt(current.price_irr);
+  const end=current&&(result.state==='grace'?current.grace_ends_at:current.ends_at);
+  by('billingPlan').textContent=current?(current.title+' • '+(current.kind==='trial'?'بدون دریافت وجه':amount.format(value/10n)+(value%10n?'٫'+amount.format(value%10n):'')+' تومان (قیمت پلن)')+' • پایان دوره: '+date.format(new Date(end))+(current.ends_without_grace&&['trial','active'].includes(result.state)?' • تمدید خودکار انجام نمی‌شود.':'')):'';
+  by('billingNext').textContent=result.next?('پلن بعدی: '+result.next.title+' از '+date.format(new Date(result.next.starts_at))):'';
+  by('billing').hidden=false;
+ }catch(e){
+  if(e.status===404||selected?.id!==chosen.id||by('workspace').hidden)return;
+  by('billingState').textContent='وضعیت اشتراک در دسترس نیست.';
+  by('billing').hidden=false;
+ }
+}
 async function loadOffers(){
+ by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
  if(!selected){by('dashboard').hidden=true;return;}
  const chosen=selected;
+ const billing=loadBilling(chosen);
  if(chosen.published){const a=document.createElement('a');a.textContent='مشاهدهٔ ویترین عمومی فروشگاه';a.href='/shop/'+encodeURIComponent(chosen.slug);goTo.append(a);}
  else goTo.textContent='ویترین این فروشگاه هنوز منتشر نشده است.';
  const prefix='/api/tenants/'+chosen.tenant+'/stores/'+chosen.id;
  const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
- const [offers,stats]=await Promise.all([request(prefix+'/offers'),report]);
+ const [offers,stats]=await Promise.all([request(prefix+'/offers'),report,billing]);
  if(selected?.id!==chosen.id)return;
  renderOffers(offers,prefix);
  by('dashboard').hidden=!stats;

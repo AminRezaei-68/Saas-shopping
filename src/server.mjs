@@ -14,6 +14,7 @@ import { adjust, InventoryError } from './inventory.mjs';
 import { makeDraft, expirationWorker, CheckoutError } from './checkout.mjs';
 
 import { overview,ReportError } from './reporting.mjs';
+import { subscriptionOverview } from './subscription.mjs';
 
 import { attachImage,listImages,removeImage,publicImage,binaryImageBody,MediaError } from './media.mjs';
 
@@ -162,6 +163,16 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
      return reply(res,201,await attachImage(pool,mediaRoot,s,b.bytes,b.kind,url.searchParams.get('caption')??''));
     }
     await removeImage(pool,s);return reply(res,200,{status:'removed'});
+   }
+   const billing=/^\/api\/tenants\/([^/]+)\/subscription$/.exec(path);
+   if(req.method==='GET' && billing){
+    if(!uuid(billing[1]))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const result=await subscriptionOverview(pool,{actor,tenant:billing[1]});
+    if(!result)stop(404,'missing');
+    return reply(res,200,result);
    }
    const report=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/overview$/.exec(path);
    if(req.method==='GET' && report){
