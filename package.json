@@ -17,6 +17,7 @@
     "test:media-restore": "bash tools/test-postgres.sh media-restore",
     "check:local-preview": "node tools/check-local-preview.mjs",
     "check:preview-layout": "node tools/check-preview-layout.mjs",
+    "check:demo-journey": "node tools/check-demo-journey.mjs",
     "check:docs": "python3 tools/check_docs.py"
   },
   "dependencies": {
