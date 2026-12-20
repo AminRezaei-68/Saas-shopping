@@ -10,6 +10,7 @@ import { useBroadLowPrice } from '../src/catalog-broad-range.mjs';
 const bounded='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
 const generic='SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)';
 const concurrency=25, workersPerWave=concurrency, rounds=2;
+const rareCase={min:'199000',max:'201000',q:'کتری گروه کم‌یاب'};
 const cases={
  broad:{min:'100000',max:'300000',q:'کتری'},
  narrow:{min:'199000',max:'201000',q:'کتری'},
@@ -107,6 +108,8 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
  const guard=process.env.COMMERCE_LOAD_RANGE_PREFIX_GUARD==='1';
  const ties=process.env.COMMERCE_LOAD_RANGE_TIES==='1';
  const narrow=process.env.COMMERCE_LOAD_RANGE_NARROW_TIES==='1';
+ const clustered=process.env.COMMERCE_LOAD_RANGE_NARROW_CLUSTERED==='1';
+ assert.ok(!clustered||narrow);
  assert.ok(!narrow||!prefix&&!prototype);
  assert.ok(!prefix||!prototype);
  assert.ok(!guard||prefix);
@@ -172,7 +175,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
    assert.doesNotMatch(html,/کتری مخفی|\/products\/other-only-/);
    return {html,ms};
   }
-  for(const distribution of ['uniform','varied']){
+  for(const distribution of (clustered?['clustered']:['uniform','varied'])){
    if(distribution==='varied'){
     await admin.query(`UPDATE commerce.skus k
      SET cash_irr=CASE WHEN k.code LIKE '%-blue' THEN 2400000
@@ -183,8 +186,30 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
     if(prototype||prefix||narrow)await checkBoundaries({admin,runtime,skuScope:tenant,alternateSql});
     await admin.query('ANALYZE commerce.skus');
    }
+   if(clustered){
+    await admin.query(`UPDATE commerce.skus k
+      SET cash_irr=CASE WHEN k.code LIKE '%-blue' THEN 2400000
+       ELSE (ARRAY[1990000,2000000,2000000,2010000,900000])[1+(substring(o.slug FROM '[0-9]+$')::int%5)] END
+      FROM commerce.offers o WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
+       AND k.active AND k.tenant_id=$1`,[tenant]);
+    await admin.query(`UPDATE commerce.offers SET search_title='کتری گروه کم یاب'
+      WHERE tenant_id=$1 AND slug IN ('own-8','own-12')`,[tenant]);
+    await admin.query('ANALYZE commerce.offers');await admin.query('ANALYZE commerce.skus');
+    // The store has a large first price group, but none of those products matches 'کتری':
+    // every kettle in this group is a draft. The shortcut must fall back to later prices.
+    const {rows:[sample]}=await admin.query(`SELECT count(*)::int AS total,
+      count(*) FILTER(WHERE strpos(o.search_title,'کتری')>0)::int AS matches
+      FROM commerce.skus k JOIN commerce.offers o ON o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
+      WHERE k.tenant_id=$1 AND k.active AND k.cash_irr=1990000 AND o.state='published'`,[tenant]);
+    assert.deepEqual(sample,{total:750,matches:0});
+    const {rows:full}=await runtime.query(bounded,['benchmark-shop','کتری','low','1990000','2010000',1,'home']);
+    assert.equal(full.length,25);
+    assert.ok(full.every(row=>String(row.cash_irr)==='2000000'));
+    const {rows:rare}=await runtime.query(narrowSql,['benchmark-shop','کتری گروه کم یاب','low','1990000','2010000',1,'home']);
+    assert.deepEqual(rare.map(x=>x.slug).sort(),['own-12','own-8']);
+   }
    const expected={};
-   for(const [name,filters] of Object.entries(cases).filter(([key])=>!narrow||key==='narrow')){
+   for(const [name,filters] of Object.entries(clustered?{narrow:cases.narrow,rare:rareCase}:cases).filter(([key])=>!narrow||key==='narrow'||key==='rare')){
     expected[name]=[];
     for(const context of [{sort:'low',page:'1'},{sort:prefix||narrow?'low':'high',page:'1',...(prefix||narrow?{cat:'home'}:{})},{sort:'low',page:'2',cat:'home'}]){
      const params={...filters,...context};
@@ -224,7 +249,7 @@ export async function compareCatalogRangeRoutes({admin,runtime,tenant}){
      ['benchmark-other','کتری','low',1990000,2010000,2,null],
     ])assert.deepEqual((await runtime.query(alternateSql,args)).rows,(await runtime.query(bounded,args)).rows);
    }
-   for(const name of (narrow?['narrow']:distribution==='uniform'?['broad','narrow']:['narrow','broad'])){
+   for(const name of (clustered?['narrow','rare']:narrow?['narrow']:distribution==='uniform'?['broad','narrow']:['narrow','broad'])){
     for(const path of waveOrder){
      const previous=calls[path], previousPrefix=prefixCalls, results=[];
      const cpuStart=hostMeter(), loadStart=loadavg()[0];
