@@ -6,15 +6,30 @@ export class PaymentExerciseError extends Error {
 }
 const stop=code=>{throw new PaymentExerciseError(code);};
 const id=x=>uuid(x)?x.toLowerCase():stop('invalid');
-const syntheticMerchant=x=>typeof x==='string'&&/^fixture-[a-z0-9][a-z0-9-]{0,31}$/.test(x);
+export const syntheticMerchant=x=>typeof x==='string'&&/^fixture-[a-z0-9][a-z0-9-]{0,31}$/.test(x);
 const maxIrr=9000000000000000000n;
 
-function amountForProvider(irr,unit){
+export function amountForProvider(irr,unit){
  if(typeof irr!=='string'||!/^[1-9][0-9]{0,18}$/.test(irr))stop('invalid_amount');
  const n=BigInt(irr);
  if(n>maxIrr||!['IRR','IRT'].includes(unit))stop('invalid_amount');
  if(unit==='IRT'&&n%10n!==0n)stop('amount_not_exact');
  return String(unit==='IRT'?n/10n:n);
+}
+
+// Verification is supplied by offline fixtures only, never HTTP input.
+export async function inspectPaymentFixture(expected,verifyFixture,timeoutMs){
+ let timer;
+ try{
+  const timeLimit=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('fixture timeout')),timeoutMs);});
+  const evidence=await Promise.race([timeLimit,Promise.resolve().then(()=>verifyFixture(expected))]);
+  if(!evidence||!['verified','declined'].includes(evidence.status))return {reason:'provider_status_unknown'};
+  if(evidence.attemptId!==expected.id||evidence.fixtureMerchant!==expected.fixtureMerchant||
+    evidence.amountUnits!==expected.amountUnits||evidence.unit!==expected.unit)
+   return {reason:'evidence_mismatch'};
+  return {status:evidence.status};
+ }catch{return {reason:'provider_unavailable'};}
+ finally{clearTimeout(timer);}
 }
 
 /**
@@ -66,16 +81,8 @@ export function createPaymentExercise({clock=Date.now,verifyFixture=async()=>nul
    return snapshot(entry);
   };
   entry.inFlight=Promise.resolve().then(async()=>{
-   let evidence,timer;
-   try{
-    const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('fixture timeout')),verificationTimeoutMs);});
-    evidence=await Promise.race([timeout,Promise.resolve().then(()=>verifyFixture(expected))]);
-   }catch{return reconcile('provider_unavailable');}
-   finally{clearTimeout(timer);}
-   if(!evidence||!['verified','declined'].includes(evidence.status))return reconcile('provider_status_unknown');
-   if(evidence.attemptId!==expected.id||evidence.fixtureMerchant!==expected.fixtureMerchant||
-      evidence.amountUnits!==expected.amountUnits||evidence.unit!==expected.unit)
-    return reconcile('evidence_mismatch');
+   const evidence=await inspectPaymentFixture(expected,verifyFixture,verificationTimeoutMs);
+   if(evidence.reason)return reconcile(evidence.reason);
    if(evidence.status==='verified'){
     const checkedAt=clock();
     if(!Number.isSafeInteger(checkedAt)||checkedAt<expected.started||checkedAt>=expected.holdUntil)return reconcile('hold_expired');

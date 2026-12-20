@@ -61,5 +61,10 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  code_after="$(psql -XAtqc "$code_query" commerce_restore)"
  [[ "$code_before" == "$code_after" && "$code_before" != '[]' ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(simulation_tracking_code) FROM commerce.local_fulfillment_events' commerce_restore)" == 0 ]]
+ attempt_query="SELECT coalesce(jsonb_agg(jsonb_build_array(id,state,reason,amount_irr) ORDER BY id)::text,'[]') FROM commerce.local_payment_exercise_attempts"
+ attempt_before="$(psql -XAtqc "$attempt_query" commerce)"
+ attempt_after="$(psql -XAtqc "$attempt_query" commerce_restore)"
+ [[ "$attempt_before" == "$attempt_after" && "$attempt_before" != '[]' ]]
+ [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(id) FROM commerce.local_payment_exercise_attempts' commerce_restore)" == 0 ]]
  echo "PASS: local restore preserved tenant/offer/draft/review/movement/subscription/theme/cart/order/fulfillment/return counts ($after), active public theme and RLS denial"
 fi
