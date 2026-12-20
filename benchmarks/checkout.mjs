@@ -46,6 +46,9 @@ const listingAdmission=listingLimit?catalogAdmission({activeLimit:listingLimit,w
 const server=application(split||instrument?routed:runtime,{localCheckout:true,listingAdmission});
 const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const concurrency=25,stock=12;
+const searchWorkers=Number(process.env.COMMERCE_CHECKOUT_SEARCH_WORKERS??25);
+assert.ok([25,40].includes(searchWorkers));
+if(searchWorkers>25)assert.ok(searchPressure&&listingAdmission,'Use the bounded queue for the overload scenario');
 const percentile=(values,p)=>Number([...values].sort((a,b)=>a-b)[Math.ceil(values.length*p)-1].toFixed(1));
 const targets=[{tenant,store,offer,sku,shopKey:'checkout-benchmark',product:'benchmark-kettle',stock:distributed?3:12,cash:'180005'}];
 if(distributed){
@@ -141,12 +144,16 @@ try{
   for(const socket of sockets)socket.release();
   await search();
  }
- const reads=searchPressure?Promise.all(Array.from({length:25},async()=>{
+ const reads=searchPressure?Promise.all(Array.from({length:searchWorkers},async()=>{
   const results=[];
-  for(let i=0;i<8;i++)results.push(await search());
+  for(let i=0;i<8;i++){
+   const response=await search();
+   results.push(response);
+   if(searchWorkers>25&&response.status===503)break;
+  }
   return results;
  })):Promise.resolve([]);
- assert.equal(activeSearch,searchPressure?25:0);
+ assert.equal(activeSearch,searchPressure?searchWorkers:0);
  measuringWrites=true;
  const writes=Promise.all(Array.from({length:concurrency},(_,i)=>reserve(targets[i%targets.length],token(),randomUUID())))
   .finally(()=>{measuringWrites=false;});
@@ -172,8 +179,9 @@ try{
  if(sampleLocks)assert.ok(locks.length>0&&locks.every(x=>x.locked<=x.active));
  const responses=readWorkers.flat();
  const readsMs=responses.filter(x=>x.status===200).map(x=>x.ms);
- const retries=responses.length-readsMs.length;
- if(listingAdmission&&searchPressure)assert.equal((await search()).status,200);
+ const temporaryRejections=responses.length-readsMs.length;
+ const searchRecovered=listingAdmission&&searchPressure?(await search()).status===200:null;
+ if(searchRecovered!==null)assert.ok(searchRecovered);
  const successes=attempts.filter(x=>x.status===201),denials=attempts.filter(x=>x.status===409);
  assert.equal(successes.length,stock);assert.equal(denials.length,concurrency-stock);
  assert.ok(denials.every(x=>x.data.code==='checkout_unavailable'));
@@ -201,15 +209,16 @@ try{
   (SELECT count(*)::int FROM commerce.local_orders) AS orders,
   (SELECT count(*)::int FROM commerce.local_payment_exercise_attempts) AS payment_exercises`);
  assert.deepEqual(counts,{drafts:stock,receipts:stock,orders:0,payment_exercises:0});
- assert.equal(responses.length,searchPressure?200:0);
- if(!listingAdmission)assert.equal(retries,0);
+ if(searchWorkers===25)assert.equal(responses.length,searchPressure?200:0);
+ else assert.ok(responses.length>=searchWorkers&&responses.length<=searchWorkers*8&&temporaryRejections>0);
+ if(!listingAdmission)assert.equal(temporaryRejections,0);
  assert.equal(reserveStats.length,instrument?concurrency:0);
  const timings=attempts.map(x=>x.ms);
  console.log(JSON.stringify({concurrency,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:true,
   orders:0,paymentEnabled:false,searchPressure,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
-  searches:responses.length,retries,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
+  searchWorkers:searchPressure?searchWorkers:0,searches:responses.length,temporaryRejections,searchRecovered,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,
   readinessProbes:readiness.length,readinessMaxMs:percentile(readiness,1),
   lockSamples:sampleLocks?{snapshots:locks.length,withActive:locks.filter(x=>x.active>0).length,
     withLock:locks.filter(x=>x.locked>0).length,maxConcurrentLockWaiters:Math.max(...locks.map(x=>x.locked))}:null,
