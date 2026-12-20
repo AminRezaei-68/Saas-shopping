@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { once } from 'node:events';
 import { application } from '../src/server.mjs';
 import { catalogAdmission } from '../src/catalog-admission.mjs';
+import { ceilingRouteCache } from './ceiling-route-cache.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export async function compareSelectiveRange({admin,runtime,url,concurrency,rounds}){
@@ -33,6 +34,12 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
  const adaptive=process.env.COMMERCE_LOAD_CEILING_ADAPTIVE==='1';
  assert.ok(!adaptive||upperOnly&&installed);
  if(adaptive)await admin.query(await readFile(new URL('./catalog-adaptive-ceiling.sql',import.meta.url),'utf8'));
+ const keepRoute=process.env.COMMERCE_LOAD_CEILING_ROUTE_CACHE==='1';
+ assert.ok(!keepRoute||adaptive);
+ const routingOnly=process.env.COMMERCE_LOAD_CEILING_ROUTING_ONLY==='1';
+ // Freeze the hint clock in the freshness test so a slow machine cannot hide a stale hint behind an expiry.
+ const routeCache=keepRoute?ceilingRouteCache(routingOnly?{now:()=>0}:{}):null;
+ if(keepRoute)await admin.query('GRANT EXECUTE ON FUNCTION commerce.benchmark_ceiling_has_many(text,bigint) TO commerce_runtime');
  const materialized=upperOnly||installed||process.env.COMMERCE_LOAD_RANGE_MATERIALIZED==='1';
  const revised=original.replace(from,upperOnly?to.slice(0,to.indexOf('\n  WHERE NOT EXISTS'))
   .replace('k.cash_irr BETWEEN minimum AND maximum','k.cash_irr<=maximum'):to);
@@ -43,9 +50,16 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
  let route='baseline';
  const withZeroLowerBound=args=>[...args.slice(0,3),'0',...args.slice(4)];
  const adaptiveSql='SELECT * FROM commerce.benchmark_adaptive_ceiling($1,$2,$3,$4,$5,$6)';
- const upperQuery=args=>adaptive
-  ?runtime.query(adaptiveSql,[...args.slice(0,3),...args.slice(4)])
-  :runtime.query(current,withZeroLowerBound(args));
+ const upperQuery=async args=>{
+  if(routeCache){
+   const many=await routeCache.many(args[0],args[4],async()=>{
+    const {rows:[row]}=await runtime.query('SELECT commerce.benchmark_ceiling_has_many($1,$2) AS many',[args[0],args[4]]);
+    return row.many;
+   });
+   return many?runtime.query(list,args):runtime.query(current,withZeroLowerBound(args));
+  }
+  return adaptive?runtime.query(adaptiveSql,[...args.slice(0,3),...args.slice(4)]):runtime.query(current,withZeroLowerBound(args));
+ };
  const dedicated=application({query:(sql,args)=>{
   if(installed&&upperOnly&&route==='prefilter'&&sql===list&&args[3]===null&&args[4]!==null)
    return upperQuery(args);
@@ -82,13 +96,14 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
    await admin.query("UPDATE commerce.offers SET search_title='کتری مرز آزمون' WHERE slug='own-4'");
   }else await admin.query("UPDATE commerce.skus SET cash_irr=2000000 WHERE active");
   await admin.query('ANALYZE commerce.skus');
+  routeCache?.clear();
   if(adaptive){
    const {rows:[routing]}=await admin.query(`SELECT commerce.benchmark_ceiling_has_many('benchmark-shop',800000) AS low,
     commerce.benchmark_ceiling_has_many('benchmark-shop',2100000) AS high,
     commerce.benchmark_ceiling_has_many('unknown-store',2100000) AS unknown`);
    assert.deepEqual(routing,{low:false,high:true,unknown:false});
    console.log(JSON.stringify({distribution,ceilingRouting:routing}));
-   if(process.env.COMMERCE_LOAD_CEILING_ROUTING_ONLY==='1'){
+   if(routingOnly){
     const c=await admin.connect(), key='benchmark-shop', cap=800000;
     const branch=async client=>(await client.query('SELECT commerce.benchmark_ceiling_has_many($1,$2) AS many',[key,cap])).rows[0].many;
     const expected=async client=>(await client.query(list,[key,'کتری','low',null,cap,1,'home'])).rows;
@@ -116,8 +131,24 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
     const {rows:[privileges]}=await admin.query(`SELECT
      has_function_privilege('commerce_runtime','commerce.benchmark_ceiling_has_many(text,bigint)','EXECUTE') AS probe,
      has_function_privilege('commerce_runtime','commerce.benchmark_adaptive_ceiling(text,text,text,bigint,integer,text)','EXECUTE') AS listing`);
-    assert.deepEqual(privileges,{probe:false,listing:true});
-    return {ceilingRoutingRollback:true,scopedProbe:true,outsideSnapshotUnchanged:true};
+    assert.deepEqual(privileges,{probe:keepRoute,listing:true});
+    if(routeCache){
+     const args=[key,'مرز آزمون','low',null,cap,1,'home'];
+     assert.deepEqual((await upperQuery(args)).rows,[]);
+     const oldHint=routeCache.stats().probes;
+     const moved=await admin.query(`UPDATE commerce.skus SET cash_irr=700000 WHERE id IN (
+       SELECT k.id FROM commerce.skus k JOIN commerce.offers o ON o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
+       JOIN commerce.stores s ON s.id=k.store_id AND s.tenant_id=k.tenant_id
+       WHERE s.slug=$1 AND k.active AND k.cash_irr>$2 AND o.state='published' LIMIT 1600)`,[key,cap]);
+     assert.equal(moved.rowCount,1600);
+     await admin.query("UPDATE commerce.skus SET cash_irr=600000 WHERE code='own-4'");
+     assert.equal(await branch(admin),true);
+     const fresh=(await upperQuery(args)).rows;
+     assert.deepEqual(fresh,(await runtime.query(list,args)).rows);
+     assert.deepEqual(fresh.map(x=>[x.slug,x.cash_irr]),[['own-4','600000']]);
+     assert.equal(routeCache.stats().probes,oldHint);
+    }
+    return {ceilingRoutingRollback:true,scopedProbe:!keepRoute,outsideSnapshotUnchanged:true,committedPriceWithOldHint:keepRoute};
    }
   }
   if(process.env.COMMERCE_LOAD_SELECTIVE_RANGE_PLAN==='1'){
@@ -181,6 +212,8 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
    if(!installed)await admin.query(sql);
    assert.deepEqual(await getAttrs(),privileges);
    assert.deepEqual(await rows(installed&&name==='prefilter'?current:list),expected);
+   // Each measured arm starts with an empty hint cache, including both candidate repetitions.
+   routeCache?.clear();
    for(const [shape,dest] of scenarios){
     const served=[];
     let rejected=0,timeouts=0;
@@ -223,6 +256,6 @@ export async function compareSelectiveRange({admin,runtime,url,concurrency,round
    }
   }
  }
- return {selectiveRangeComparison:results,matchingSqlCasesPerDistribution:inputs.length,concurrency,materialized,installed,upperOnly,adaptive};
+ return {selectiveRangeComparison:results,matchingSqlCasesPerDistribution:inputs.length,concurrency,materialized,installed,upperOnly,adaptive,routeCache:routeCache?.stats()??null};
  }finally{if(dedicated.listening)await new Promise(resolve=>dedicated.close(resolve));}
 }
