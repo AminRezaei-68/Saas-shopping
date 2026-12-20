@@ -194,6 +194,38 @@ try{
    p50Ms:Number(samples[Math.ceil(samples.length*.5)-1].toFixed(1)),p95Ms:Number(samples[Math.ceil(samples.length*.95)-1].toFixed(1)),
    maxMs:Number(samples.at(-1).toFixed(1))}));
  }
+ if(process.env.COMMERCE_LOAD_STACKED_MIN==='1'){
+  assert.ok(mixed,'This experiment requires multiple variants');
+  measuring=false;
+  const cases=[['کتری','low',1000000,3000000,1,'home'],['کتری','high',null,null,2,null],
+   ['','recent',null,null,1,null],['کتری','recent',null,900000,1,'home'],['چراغ','low',null,null,3,'electronics']];
+  const readCases=()=>Promise.all(cases.map(args=>runtime.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)',
+   ['benchmark-shop',...args]).then(x=>x.rows)));
+  const prior=await readCases();
+  const migration=await readFile(new URL('../db/048_public_catalog_category_index.sql',import.meta.url),'utf8');
+  const normal=migration.slice(migration.indexOf('CREATE OR REPLACE FUNCTION'),migration.lastIndexOf('COMMIT;'));
+  const original=`  SELECT o.id,o.slug,o.title,o.description,o.created_at,min(k.cash_irr) AS price
+  FROM candidates o JOIN commerce.skus k ON k.tenant_id=o.tenant_id AND k.store_id=o.store_id AND k.offer_id=o.id
+  GROUP BY o.id,o.slug,o.title,o.description,o.created_at`;
+  assert.ok(normal.includes(original));
+  const alternative=`  SELECT o.id,o.slug,o.title,o.description,o.created_at,k.price
+  FROM candidates o JOIN LATERAL (
+   SELECT v.cash_irr AS price FROM commerce.skus v
+   WHERE v.tenant_id=o.tenant_id AND v.store_id=o.store_id AND v.offer_id=o.id AND v.active
+   ORDER BY v.cash_irr LIMIT 1
+  ) k ON true`;
+  await admin.query('CREATE INDEX benchmark_stacked_variant_price ON commerce.skus(tenant_id,store_id,offer_id,cash_irr) WHERE active;'
+   +normal.replace(original,alternative));
+  await admin.query('ANALYZE commerce.skus');
+  assert.deepEqual(await readCases(),prior);
+  await search();
+  const samples=[];
+  for(let wave=0;wave<rounds;wave++)samples.push(...await Promise.all(Array.from({length:concurrency},()=>search())));
+  samples.sort((a,b)=>a-b);assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify({candidate:'category_with_indexed_active_price',matchingCases:cases.length,measuredRequests:samples.length,errors:0,
+   p50Ms:Number(samples[Math.ceil(samples.length*.5)-1].toFixed(1)),p95Ms:Number(samples[Math.ceil(samples.length*.95)-1].toFixed(1)),
+   maxMs:Number(samples.at(-1).toFixed(1))}));
+ }
  if(process.env.COMMERCE_LOAD_POOL_COMPARE==='1'){
   const shape=[];
   for(const max of [5,8,10,5]){
