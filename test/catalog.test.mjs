@@ -82,6 +82,13 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await page.getByRole('button',{name:'ذخیرهٔ پیش‌نویس',exact:true}).click();
    await page.getByText('کالا به صورت پیش‌نویس ذخیره شد.').waitFor();
    await page.getByText('کتری مرورگر • پیش‌نویس • لوازم برقی آشپزخانه').waitFor();
+   await page.getByText('ثبت گروهی کالا با CSV',{exact:true}).click();
+   await page.locator('#importFile').setInputFiles({name:'category.csv',mimeType:'text/csv',buffer:Buffer.from('slug,title,description,sku,variant,cash_irr,category_slug\nbrowser-csv,کتری گروهی,,B-CSV,عادی,1200,kitchen-appliances')});
+   await page.getByRole('button',{name:'پیش‌نمایش فایل',exact:true}).click();
+   await page.locator('#importRows').getByText(/کتری گروهی.*لوازم برقی آشپزخانه/).waitFor();
+   await page.locator('#applyImport').click();
+   await page.getByText('کتری گروهی • پیش‌نویس • لوازم برقی آشپزخانه').waitFor();
+
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.getByRole('link',{name:'مشاهدهٔ ویترین عمومی فروشگاه'}).click();
    await page.getByRole('heading',{name:'فروشگاه آزمایش',exact:true}).waitFor();
@@ -115,7 +122,7 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const rr=await r(reportPath,'GET',cookie);
  assert.equal(rr.status,200);
  const report=await rr.json();
- assert.deepEqual(report.inventory,{sku_count:process.env.COMMERCE_BROWSER_TEST==='1'?'2':'1',on_hand:'1',reserved:'1',available:'0',catalog_valuation_irr:'17000005'});
+ assert.deepEqual(report.inventory,{sku_count:process.env.COMMERCE_BROWSER_TEST==='1'?'3':'1',on_hand:'1',reserved:'1',available:'0',catalog_valuation_irr:'17000005'});
  assert.deepEqual(report.drafts,{created:'2',open:'1',expired:'1'});
  assert.equal(report.daily.length,7);
  assert.equal(report.daily.reduce((sum,z)=>sum+Number(z.reservations),0),2);
@@ -136,6 +143,17 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  assert.equal((await r('/assets/catalog-template.csv')).headers.get('Content-Type'),'text/csv; charset=utf-8');
  const bad=await r(imp,'POST',cookie,{csv:hdr+'\nimport-bad,نمونه,,BAD-01,عادی,1.4'});
  assert.equal((await bad.json()).batch,null);
+ const categoryHdr=hdr+',category_slug';
+ const mixed=await r(imp,'POST',cookie,{csv:categoryHdr+'\ncat-good,نمونه,,CAT-1,عادی,1000,kitchen-appliances\ncat-bad,نمونه,,CAT-2,عادی,2000,unknown-category'});
+ assert.equal(mixed.status,200);
+ const rejected=await mixed.json();
+ assert.equal(rejected.batch,null);assert.deepEqual(rejected.errors,[{row:3,code:'category_invalid'}]);
+ assert.equal((await admin.query("SELECT id FROM commerce.offers WHERE slug='cat-good'")).rowCount,0);
+ const accepted=await r(imp,'POST',cookie,{csv:categoryHdr+'\ncat-good,نمونه,,CAT-1,عادی,1000,kitchen-appliances'});
+ assert.equal(accepted.status,201);
+ const staged=await accepted.json();assert.equal(staged.items[0].categoryLabel,'لوازم برقی آشپزخانه');
+ assert.equal((await r(imp+'/'+staged.batch+'/apply','POST',cookie,{})).status,201);
+ assert.equal((await admin.query("SELECT c.slug FROM commerce.offers o JOIN commerce.categories c ON c.id=o.category_id WHERE o.slug='cat-good'")).rows[0].slug,'kitchen-appliances');
  const pending=await r(imp,'POST',cookie,{csv:hdr+'\nimport-ok,نمونه,,GOOD-01,عادی,1500'});
  assert.equal(pending.status,201);const {batch}=await pending.json();
  assert.equal((await admin.query("SELECT id FROM commerce.offers WHERE slug='import-ok'")).rowCount,0);

@@ -14,3 +14,10 @@ test('CSV preview detects row validation and duplicates before any write',()=>{
  assert.equal(x.total,3);assert.equal(x.valid.length,1);
  assert.deepEqual(x.errors,[{row:3,code:'duplicate_in_file'},{row:4,code:'invalid_fields'}]);
 });
+test('category CSV accepts seven columns and preserves physical line numbers',()=>{
+ const value=header+',category_slug\r\nnew-one,"عنوان\r\nنمونه",,A-1,عادی,1000,kitchen-appliances\r\n\r\nnew-two,نمونه,,A-2,عادی,1000,invalid category';
+ const p=previewRows(value);
+ assert.equal(p.valid[0].categorySlug,'kitchen-appliances');
+ assert.deepEqual(p.rowNumbers,[2]);
+ assert.deepEqual(p.errors,[{row:5,code:'category_invalid'}]);
+});

@@ -278,9 +278,9 @@ onForm('importForm',async()=>{
  const base='/api/tenants/'+shop.tenant+'/stores/'+shop.id+'/catalog-imports';
  const result=await request(base,'POST',{csv:await source.text()});
  if(selected?.id!==shop.id)return;
- const errors={invalid_fields:'فیلدهای کالا معتبر نیستند.',duplicate_in_file:'کد کالا یا نشانی در فایل تکراری است.',column_count:'تعداد ستون‌های ردیف درست نیست.'};
+ const errors={category_invalid:'کد دستهٔ مرکزی معتبر نیست.',invalid_fields:'فیلدهای کالا معتبر نیستند.',duplicate_in_file:'کد کالا یا نشانی در فایل تکراری است.',column_count:'تعداد ستون‌های ردیف درست نیست.'};
  by('importResult').textContent=result.errors.length?'فایل ثبت نشد. ردیف‌های خطا را اصلاح کن.':('پیش‌نمایش '+result.total+' کالا؛ هیچ کالایی هنوز ثبت نشده است.');
- list(by('importRows'),result.errors.length?result.errors:result.items,result.errors.length?(x=>'ردیف '+x.row+': '+(errors[x.code]??x.code)):(x=>x.title+' • '+x.sku));
+ list(by('importRows'),result.errors.length?result.errors:result.items,result.errors.length?(x=>'ردیف '+x.row+': '+(errors[x.code]??x.code)):(x=>x.title+' • '+x.sku+(x.categoryLabel?' • '+x.categoryLabel:'')));
  if(result.batch){candidate={base,batch:result.batch,shopId:shop.id};by('applyImport').hidden=false;}
 });
 by('applyImport').addEventListener('click',async e=>{
