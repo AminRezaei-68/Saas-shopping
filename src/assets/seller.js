@@ -35,7 +35,7 @@ async function loadBilling(chosen){
  }
 }
 async function loadOffers(){
- const view=++viewCounter;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
+ const view=++viewCounter;by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  by('billing').hidden=true;for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();by('newOffer').hidden=!selected;by('importBox').hidden=!selected;clearImport();
  if(!selected){by('dashboard').hidden=true;return;}
@@ -46,11 +46,12 @@ async function loadOffers(){
  if(chosen.published){const a=document.createElement('a');a.textContent='مشاهدهٔ ویترین عمومی فروشگاه';a.href='/shop/'+encodeURIComponent(chosen.slug);goTo.append(a);}
  else goTo.textContent='ویترین این فروشگاه هنوز منتشر نشده است.';
  const prefix='/api/tenants/'+chosen.tenant+'/stores/'+chosen.id;
+ const shipping=loadShipping(prefix,view);
  const localOrders=loadLocalOrders(prefix,view);
  const support=loadSupport(prefix,view);
  const returns=loadReturns(prefix,view);
  const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
- const [offers,stats,choices]=await Promise.all([request(prefix+'/offers'),report,categories,billing,theme,localOrders,support,returns]);
+ const [offers,stats,choices]=await Promise.all([request(prefix+'/offers'),report,categories,billing,theme,localOrders,support,returns,shipping]);
  if(view!==viewCounter||selected?.id!==chosen.id)return;
  renderOffers(offers,prefix,choices);
  by('dashboard').hidden=!stats;
@@ -84,6 +85,57 @@ async function loadCategories(view){
   for(const x of rows)field.append(new Option((labels.has(x.parent_slug)?labels.get(x.parent_slug)+' / ':'')+x.label,x.slug));
   return [...field.options].map(x=>[x.text,x.value]);
  }catch(e){if(view===viewCounter)show('فهرست دسته‌ها فعلاً در دسترس نیست.');}
+}
+async function loadShipping(prefix,view){
+ const path=prefix+'/local-shipping', box=by('shippingBox'), rows=by('shippingRows'), message=by('shippingAdminStatus');
+ try{
+  const settings=await request(path);
+  if(view!==viewCounter||by('workspace').hidden)return;
+  rows.replaceChildren();message.textContent='';
+  const names={pickup:'تحویل حضوری',seller_delivery:'ارسال توسط فروشگاه'};
+  const n=new Intl.NumberFormat('fa-IR');
+  const amount=value=>{
+   const r=BigInt(value);
+   return n.format(r/10n)+(r%10n?'٫'+n.format(r%10n):'');
+  };
+  for(const entry of settings){
+   let current=entry;
+   const form=document.createElement('form'), field=document.createElement('fieldset'), legend=document.createElement('legend');
+   legend.textContent=names[entry.method];
+   const toggle=document.createElement('input'), toggleLabel=document.createElement('label');
+   toggle.type='checkbox';toggle.checked=entry.enabled;toggleLabel.append(toggle,' نمایش در سبد خرید');
+   const fee=document.createElement('input'), feeLabel=document.createElement('label');
+   fee.type='text';fee.inputMode='decimal';fee.maxLength=28;
+   fee.value=entry.cashIrr===null?'':amount(entry.cashIrr);
+   feeLabel.textContent='هزینهٔ ارسال (تومان)';feeLabel.append(fee);
+   const button=document.createElement('button');button.type='submit';button.textContent='ذخیرهٔ '+names[entry.method];
+   const note=document.createElement('p');note.setAttribute('role','status');
+   const reload=document.createElement('button');reload.type='button';reload.hidden=true;reload.textContent='بارگیری دوبارهٔ تنظیمات';
+   reload.addEventListener('click',()=>void loadShipping(prefix,view));
+   field.append(legend,toggleLabel);
+   if(entry.method==='seller_delivery')field.append(feeLabel);
+   else{const free=document.createElement('p');free.textContent='تحویل حضوری رایگان است.';field.append(free);}
+   field.append(button,reload,note);form.append(field);rows.append(form);
+   form.addEventListener('submit',async e=>{
+    e.preventDefault();note.textContent='';
+    let cashIrr='0';
+    if(entry.method==='seller_delivery'){
+     const normalized=fee.value.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'').replace('٫','.');
+     if(!normalized&&!toggle.checked){cashIrr=current.cashIrr??'0';}
+     else if(!/^\d{1,17}(?:\.\d)?$/.test(normalized)){note.textContent='هزینه را به تومان، حداکثر با یک رقم اعشار وارد کنید.';return;}
+     else{const [whole,decimal='0']=normalized.split('.');cashIrr=String(BigInt(whole)*10n+BigInt(decimal));}
+    }
+    field.disabled=true;reload.hidden=true;
+    try{
+     const saved=await request(path+'/'+entry.method,'POST',{enabled:toggle.checked,cashIrr,expected:current.revision});
+     current=saved;if(view!==viewCounter)return;
+     fee.value=amount(saved.cashIrr);note.textContent=saved.enabled?'ذخیره شد؛ در سبد خرید دیده می‌شود.':'ذخیره شد؛ در سبد خرید دیده نمی‌شود.';
+    }catch(e){if(view===viewCounter){note.textContent=e.message;reload.hidden=e.status!==409;}}
+    finally{field.disabled=false;}
+   });
+  }
+  box.hidden=false;
+ }catch(e){if(e.status!==404&&view===viewCounter){box.hidden=false;rows.replaceChildren();message.textContent='تنظیمات تحویل فعلاً در دسترس نیست.';}}
 }
 async function loadReturns(prefix,view){
  const path=prefix+'/local-returns';
