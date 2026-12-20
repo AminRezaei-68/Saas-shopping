@@ -8,7 +8,7 @@ import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, ve
 import { activeAgreement, applications, apply, OnboardingError } from './onboarding.mjs';
 
 import { exportCatalog } from './catalog-export.mjs';
-import { css,themeCss,catalogCss,receiptCss,catalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,addDraftVariant,activateDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
+import { css,themeCss,catalogCss,receiptCss,shoppingCss,catalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,addDraftVariant,activateDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
 
 import { adjust, stockHistory, InventoryError } from './inventory.mjs';
 
@@ -89,7 +89,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     return res.end(raw);
    }
    if(req.method==='GET' && path==='/assets/store.css'){
-    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(css+themeCss+catalogCss+receiptCss);
+    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(css+themeCss+catalogCss+receiptCss+shoppingCss);
    }
    const picture=/^\/shop\/([^/]+)\/products\/([^/]+)\/media\/([^/]+)$/.exec(path);
    if(req.method==='GET' && picture && mediaRoot){
@@ -98,11 +98,11 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     res.writeHead(200,{'Content-Type':'image/webp','Content-Length':raw.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
     return res.end(raw);
    }
-   const shop=/^\/shop\/([^/]+)(?:\/products\/([^/]+)|\/(checkout))?$/.exec(path);
+   const shop=/^\/shop\/([^/]+)(?:\/products\/([^/]+)|\/(cart|checkout|orders))?$/.exec(path);
    if(req.method==='GET' && shop){
     if(!slugOk(shop[1])||(shop[2]&&!slugOk(shop[2])))stop(404,'missing');
     const filters=shop[2]||shop[3]?undefined:catalogFilters(url.searchParams);
-    const page=await storefront(pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot),Boolean(shop[3]));
+    const page=await storefront(pool,shop[1],shop[2],filters,localCheckout,Boolean(mediaRoot),shop[3]??null);
     if(!page)stop(404,'missing');
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(page);

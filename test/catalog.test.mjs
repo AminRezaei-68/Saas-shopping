@@ -229,9 +229,15 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
   try{
-   const page=await browser.newPage({viewport:{width:390,height:844}});
+   const page=await browser.newPage({viewport:{width:1280,height:900}});
    await page.goto(origin+'/shop/test-catalog/products/tea-maker');
-   await page.getByRole('button',{name:'افزودن / تغییر تعداد در سبد',exact:true}).click();
+   await page.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).click();
+   await page.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
+   const [itemsCard,summaryCard]=await Promise.all([page.locator('.buy-layout .buy-card').first().boundingBox(),page.locator('.buy-summary').boundingBox()]);
+   assert.equal(itemsCard.y,summaryCard.y);
+   assert.ok(itemsCard.x>summaryCard.x);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+
    await page.getByRole('button',{name:'پرداخت',exact:true}).click();
    await page.getByText('هیچ پرداختی انجام نشده است.',{exact:false}).waitFor();
   }finally{await browser.close();}
