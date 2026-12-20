@@ -26,9 +26,11 @@ const runtimeLimit=split?reserveConnections:5,readLimit=split?5-reserveConnectio
 const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:runtimeLimit,application_name:'checkout-fixture-runtime'});
 const reader=split?new pg.Pool({user:'commerce_runtime',max:readLimit}):null;
 const allowedRead=new Set(['public_store','public_shop_categories','public_catalog_page']);
-let broadReads=0;
+let broadReads=0,narrowReads=0;
 function noteBroadRead(sql){
- if(typeof sql==='string'&&sql.includes('commerce.public_catalog_broad_low_price('))broadReads++;
+ if(typeof sql!=='string')return;
+ if(sql.includes('commerce.public_catalog_broad_low_price('))broadReads++;
+ if(sql.includes('commerce.public_catalog_narrow_low_price('))narrowReads++;
 }
 const routed={query:async(sql,args)=>{
  const name=typeof sql==='string'?sql.match(/commerce[.]([a-z_]+)\(/)?.[1]:null;
@@ -45,7 +47,7 @@ const routed={query:async(sql,args)=>{
  }
 },connect:async()=>{
  const client=await runtime.connect();
- if(!broadPricePreview)return client;
+ if(!broadPricePreview&&!narrowPricePreview)return client;
  return {processID:client.processID,query:(...args)=>{noteBroadRead(args[0]);return client.query(...args);},
   release:(...args)=>client.release(...args)};
 }};
@@ -66,8 +68,11 @@ const cancelListingQuery=control?async pid=>{
  if(row.cancelled)cancellationSignals++;
 }:null;
 const broadPricePreview=process.env.COMMERCE_CHECKOUT_BROAD_RANGE==='1';
-assert.ok(!broadPricePreview||searchPressure&&listingAdmission&&!split);
-const server=application(split||instrument||broadPricePreview?routed:runtime,{localCheckout:true,listingAdmission,cancelListingQuery,reuseListingClient,broadPricePreview});
+const narrowPricePreview=process.env.COMMERCE_CHECKOUT_NARROW_RANGE==='1';
+assert.ok(!(broadPricePreview||narrowPricePreview)||searchPressure&&listingAdmission&&!split);
+assert.ok(!broadPricePreview||!narrowPricePreview);
+const server=application(split||instrument||broadPricePreview||narrowPricePreview?routed:runtime,
+ {localCheckout:true,listingAdmission,cancelListingQuery,reuseListingClient,broadPricePreview,narrowPricePreview});
 const [tenant,store,offer,sku]=Array.from({length:4},()=>randomUUID());
 const concurrency=25,stock=12;
 const stagger=process.env.COMMERCE_CHECKOUT_STAGGER==='1';
@@ -134,7 +139,7 @@ try{
   const data=await res.json();
   return {target,guest,key,status:res.status,data,ms:performance.now()-started};
  }
- const searchPath='/shop/read-pressure?'+new URLSearchParams({q:'کتری',cat:'home',sort:'low',min:'100000',max:'300000'});
+ const searchPath='/shop/read-pressure?'+new URLSearchParams({q:'کتری',cat:'home',sort:'low',min:narrowPricePreview?'199000':'100000',max:narrowPricePreview?'201000':'300000'});
  let activeSearch=0;
  async function search(signal=AbortSignal.timeout(7000)){
   activeSearch++;
@@ -273,6 +278,7 @@ try{
  else assert.ok(responses.length>=searchWorkers&&responses.length<=searchWorkers*8&&temporaryRejections>0);
  if(!listingAdmission)assert.equal(temporaryRejections,0);
  assert.ok(!broadPricePreview||broadReads>=readsMs.length);
+ assert.ok(!narrowPricePreview||narrowReads>=readsMs.length);
  assert.equal(reserveStats.length,instrument?writeCount:0);
  const timings=attempts.map(x=>x.ms);
  const reservationWaves=Array.from({length:searchOnly?0:stagger?5:1},(_,wave)=>{
@@ -282,7 +288,7 @@ try{
    activeSearchAtSubmit:Math.min(...selected.map(x=>x.cooperativeReads)),maxMs:percentile(selected.map(x=>x.ms),1)};
  });
  console.log(JSON.stringify({concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
-  orders:0,paymentEnabled:false,searchPressure,broadPricePreview,broadReads,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
+  orders:0,paymentEnabled:false,searchPressure,broadPricePreview,broadReads,narrowPricePreview,narrowReads,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
   searchWorkers:searchPressure?searchWorkers:0,readerOffers:searchPressure?readerOffers:0,searches:responses.length,temporaryRejections,searchRecovered,searchP95Ms:readsMs.length?percentile(readsMs,.95):null,

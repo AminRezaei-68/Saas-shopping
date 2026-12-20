@@ -255,7 +255,7 @@ function catalogNav(key,f,more){
   '<span>صفحهٔ '+fmt.format(f.page)+'</span>'+
   (more&&f.page<250?'<a rel="next" href="'+href(f.page+1)+'">صفحهٔ بعد</a>':'')+'</nav>';
 }
-export async function storefront(pool,key,product,filters=catalogFilters(new URLSearchParams()),localCheckout=false,media=false,stage=null,broadPricePreview=false){
+export async function storefront(pool,key,product,filters=catalogFilters(new URLSearchParams()),localCheckout=false,media=false,stage=null,broadPricePreview=false,narrowPricePreview=false){
  const store=(await pool.query(`SELECT s.slug,s.label,t.preset,t.headline
   FROM commerce.public_store($1) s
   LEFT JOIN LATERAL commerce.public_store_theme(s.slug) t ON true`,[key])).rows[0];
@@ -290,9 +290,12 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
    :pool.query('SELECT * FROM commerce.public_catalog_recent_page($1,$2)',[key,f.page]))
    :f.min!==null&&f.min===f.max?pool.query('SELECT * FROM commerce.public_catalog_exact_price($1,$2,$3,$4,$5)',[key,searchText(f.q),f.min,f.page,f.category])
    :pool.query(f.min!==null&&f.max!==null
-    ?(broadPricePreview&&useBroadLowPrice(f.sort,f.min,f.max,f.page)
-     ?'SELECT * FROM commerce.public_catalog_broad_low_price($1,$2,$3,$4,$5,$6,$7)'
-     :'SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)')
+    ?((broadPricePreview||narrowPricePreview)&&useBroadLowPrice(f.sort,f.min,f.max,f.page)
+     ?(broadPricePreview?'SELECT * FROM commerce.public_catalog_broad_low_price($1,$2,$3,$4,$5,$6,$7)'
+      :'SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)')
+     :narrowPricePreview&&f.sort==='low'&&f.page<=2&&f.q
+      ?'SELECT * FROM commerce.public_catalog_narrow_low_price($1,$2,$3,$4,$5,$6,$7)'
+      :'SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)')
     :'SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)',[key,searchText(f.q),f.sort,f.min,f.max,f.page,f.category])
  ]);
  const cats=categoryResult.rows;
