@@ -101,6 +101,11 @@ try{
   }finally{connection.release(true);}
  }
 
+ if(process.env.COMMERCE_LOAD_COMPONENTS==='1'){
+  assert.ok(scale&&mixed);
+  const {inspectCatalogComponents}=await import('./catalog-components.mjs');
+  console.log(JSON.stringify({offersPerStore,components:await inspectCatalogComponents(admin)}));
+ }
  const before=await counts();
  server.listen(0,'127.0.0.1');await once(server,'listening');
  const url='http://127.0.0.1:'+server.address().port+'/shop/benchmark-shop?'+new URLSearchParams({q:'کتری',sort:'low',min:'100000',max:'300000',...(searchCategory?{cat:searchCategory}:{})});
