@@ -2,7 +2,7 @@
 const by=(id)=>document.getElementById(id);
 const show=(message)=>{by('status').textContent=message??'';};
 let selected=undefined, agreement=undefined, shops=[], candidate=null, themeState=null, viewCounter=0;
-let needsCorrection=null,returnMetricsRevision=0;
+let needsCorrection=null,returnMetricsRevision=0,previewRevision=0;
 const stockIntents=new Map();
 const label={draft:'پیش‌نویس',published:'منتشرشده',archived:'بایگانی',submitted:'در صف بازبینی',needs_changes:'نیاز به اصلاح',approved:'تأییدشده',rejected:'ردشده'};
 async function request(path,method='GET',value,headers={}){
@@ -33,6 +33,39 @@ async function loadBilling(chosen){
   by('billingState').textContent='وضعیت اشتراک در دسترس نیست.';
   by('billing').hidden=false;
  }
+}
+const parseToman=value=>{
+   const normalized=value.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'').replace('٫','.');
+   if(!/^\d{1,17}(?:\.\d)?$/.test(normalized))return null;
+   const [whole,decimal='0']=normalized.split('.');
+   return String(BigInt(whole)*10n+BigInt(decimal));
+  };
+function configureInstallmentPreview(prefix,view){
+ const box=by('installmentPreview'),form=by('installmentPreviewForm'),status=by('installmentPreviewStatus'),rows=by('installmentPreviewRows');
+ const current=()=>view===viewCounter&&!by('workspace').hidden;
+ const money=new Intl.NumberFormat('fa-IR');
+ const toman=value=>{const n=BigInt(value);return money.format(n/10n)+(n%10n?'٫'+money.format(n%10n):'')+' تومان';};
+ const faDigits=text=>String(text).replace(/[0-9]/g,x=>'۰۱۲۳۴۵۶۷۸۹'[x]);
+ form.oninput=()=>{status.textContent='';rows.replaceChildren();};
+ form.onsubmit=async e=>{
+  e.preventDefault();if(!current())return;
+  const button=form.querySelector('button');if(button.disabled)return;
+  status.textContent='';rows.replaceChildren();
+  const data=new FormData(form),cashIrr=parseToman(data.get('cash')),totalIrr=parseToman(data.get('total')),downIrr=parseToman(data.get('down'));
+  const countText=data.get('count').trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632)));
+  if(!cashIrr||!totalIrr||!downIrr||!/^\d{1,2}$/.test(countText)){status.textContent='مبلغ‌ها را به تومان و تعداد را به‌صورت عدد وارد کنید.';return;}
+  const revision=++previewRevision;for(const x of form.elements)x.disabled=true;
+  try{
+   const x=await request(prefix+'/installment-preview','POST',{cashIrr,totalIrr,downIrr,count:Number(countText)});
+   if(!current()||revision!==previewRevision)return;
+   if(x.simulation!==true||x.contractCreated!==false||x.moneyReceived!==false||!Array.isArray(x.lines))throw new Error('برآورد معتبر نرسید.');
+   const date=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'medium'});
+   status.textContent='برآورد از '+date.format(new Date(x.referenceAt))+' • پیش‌پرداخت: '+toman(x.downIrr)+' • کل پرداخت: '+toman(x.totalIrr)+' • تفاوت با خرید نقدی: '+toman(x.financingDifferenceIrr);
+   list(rows,x.lines,line=>'قسط '+money.format(line.sequence)+' • '+toman(line.unitsIrr)+' • سررسید '+faDigits(line.jalali.replaceAll('-','/')));
+  }catch(e){if(current()&&revision===previewRevision)status.textContent=e.message;}
+  finally{if(current()&&revision===previewRevision)for(const x of form.elements)x.disabled=false;}
+ };
+ box.hidden=false;
 }
 async function loadPaymentExercises(prefix,view){
  const box=by('paymentExerciseHistory'),status=by('paymentExerciseStatus'),rows=by('paymentExerciseRows');
@@ -125,6 +158,7 @@ async function loadPaymentReadiness(prefix,view){
    'فعال‌سازی پرداخت واقعی در این نسخه امکان‌پذیر نیست.'
   ],x=>x);
   checks.hidden=false;box.hidden=false;
+  configureInstallmentPreview(prefix,view);
   if(local.checkoutEnabled)await Promise.all([loadPaymentExercises(prefix,view),loadPaymentRunner(prefix,view)]);
  }catch(e){
   if(e.status===401||e.status===404||view!==viewCounter||by('workspace').hidden)return;
@@ -134,6 +168,10 @@ async function loadPaymentReadiness(prefix,view){
 }
 async function loadOffers(){
  const view=++viewCounter, returnRevision=++returnMetricsRevision;
+ ++previewRevision;by('installmentPreview').hidden=true;by('installmentPreview').open=false;
+ const installment=by('installmentPreviewForm');installment.onsubmit=null;installment.reset();
+ for(const x of installment.elements)x.disabled=false;
+ by('installmentPreviewStatus').textContent='';by('installmentPreviewRows').replaceChildren();
  by('paymentReadiness').hidden=true;by('paymentReadiness').open=false;by('paymentChecks').hidden=true;
  by('paymentHeadline').textContent='';by('paymentLocalChecks').replaceChildren();by('paymentLiveChecks').replaceChildren();
  by('paymentExerciseHistory').hidden=true;by('paymentExerciseRows').replaceChildren();by('paymentExerciseStatus').textContent='';
@@ -205,12 +243,6 @@ async function loadShipping(prefix,view){
   const amount=value=>{
    const r=BigInt(value);
    return n.format(r/10n)+(r%10n?'٫'+n.format(r%10n):'');
-  };
-  const parseToman=value=>{
-   const normalized=value.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'').replace('٫','.');
-   if(!/^\d{1,17}(?:\.\d)?$/.test(normalized))return null;
-   const [whole,decimal='0']=normalized.split('.');
-   return String(BigInt(whole)*10n+BigInt(decimal));
   };
   for(const entry of settings){
    let current=entry;

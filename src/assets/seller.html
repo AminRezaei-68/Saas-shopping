@@ -61,6 +61,17 @@
 </div>
 </section>
 </div></details>
+<details id="installmentPreview" hidden><summary>برآورد آزمایشی اقساط</summary>
+<p>فقط برای برآورد مبلغ و سررسید ماهانه از امروز است. قرارداد، اعتبار یا پرداختی ثبت نمی‌شود.</p>
+<form id="installmentPreviewForm">
+<label for="installmentCash">مبلغ خرید نقدی فرضی (تومان)</label><input id="installmentCash" name="cash" inputmode="decimal" maxlength="28" required>
+<label for="installmentTotal">مبلغ کل اقساط با پیش‌پرداخت (تومان)</label><input id="installmentTotal" name="total" inputmode="decimal" maxlength="28" required>
+<label for="installmentDown">پیش‌پرداخت (تومان)</label><input id="installmentDown" name="down" inputmode="decimal" maxlength="28" value="۰" required>
+<label for="installmentCount">تعداد اقساط ماهانه</label><input id="installmentCount" name="count" inputmode="numeric" maxlength="2" value="۳" required>
+<button type="submit">محاسبهٔ آزمایشی</button>
+</form>
+<p id="installmentPreviewStatus" role="status"></p><ul id="installmentPreviewRows"></ul>
+</details>
 <details id="shippingBox" hidden><summary>تنظیم روش‌های تحویل</summary>
 <p>این تنظیم فقط برای سفارش‌های آزمایشی بعدی است. تعرفهٔ سفارش قبلی تغییر نمی‌کند.</p>
 <div id="shippingRows"></div><p id="shippingAdminStatus" role="status"></p></details>

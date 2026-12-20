@@ -59,6 +59,26 @@ test('seller payment readiness is store scoped, read-only and never reports live
  assert.equal(alternate.livePaymentsEnabled,false);
  const post=await fetch(addr+path(),{method:'POST',headers:{Origin:addr,Cookie,'Content-Type':'application/json'},body:'{}'});
  assert.equal(post.status,404);
+ await t.test('installment schedule is just an exact store-scoped preview, not a financial record',async()=>{
+  const send=(cookie,payload,pathTenant=tenant,pathStore=store)=>fetch(addr+'/api/tenants/'+pathTenant+'/stores/'+pathStore+'/installment-preview',{
+   method:'POST',headers:{Origin:addr,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(payload)
+  });
+  const input={cashIrr:'9000',totalIrr:'10000',downIrr:'2000',count:3};
+  assert.equal((await send(null,input)).status,401);
+  assert.equal((await send(salesCookie,input)).status,404);
+  assert.equal((await send(otherCookie,input)).status,404);
+  assert.equal((await send(Cookie,input,other,foreign)).status,404);
+  const approved=await send(managerCookie,input);assert.equal(approved.status,200);
+  const quote=await approved.json();
+  assert.equal(quote.simulation,true);assert.equal(quote.contractCreated,false);assert.equal(quote.moneyReceived,false);
+  assert.deepEqual(quote.lines.map(x=>x.unitsIrr),['2666','2666','2668']);
+  assert.ok(quote.lines.every(x=>x.timeZone==='Asia/Tehran'));
+  assert.equal(quote.financingDifferenceIrr,'1000');
+  for(const payload of [{...input,totalIrr:'2000'},{...input,count:37},{...input,providerUnit:'IRT'}]){
+   assert.equal((await send(Cookie,payload)).status,422);
+  }
+  assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.local_orders WHERE store_id=$1',[store])).rows[0].n,0);
+ });
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch();
@@ -80,6 +100,17 @@ test('seller payment readiness is store scoped, read-only and never reports live
    await panel.getByText('هنوز کالای منتشرشده با گونهٔ فعال ندارد.',{exact:true}).waitFor();
    assert.equal(await panel.getByText('ویترین این فروشگاه منتشر شده است.',{exact:true}).count(),0);
    await panel.getByText('فعال‌سازی پرداخت واقعی در این نسخه امکان‌پذیر نیست.',{exact:true}).waitFor();
+   const estimate=page.locator('#installmentPreview');
+   await estimate.locator('summary').click();
+   await estimate.getByLabel('مبلغ خرید نقدی فرضی (تومان)',{exact:true}).fill('۹۰۰');
+   await estimate.getByLabel('مبلغ کل اقساط با پیش‌پرداخت (تومان)',{exact:true}).fill('۱٬۰۰۰');
+   await estimate.getByLabel('پیش‌پرداخت (تومان)',{exact:true}).fill('۲۰۰');
+   await estimate.getByRole('button',{name:'محاسبهٔ آزمایشی',exact:true}).click();
+   await estimate.locator('#installmentPreviewRows li').filter({hasText:'قسط ۳'}).waitFor();
+   assert.match(await estimate.locator('#installmentPreviewRows li').last().textContent(),/۲۶۶٫۸ تومان/);
+   assert.match(await estimate.locator('#installmentPreviewStatus').textContent(),/تفاوت با خرید نقدی: ۱۰۰ تومان/);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+
   }finally{await browser.close();}
  }
 });
