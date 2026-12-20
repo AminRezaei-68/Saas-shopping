@@ -250,6 +250,25 @@ try{
   assert.deepEqual(await counts(),before);
   console.log(JSON.stringify({poolComparison:shape}));
  }
+ if(process.env.COMMERCE_LOAD_RAMP==='1'){
+  measuring=false;
+  const capacity=[];
+  const up=[1,5,10,15,25],down=[...up].reverse();
+  for(const [direction,levels] of [['up',up],['down',down]]){
+   for(const limit of levels){
+    await search();
+    const samples=[];
+    // Use at least 24 observations per level; do not exceed the fixture's pilot concurrency.
+    const batches=Math.max(4,Math.ceil(24/limit));
+    for(let i=0;i<batches;i++)samples.push(...await Promise.all(Array.from({length:limit},()=>search())));
+    samples.sort((a,b)=>a-b);
+    capacity.push({direction,concurrency:limit,requests:samples.length,errors:0,
+     p95Ms:Number(samples[Math.ceil(samples.length*.95)-1].toFixed(1))});
+   }
+  }
+  assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify({capacity,targetP95Ms:300}));
+ }
  if(profiling){
   const sequential=[];
   for(const [name,args] of [
