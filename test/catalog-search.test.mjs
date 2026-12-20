@@ -52,6 +52,20 @@ test('public price filters and pagination show only published shop offers', {ski
  assert.deepEqual(list(home).sort(),[1,2]);assert.match(home,/لوازم برقی آشپزخانه/);
  assert.doesNotMatch(home,/لوازم جانبی دیجیتال/);
  const combined=await(await fetch(path+'?cat=kitchen-appliances&min=200')).text();assert.deepEqual(list(combined),[2]);
+ await admin.query("UPDATE commerce.offers SET created_at='infinity'::timestamptz WHERE store_id=$1 AND slug IN ('filter-item-1','filter-item-2','filter-item-27')",[one]);
+ await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr,active)
+  SELECT $1,tenant_id,store_id,id,'FILTER-INACTIVE','گونهٔ پنهان',1,false
+  FROM commerce.offers WHERE store_id=$2 AND slug='filter-item-2'`,[randomUUID(),one]);
+ const first=(await pool.query("SELECT * FROM commerce.public_catalog_first_page('filter-shop-a')")).rows;
+ const expected=(await pool.query("SELECT * FROM commerce.public_catalog_page('filter-shop-a','','recent',NULL,NULL,1,NULL)")).rows;
+ assert.deepEqual(first,expected);
+ assert.equal(first.length,25);
+ assert.deepEqual(first.slice(0,2).map(x=>x.slug).sort(),['filter-item-1','filter-item-2']);
+ assert.equal(first.find(x=>x.slug==='filter-item-2').cash_irr,'2005');
+ const firstHtml=await(await fetch(path)).text();
+ assert.deepEqual(list(firstHtml),first.slice(0,24).map(x=>Number(x.slug.slice('filter-item-'.length))));
+ assert.match(firstHtml,/rel="next"/);
+
  assert.deepEqual(list(await(await fetch(path+'?cat=electronics')).text()),[]);
  const hiddenOffer=await fetch(path+'/products/filter-item-27');
  const unknownOffer=await fetch(path+'/products/filter-item-does-not-exist');

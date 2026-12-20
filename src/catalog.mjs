@@ -281,9 +281,11 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
   return item?shell(store,'<nav class="shop-breadcrumb"><a href="/shop/'+esc(key)+'">فروشگاه</a> / کالا</nav><article class="product-detail"><h1>'+esc(item.title)+'</h1><p class="price" id="product-price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p>'+gallery+publicChoices+local+'</article>',localCheckout):null;
  }
  const f=filters;
+ const firstPage=!f.q&&f.sort==='recent'&&f.min===null&&f.max===null&&f.page===1&&f.category===null;
  const [categoryResult,pageResult]=await Promise.all([
   pool.query('SELECT * FROM commerce.public_shop_categories($1)',[key]),
-  f.validationError?{rows:[]}:pool.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)',[key,searchText(f.q),f.sort,f.min,f.max,f.page,f.category])
+  f.validationError?{rows:[]}:firstPage?pool.query('SELECT * FROM commerce.public_catalog_first_page($1)',[key])
+   :pool.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)',[key,searchText(f.q),f.sort,f.min,f.max,f.page,f.category])
  ]);
  const cats=categoryResult.rows;
  const categoryLabels=new Map(cats.map(x=>[x.slug,x.label]));

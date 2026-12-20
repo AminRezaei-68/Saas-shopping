@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
+import { catalogAdmission } from '../src/catalog-admission.mjs';
 
 assert.equal(process.env.COMMERCE_PG_TEST,'1','Run only through the disposable database script');
 assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
@@ -136,6 +137,65 @@ try{
  assert.deepEqual(after,before);
  console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:searchCategory,
   errors:0,p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300}));
+ if(process.env.COMMERCE_LOAD_RECENT_COMPARE==='1'){
+  assert.ok(mixed,'Use the multi-variant fixture');
+  const firstSql='SELECT * FROM commerce.public_catalog_first_page($1)';
+  const oldSql="SELECT * FROM commerce.public_catalog_page($1,'','recent',NULL,NULL,1,NULL)";
+  const scoped=await admin.query(`SELECT pg_get_userbyid(proowner) AS owner,prosecdef AS definer,
+   has_function_privilege('commerce_runtime',oid,'EXECUTE') AS runtime,
+   has_function_privilege('commerce_catalog_moderator',oid,'EXECUTE') AS moderator
+   FROM pg_catalog.pg_proc WHERE oid='commerce.public_catalog_first_page(text)'::regprocedure`);
+  assert.deepEqual(scoped.rows,[{owner:'commerce_public_reader',definer:true,runtime:true,moderator:false}]);
+  await admin.query(`UPDATE commerce.offers SET created_at='infinity'::timestamptz WHERE slug IN ('own-1','own-2','own-3','own-20')`);
+  await admin.query(`UPDATE commerce.skus SET active=false WHERE offer_id IN (SELECT id FROM commerce.offers WHERE slug='own-1')`);
+  const stores=['benchmark-shop','benchmark-other','no-such-store'];
+  const oldRows=await Promise.all(stores.map(x=>runtime.query(oldSql,[x]).then(r=>r.rows)));
+  const newRows=await Promise.all(stores.map(x=>runtime.query(firstSql,[x]).then(r=>r.rows)));
+  assert.deepEqual(newRows,oldRows);
+  assert.equal(newRows[0].length,25);
+  assert.ok(newRows[0].every(r=>r.cash_irr==='2000000'));
+  assert.ok(newRows[0].every(r=>!['own-1','own-20'].includes(r.slug)));
+  assert.deepEqual(newRows[0].slice(0,2).map(x=>x.slug).sort(),['own-2','own-3']);
+  assert.deepEqual(newRows.at(-1),[]);
+  let oldUses=0,newUses=0;
+  let mode='baseline';
+  const listingAdmission=process.env.COMMERCE_LOAD_RECENT_QUEUED==='1'
+   ?catalogAdmission({activeLimit:8,waitingLimit:25,waitMs:1000}):null;
+  const comparison=application({query:(sql,args)=>{
+   if(sql===firstSql){
+    if(mode==='baseline'){oldUses++;return runtime.query(oldSql,args);}
+    newUses++;
+   }
+   return runtime.query(sql,args);
+  }},{warn:x=>console.error(x),listingAdmission});
+  try{
+   comparison.listen(0,'127.0.0.1');await once(comparison,'listening');
+   const origin='http://127.0.0.1:'+comparison.address().port;
+   const paths=['/shop/benchmark-shop','/shop/benchmark-shop?p=1','/shop/benchmark-shop?p=2','/shop/benchmark-shop?sort=high',
+    '/shop/benchmark-shop?cat=home','/shop/benchmark-shop?q='+encodeURIComponent('کتری'),
+    '/shop/benchmark-shop?min=300000&max=100000','/shop/benchmark-other','/shop/missing'];
+   const readPages=async()=>Promise.all(paths.map(async path=>{
+    const r=await fetch(origin+path);return [r.status,await r.text()];
+   }));
+   const oldHtml=await readPages();
+   mode='candidate';
+   assert.deepEqual(await readPages(),oldHtml);
+   assert.deepEqual([oldUses,newUses],[3,3]);
+   const t=[];
+   for(const variant of ['baseline','candidate','candidate','baseline']){
+    mode=variant;
+    const target=origin+paths[0];
+    await search(target);
+    const samples=[];
+    for(let i=0;i<rounds;i++)samples.push(...await Promise.all(Array.from({length:concurrency},()=>search(target))));
+    samples.sort((a,b)=>a-b);
+    const p=q=>roundMs(samples[Math.ceil(samples.length*q)-1]);
+    t.push({variant,responses:samples.length,p50Ms:p(.5),p95Ms:p(.95)});
+   }
+   assert.deepEqual(await counts(),before);
+   console.log(JSON.stringify({firstPageComparison:t,identicalSqlCases:stores.length,identicalHttpCases:paths.length,concurrency,queued:Boolean(listingAdmission)}));
+  }finally{if(comparison.listening)await new Promise(resolve=>comparison.close(resolve));}
+ }
  if(process.env.COMMERCE_LOAD_CATEGORY_OPTIONS==='1'){
   assert.ok(mixed,'Use the multi-variant fixture');
   const raw=await readFile(new URL('../db/018_catalog_categories.sql',import.meta.url),'utf8');
