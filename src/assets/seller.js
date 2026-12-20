@@ -241,10 +241,25 @@ function addVariantPanel(parent,api,offer){
  panel.append(heading,rows,status);parent.append(panel);
  const fa=new Intl.NumberFormat('fa-IR');
  let variants=[],pending=false,loaded=false;
- const render=()=>list(rows,variants,x=>{
-  const price=BigInt(x.cash_irr), remainder=price%10n;
-  return x.label+' • '+x.code+' • '+fa.format(price/10n)+(remainder?'٫'+fa.format(remainder):'')+' تومان • '+fa.format(x.on_hand)+' موجودی • '+(x.active?'فعال':'غیرفعال در ویترین');
- });
+ const render=()=>{
+  rows.replaceChildren();
+  for(const x of variants){
+   const row=document.createElement('li'),price=BigInt(x.cash_irr),remainder=price%10n;
+   row.textContent=x.label+' • '+x.code+' • '+fa.format(price/10n)+(remainder?'٫'+fa.format(remainder):'')+' تومان • '+fa.format(x.on_hand)+' موجودی • '+(x.active?'فعال':'غیرفعال در ویترین');
+   if(offer.revision&&!x.active){
+    const activate=document.createElement('button');activate.type='button';activate.className='secondary';
+    activate.textContent='فعال‌سازی '+x.label;row.append(' ',activate);
+    activate.addEventListener('click',async()=>{
+     activate.disabled=true;
+     try{
+      await request(api+'/'+x.id,'PATCH',{active:true});x.active=true;render();
+      status.textContent='گونه فعال شد و فقط پس از انتشار کالا در ویترین نمایش داده می‌شود.';
+     }catch(e){status.textContent=e.message;activate.disabled=false;}
+    });
+   }
+   rows.append(row);
+  }
+ };
  const form=document.createElement('form'),fields=[];
  const save=document.createElement('button');save.textContent='افزودن گونهٔ غیرفعال';
  const refresh=async()=>{

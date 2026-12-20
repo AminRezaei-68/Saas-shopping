@@ -8,7 +8,7 @@ import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, ve
 import { activeAgreement, applications, apply, OnboardingError } from './onboarding.mjs';
 
 import { exportCatalog } from './catalog-export.mjs';
-import { css,themeCss,catalogCss,catalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,addDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
+import { css,themeCss,catalogCss,catalogFilters,catalogCategories,createOffer,editDraft,listOffers,listVariants,addDraftVariant,activateDraftVariant,slugOk,storefront,CatalogError } from './catalog.mjs';
 
 import { adjust, InventoryError } from './inventory.mjs';
 
@@ -303,6 +303,15 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     res.writeHead(200,{'Content-Type':'text/csv; charset=utf-8','Content-Disposition':'attachment; filename=catalog-report.csv',
      'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"});
     return res.end(file);
+   }
+   const activateVariant=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/offers\/([^/]+)\/variants\/([^/]+)$/.exec(path);
+   if(activateVariant && req.method==='PATCH'){
+    if(!activateVariant.slice(1).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const patch=await body(req);if(Object.keys(patch).length!==1||patch.active!==true)stop(422,'invalid');
+    return reply(res,200,await activateDraftVariant(pool,{actor,tenant:activateVariant[1],store:activateVariant[2]},activateVariant[3],activateVariant[4]));
    }
    const variants=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/offers\/([^/]+)\/variants$/.exec(path);
    if(variants && ['GET','POST'].includes(req.method)){

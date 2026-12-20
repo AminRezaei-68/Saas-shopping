@@ -3,8 +3,9 @@ import { slugOk,validPrice } from './catalog.mjs';
 export class CheckoutError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(s,c)=>{throw new CheckoutError(s,c);};
 export async function makeDraft(pool,shop,product,token,key,v){
- if(!tokenFormat(token)||!uuid(key)||!validPrice(v.expectedCashIrr)||!Number.isInteger(v.quantity)||v.quantity<1||v.quantity>10)stop(422,'invalid');
- const result=(await pool.query('SELECT * FROM commerce.reserve_local_checkout($1,$2,$3,$4,$5,$6)',[shop,product,digest(token),key,v.quantity,v.expectedCashIrr])).rows[0];
+ if(!tokenFormat(token)||!uuid(key)||!validPrice(v.expectedCashIrr)||!Number.isInteger(v.quantity)||v.quantity<1||v.quantity>10||
+  (v.skuId!==undefined&&!uuid(v.skuId)))stop(422,'invalid');
+ const result=(await pool.query('SELECT * FROM commerce.reserve_local_checkout($1,$2,$3,$4,$5,$6,$7)',[shop,product,digest(token),key,v.quantity,v.expectedCashIrr,v.skuId??null])).rows[0];
  if(result.code==='missing')stop(404,'missing');
  if(['unavailable','conflict','price_changed'].includes(result.code))stop(409,'checkout_'+result.code);
  if(!['created','replayed'].includes(result.code))stop(422,'invalid');
@@ -14,10 +15,12 @@ export async function makeCart(pool,shop,guest,key,input){
  if(!tokenFormat(guest)||!uuid(key)||!Array.isArray(input.items)||input.items.length<1||input.items.length>8)stop(422,'invalid');
  const items=input.items.map(x=>{
   if(x===null||typeof x!=='object'||Array.isArray(x)||!slugOk(x.product)||
-     !Number.isInteger(x.quantity)||x.quantity<1||x.quantity>10||!validPrice(x.expectedCashIrr))stop(422,'invalid');
-  return {product:x.product,quantity:x.quantity,expectedCashIrr:x.expectedCashIrr};
+     !Number.isInteger(x.quantity)||x.quantity<1||x.quantity>10||!validPrice(x.expectedCashIrr)||
+     (x.skuId!==undefined&&!uuid(x.skuId)))stop(422,'invalid');
+  return {product:x.product,quantity:x.quantity,expectedCashIrr:x.expectedCashIrr,...(x.skuId?{skuId:x.skuId.toLowerCase()}:{})};
  });
- if(new Set(items.map(x=>x.product)).size!==items.length)stop(422,'invalid');
+ if(new Set(items.map(x=>x.product+':'+(x.skuId??''))).size!==items.length||
+  items.some(x=>!x.skuId&&items.filter(y=>y.product===x.product).length>1))stop(422,'invalid');
  const {rows:[{result}]}=await pool.query('SELECT commerce.reserve_local_cart($1,$2,$3,$4) AS result',
   [shop,digest(guest),key,JSON.stringify(items)]);
  const {code,...receipt}=result;

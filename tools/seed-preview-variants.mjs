@@ -1,0 +1,21 @@
+import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { poolFromEnv,transaction } from '../src/db.mjs';
+import { searchText } from '../src/catalog.mjs';
+if(process.env.COMMERCE_PREVIEW_DEMO!=='1'||process.env.PGDATABASE!=='commerce_preview'||
+ process.env.PGHOST!==resolve('.local/preview/socket'))throw new Error('Variant seed is only for the isolated demo preview');
+const pool=poolFromEnv();
+try{
+ await transaction(pool,null,async c=>{
+  const shop=(await c.query("SELECT id,tenant_id FROM commerce.stores WHERE slug='demo-sarv'")).rows[0];
+  if(!shop)return;
+  const offer=randomUUID(),title='کتری آزمایشی دورنگ';
+  const result=await c.query("INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,description,state) VALUES($1,$2,$3,'preview-two-colors',$4,$5,'نمونهٔ محلی برای آزمون سبد. قیمت و موجودی واقعی نیست.','published') ON CONFLICT(tenant_id,store_id,slug) DO NOTHING",[offer,shop.tenant_id,shop.id,title,searchText(title)]);
+  if(!result.rowCount)return;
+  for(const [code,label,price] of [['PREVIEW-COLOR-CREAM','کرم','12500000'],['PREVIEW-COLOR-BLUE','آبی','13600005']]){
+   const sku=randomUUID();
+   await c.query('INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr) VALUES($1,$2,$3,$4,$5,$6,$7)',[sku,shop.tenant_id,shop.id,offer,code,label,price]);
+   await c.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand) VALUES($1,$2,$3,30)',[shop.tenant_id,shop.id,sku]);
+  }
+ });
+}finally{await pool.end();}

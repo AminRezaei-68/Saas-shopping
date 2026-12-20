@@ -93,6 +93,22 @@ export async function addDraftVariant(pool,scope,id,v){
   }catch(e){if(e.code==='23505')fail(409,'catalog_conflict');if(e.code==='42501'||e.code==='23503')fail(404,'missing');throw e;}
  });
 }
+export async function activateDraftVariant(pool,scope,offer,sku){
+ return transaction(pool,scope,async(c)=>{
+  const keys=[scope.tenant,scope.store,offer,sku];
+  const visible=await c.query(`
+   SELECT k.active,o.state FROM commerce.skus k JOIN commerce.offers o
+    ON o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
+   WHERE k.tenant_id=$1 AND k.store_id=$2 AND k.offer_id=$3 AND k.id=$4
+    AND commerce.can_access(k.tenant_id,k.store_id,ARRAY['owner','manager','content'])
+  `,keys);
+  if(!visible.rowCount)fail(404,'missing');
+  const draft=await c.query("SELECT id FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2 AND id=$3 AND state='draft' FOR UPDATE",keys.slice(0,3));
+  if(!draft.rowCount)fail(409,'offer_changed');
+  await c.query('UPDATE commerce.skus SET active=true WHERE tenant_id=$1 AND store_id=$2 AND offer_id=$3 AND id=$4 AND NOT active',keys);
+  return {id:sku,active:true};
+ });
+}
 export async function editDraft(pool,scope,id,v){
  if(!v||Object.keys(v).length!==4||!validLabel(v.title,160)||typeof v.description!=='string'||[...v.description].length>3000||
    typeof v.categorySlug!=='string'||typeof v.revision!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v.revision))fail(422,'invalid');
@@ -170,8 +186,13 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
   const item=(await pool.query('SELECT * FROM commerce.public_offer($1,$2)',[key,product])).rows[0];
   const images=item&&media?(await pool.query('SELECT * FROM commerce.public_images($1,$2)',[key,product])).rows:[];
   const gallery=images.length?'<div class="gallery">'+images.map(x=>'<img loading="lazy" alt="'+esc(x.caption||item.title)+'" src="/shop/'+esc(key)+'/products/'+esc(item.slug)+'/media/'+esc(x.id)+'">').join('')+'</div>':'';
-  const local=item&&localCheckout?'<form data-local-checkout data-shop="'+esc(key)+'" data-product="'+esc(item.slug)+'" data-cash="'+esc(item.cash_irr)+'" data-title="'+esc(item.title)+'"><label for="draft-qty">تعداد</label><div><input id="draft-qty" name="qty" type="number" min="1" max="10" value="1" required><button>رزرو آزمایشی</button></div><button id="cart-add" type="button">افزودن / تغییر تعداد در سبد</button><p id="local-result" role="status" aria-live="polite"></p></form>':'';
-  return item?shell(store,'<nav><a href="/shop/'+esc(key)+'">همه کالاها</a></nav><article><h1>'+esc(item.title)+'</h1><p class="price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p>'+gallery+local+'</article>',localCheckout):null;
+  const variants=item?(await pool.query('SELECT * FROM commerce.public_variants($1,$2)',[key,product])).rows:[];
+  const picker=variants.length>1?'<label for="choice-sku">گونهٔ کالا</label><select id="choice-sku" name="variant" aria-describedby="variant-availability">'+variants.map(x=>
+   '<option value="'+esc(x.id)+'" data-label="'+esc(x.label)+'" data-cash="'+esc(x.cash_irr)+'" data-available="'+x.available+'">'+esc(x.label)+' • '+toman(x.cash_irr)+'</option>').join('')+
+   '</select><p id="variant-availability" role="status"></p>':'';
+  const local=item&&localCheckout?'<form data-local-checkout data-shop="'+esc(key)+'" data-product="'+esc(item.slug)+'" data-cash="'+esc(item.cash_irr)+'" data-title="'+esc(item.title)+'">'+picker+'<label for="draft-qty">تعداد</label><div><input id="draft-qty" name="qty" type="number" min="1" max="10" value="1" required><button>رزرو آزمایشی</button></div><button id="cart-add" type="button">افزودن / تغییر تعداد در سبد</button><p id="local-result" role="status" aria-live="polite"></p></form>':'';
+  const publicChoices=variants.length>1&&!localCheckout?'<ul aria-label="گونه‌های کالا">'+variants.map(x=>'<li>'+esc(x.label)+' • '+toman(x.cash_irr)+'</li>').join('')+'</ul>':'';
+  return item?shell(store,'<nav><a href="/shop/'+esc(key)+'">همه کالاها</a></nav><article><h1>'+esc(item.title)+'</h1><p class="price" id="product-price">'+toman(item.cash_irr)+'</p><p>'+esc(item.description)+'</p>'+gallery+publicChoices+local+'</article>',localCheckout):null;
  }
  const f=filters;
  const [categoryResult,pageResult]=await Promise.all([
