@@ -11,6 +11,7 @@ assert.equal(process.env.PGDATABASE,'commerce');
 const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:5});
 const queryStats=new Map();
 const profiling=process.env.COMMERCE_LOAD_PROFILE==='1';
+const mixed=process.env.COMMERCE_LOAD_MIXED==='1';
 let measuring=false;
 const facade={query:async (...args)=>{
  if(!profiling||!measuring)return runtime.query(...args);
@@ -43,6 +44,14 @@ try{
    SELECT gen_random_uuid(),tenant_id,store_id,id,slug,'نمونه',2000000
    FROM commerce.offers WHERE tenant_id=$1 AND store_id=$2`,[t,s]);
  }
+ if(mixed){
+  await admin.query(`UPDATE commerce.offers o SET category_id=(SELECT id FROM commerce.categories WHERE slug=
+   CASE WHEN strpos(o.search_title,'کتری')>0 THEN 'kitchen-appliances' ELSE 'digital-accessories' END)`);
+  await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr,active)
+   SELECT gen_random_uuid(),o.tenant_id,o.store_id,o.id,o.slug||v.suffix,v.label,v.price,v.active
+   FROM commerce.offers o CROSS JOIN (VALUES('-blue','آبی',2400000,true),('-hidden','پنهان',500000,false))
+   v(suffix,label,price,active)`);
+ }
  await admin.query('ANALYZE commerce.offers');await admin.query('ANALYZE commerce.skus');
  if(process.env.COMMERCE_LOAD_PLAN==='1'){
   const connection=await admin.connect();
@@ -58,7 +67,7 @@ try{
    await connection.query("SET LOCAL statement_timeout='5s'");
    await connection.query('SET LOCAL search_path=pg_catalog');
    const {rows:[row]}=await connection.query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '+inner,
-    ['benchmark-shop','کتری','low',1000000,3000000,1,null]);
+    ['benchmark-shop','کتری','low',1000000,3000000,1,mixed?'home':null]);
    console.log(JSON.stringify({plan:row['QUERY PLAN'][0]}));
    await connection.query('ROLLBACK');
   }finally{connection.release(true);}
@@ -66,7 +75,7 @@ try{
 
  const before=await counts();
  server.listen(0,'127.0.0.1');await once(server,'listening');
- const url='http://127.0.0.1:'+server.address().port+'/shop/benchmark-shop?'+new URLSearchParams({q:'کتری',sort:'low',min:'100000',max:'300000'});
+ const url='http://127.0.0.1:'+server.address().port+'/shop/benchmark-shop?'+new URLSearchParams({q:'کتری',sort:'low',min:'100000',max:'300000',...(mixed?{cat:'home'}:{})});
  async function search(target=url){
   const started=performance.now();
   const res=await fetch(target,{redirect:'error',signal:AbortSignal.timeout(5000)});
@@ -74,6 +83,7 @@ try{
   assert.equal(res.status,200);
   assert.equal([...html.matchAll(/href="\/shop\/benchmark-shop\/products\/own-\d+"/g)].length,24);
   assert.doesNotMatch(html,/کتری مخفی|\/products\/other-only-/);
+  if(mixed){assert.match(html,/لوازم برقی آشپزخانه/);assert.match(html,/۲۰۰٬۰۰۰ تومان/);}
   return elapsed;
  }
  // Exclude one warm-up from the four measured bursts.
@@ -85,7 +95,7 @@ try{
  const percentile=p=>Number(timings[Math.ceil(timings.length*p)-1].toFixed(1));
  const after=await counts();
  assert.deepEqual(after,before);
- console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,
+ console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:mixed?'home':null,
   errors:0,p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300}));
  if(process.env.COMMERCE_LOAD_COMPARE==='1'){
   measuring=false;
@@ -135,7 +145,7 @@ try{
    ['public_store',['benchmark-shop']],
    ['public_store_theme',['benchmark-shop']],
    ['public_shop_categories',['benchmark-shop']],
-   ['public_catalog_page',['benchmark-shop','کتری','low',1000000,3000000,1,null]]
+   ['public_catalog_page',['benchmark-shop','کتری','low',1000000,3000000,1,mixed?'home':null]]
   ]){
    const sql='SELECT * FROM commerce.'+name+'('+args.map((_,i)=>'$'+(i+1)).join(',')+')';
    const samples=[];
