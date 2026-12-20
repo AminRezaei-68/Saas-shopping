@@ -3,6 +3,7 @@ const by=(id)=>document.getElementById(id);
 const show=(message)=>{by('status').textContent=message??'';};
 let selected=undefined, agreement=undefined, shops=[], candidate=null, themeState=null, viewCounter=0;
 let needsCorrection=null,returnMetricsRevision=0,previewRevision=0,draftHistoryRevision=0;
+let queuedInstallmentPrice=null;
 const stockIntents=new Map();
 const label={draft:'پیش‌نویس',published:'منتشرشده',archived:'بایگانی',submitted:'در صف بازبینی',needs_changes:'نیاز به اصلاح',approved:'تأییدشده',rejected:'ردشده'};
 async function request(path,method='GET',value,headers={}){
@@ -166,7 +167,15 @@ function setupStockAlerts(prefix,view){
  refresh.onclick=()=>void load(page);
 }
 
-async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred}={}){
+function refreshInstallmentsAfterPrice(prefix,view,skuId){
+ if(view!==viewCounter||by('workspace').hidden||by('installmentDraftBox').hidden)return;
+ const form=by('installmentDraftForm');
+ if(form.querySelector('button').disabled){queuedInstallmentPrice={prefix,view,skuId};return;}
+ queuedInstallmentPrice=null;
+ void loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:by('installmentDraftSku').value,changedSku:skuId});
+}
+
+async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred,changedSku}={}){
  const box=by('installmentDraftBox'),form=by('installmentDraftForm'),message=by('installmentDraftStatus');
  const field=by('installmentDraftSku'),cash=by('installmentDraftCash'),rows=by('installmentDraftRows');
  const filter=by('installmentDraftView'),queueStatus=by('installmentDraftQueue'),revision=++draftHistoryRevision;
@@ -179,6 +188,8 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
   const queue=filter.value==='waiting';
   const result=await request(path+(queue?'?view=waiting':''));if(!current())return;
   const {skus,drafts,waitingCount}=result,names=new Map(skus.map(x=>[x.id,x]));
+  const opened=changedSku?new Set([...rows.querySelectorAll('details[data-draft-id][open]')].map(x=>x.dataset.draftId)):new Set();
+  const selection=changedSku?field.value:preferred;
   filter.onchange=()=>{
    rows.replaceChildren();queueStatus.textContent='در حال به‌روزرسانی فهرست…';
    void loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:field.value});
@@ -186,12 +197,13 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
   queueStatus.textContent=waitingCount==='0'?'طرح معتبری در انتظار بازبینی نیست.':
    money.format(BigInt(waitingCount))+' طرح در انتظار بازبینی داخلی'+(drafts.length===25?' • نمایش حداکثر ۲۵ نسخه':'');
   field.replaceChildren(new Option('انتخاب کالا',''),...skus.map(x=>new Option(x.title+' • '+x.label,x.id)));
-  if(preferred&&names.has(preferred))field.value=preferred;
+  if(selection&&names.has(selection))field.value=selection;
   const updateCash=()=>{const x=names.get(field.value);cash.textContent=x?'قیمت نقدی کالا: '+toman(x.cashIrr):'';};
   field.onchange=updateCash;updateCash();
   rows.replaceChildren();
   for(const x of drafts){
    const item=document.createElement('li'), details=document.createElement('details'), summary=document.createElement('summary');
+   details.dataset.draftId=x.id;details.open=opened.has(x.id);
    const title=x.title&&x.label?x.title+' • '+x.label:'گونهٔ خارج از فهرست فعلی';
    summary.textContent=title+' • نسخهٔ '+money.format(x.version)+' • '+toman(x.totalIrr)+' • منتشر نشده';
    details.append(summary);
@@ -384,6 +396,8 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
   }
   form.hidden=!skus.length;box.hidden=false;
   if(!preserveStatus)message.textContent=skus.length?'':'هنوز کالایی با گونهٔ فعال و مبلغ نقدی مشخص برای طرح وجود ندارد.';
+  else if(changedSku&&selection===changedSku)message.textContent='قیمت نقدی کالا به‌روز شد. مبلغ‌ها و شروط فرم تغییر نکرده‌اند؛ قبل از ذخیره آن‌ها را بررسی کنید.';
+
   let retry=null;
   form.onsubmit=async e=>{
    e.preventDefault();if(!current())return;
@@ -406,7 +420,13 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
     if(!current())return;
     message.textContent=error.message;
     if(error.status===409)await loadInstallmentDrafts(prefix,view,{preserveStatus:true,preferred:x.id});
-   }finally{if(sameStore())for(const node of form.elements)node.disabled=false;}
+   }finally{
+    if(sameStore()){
+     for(const node of form.elements)node.disabled=false;
+     const waiting=queuedInstallmentPrice;
+     if(waiting?.view===view)refreshInstallmentsAfterPrice(waiting.prefix,waiting.view,waiting.skuId);
+    }
+   }
   };
  }catch(e){
   if(e.status===401||e.status===404||!current())return;
@@ -520,7 +540,7 @@ async function loadOffers(){
  by('installmentPreviewStatus').textContent='';by('installmentPreviewRows').replaceChildren();
  by('installmentDraftBox').hidden=true;by('installmentDraftBox').open=false;
  if(by('installmentCard').open)by('installmentCard').close();
- ++draftHistoryRevision;by('installmentDraftView').value='all';by('installmentDraftView').onchange=null;by('installmentDraftQueue').textContent='';
+ ++draftHistoryRevision;queuedInstallmentPrice=null;by('installmentDraftView').value='all';by('installmentDraftView').onchange=null;by('installmentDraftQueue').textContent='';
  by('installmentDraftStatus').textContent='';by('installmentDraftRows').replaceChildren();by('installmentDraftCash').textContent='';
  const draftForm=by('installmentDraftForm');draftForm.hidden=true;draftForm.onsubmit=null;draftForm.reset();
  for(const x of draftForm.elements)x.disabled=false;
@@ -925,7 +945,7 @@ function addSkuPriceHistory(parent,path,variant){
  const when=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'medium',timeStyle:'short'});
  const toToman=net=>{const n=BigInt(net);return amount.format(n/10n)+(n%10n?'٫'+amount.format(n%10n):'')+' تومان';};
  let revision=0;
- details.addEventListener('toggle',async()=>{
+ const refresh=async()=>{
   const current=++revision;
   if(!details.open)return;
   rows.replaceChildren();status.textContent='در حال خواندن سابقهٔ قیمت…';
@@ -935,10 +955,12 @@ function addSkuPriceHistory(parent,path,variant){
    list(rows,records,x=>'از '+toToman(x.previousCashIrr)+' به '+toToman(x.cashIrr)+' • '+when.format(new Date(x.createdAt)));
    status.textContent=records.length?'تا ۲۰ تغییر اخیر همان گونه':'هنوز تغییری ثبت نشده است.';
   }catch(error){if(revision===current&&details.open&&details.isConnected)status.textContent=error.message;}
- });
+ };
+ details.addEventListener('toggle',refresh);
+ return refresh;
 }
 
-function addSkuPrice(parent,path,sku,describe){
+function addSkuPrice(parent,path,sku,describe,onChanged){
  const details=document.createElement('details'),summary=document.createElement('summary'),form=document.createElement('form');
  const label=document.createElement('label'),input=document.createElement('input'),save=document.createElement('button');
  const note=document.createElement('p'),feedback=document.createElement('p');
@@ -961,6 +983,7 @@ function addSkuPrice(parent,path,sku,describe){
    if(!details.isConnected)return;
    sku.cash_irr=result.cashIrr;sku.priceRevision=result.priceRevision;input.value=currentAmount();describe();
    feedback.textContent=result.changed?'قیمت جدید ذخیره شد.':'قیمت تغییری نکرد.';
+   if(result.changed)onChanged();
   }catch(error){if(details.isConnected)feedback.textContent=error.message;}
   finally{save.disabled=false;input.readOnly=false;}
  });
@@ -971,6 +994,7 @@ function addVariantPanel(parent,api,offer,prefix){
  heading.textContent='گونه‌ها و قیمت‌ها';status.setAttribute('role','status');
  panel.append(heading,rows,status);parent.append(panel);
  const fa=new Intl.NumberFormat('fa-IR');
+ const view=viewCounter;
  let variants=[],pending=false,loaded=false;
  const render=()=>{
   rows.replaceChildren();
@@ -983,8 +1007,11 @@ function addVariantPanel(parent,api,offer,prefix){
    describe();row.append(description);
    if(x.canAdjustStock)addStockControls(row,prefix+'/skus/'+x.id+'/adjustments',x,describe);
    if(x.canSetPackageWeight)addPackageWeight(row,prefix+'/skus/'+x.id+'/package-weight',x,refresh);
-   if(x.priceRevision)addSkuPrice(row,prefix+'/skus/'+x.id+'/price',x,describe);
-   if(x.canViewPriceHistory)addSkuPriceHistory(row,prefix+'/skus/'+x.id+'/price',x.label);
+   let refreshPriceHistory;
+   if(x.priceRevision)addSkuPrice(row,prefix+'/skus/'+x.id+'/price',x,describe,()=>{
+    refreshInstallmentsAfterPrice(prefix,view,x.id);void refreshPriceHistory?.();
+   });
+   if(x.canViewPriceHistory)refreshPriceHistory=addSkuPriceHistory(row,prefix+'/skus/'+x.id+'/price',x.label);
 
 
    if(offer.revision&&!x.active){

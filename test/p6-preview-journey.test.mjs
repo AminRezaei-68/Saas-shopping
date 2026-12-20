@@ -144,8 +144,29 @@ test('P6 local preview takes one plan from manager draft to owner review without
   const sellerPricePath=addr+'/api/tenants/'+tenant+'/stores/'+store+'/skus/'+sku+'/price';
   const skuLookup=async()=> (await (await ownerPage.request.get(sellerSkuPath)).json()).find(x=>x.id===sku);
   const oldSku=await skuLookup();
-  const repriced=await ownerPage.request.post(sellerPricePath,options({cashIrr:'11000',expected:oldSku.priceRevision}));
+  const ownerDraftForm=ownerPanel.locator('#installmentDraftForm');
+  await ownerDraftForm.getByLabel('رنگ یا مدل کالا برای طرح اقساط',{exact:true}).selectOption(sku);
+  await ownerDraftForm.getByLabel('مبلغ کل طرح (تومان)',{exact:true}).fill('۱٬۷۰۰');
+  await ownerDraftForm.getByLabel('پیش‌پرداخت طرح (تومان)',{exact:true}).fill('۴۰۰');
+  const sellerOffer=ownerPage.locator('#offers > li > details > summary').filter({hasText:'کالای نمونهٔ اقساط'});
+  await sellerOffer.click();
+  await sellerOffer.locator('..').getByText('گونه‌ها و قیمت‌ها',{exact:true}).click();
+  const editPrice=ownerPage.getByText('ویرایش قیمت آبی',{exact:true});
+  await editPrice.click();
+  const priceForm=editPrice.locator('..');
+  await priceForm.getByLabel('قیمت جدید به تومان',{exact:true}).fill('۱٬۱۰۰');
+  const [repriced]=await Promise.all([
+   ownerPage.waitForResponse(r=>r.request().method()==='POST'&&r.url()===sellerPricePath),
+   priceForm.getByRole('button',{name:'ذخیرهٔ قیمت',exact:true}).click()
+  ]);
   assert.equal(repriced.status(),200);
+  await ownerPanel.getByText('قیمت نقدی کالا به‌روز شد. مبلغ‌ها و شروط فرم تغییر نکرده‌اند؛ قبل از ذخیره آن‌ها را بررسی کنید.',{exact:true}).waitFor();
+  await ownerPanel.getByText('قیمت نقدی کالا: ۱٬۱۰۰ تومان',{exact:true}).waitFor();
+  assert.equal(await ownerDraftForm.getByLabel('مبلغ کل طرح (تومان)',{exact:true}).inputValue(),'۱٬۷۰۰');
+  assert.equal(await ownerDraftForm.getByLabel('پیش‌پرداخت طرح (تومان)',{exact:true}).inputValue(),'۴۰۰');
+  await version.getByText('قیمت نقدی کالا عوض شده است؛ این نسخه با قیمت پیشین نگه داشته شد.',{exact:true}).waitFor();
+  assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.local_installment_drafts WHERE sku_id=$1',[sku])).rows[0].n,1);
+  assert.notEqual((await repriced.json()).priceRevision,oldSku.priceRevision);
   assert.equal((await ownerPage.request.post(exercisePath,options({scenario:'sample_pass'}))).status(),409);
   await guest.reload();
   await guest.getByText('۱٬۱۰۰ تومان',{exact:true}).waitFor();
