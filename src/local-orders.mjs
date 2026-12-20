@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { transaction } from './db.mjs';
 import { digest, tokenFormat, uuid } from './security.mjs';
 import { CheckoutError } from './checkout.mjs';
@@ -25,9 +26,33 @@ export async function listLocalOrders(pool,scope){
   const {rows:[{allowed}]}=await c.query("SELECT commerce.can_access($1,$2,ARRAY['owner','manager','sales','finance']) AS allowed",[scope.tenant,scope.store]);
   if(!allowed)throw new CheckoutError(404,'missing');
   return (await c.query(`
-   SELECT id,item_snapshot,goods_subtotal_irr,hold_expires_at,created_at,payment_state,
+   SELECT o.id,item_snapshot,goods_subtotal_irr,hold_expires_at,created_at,payment_state,
+    commerce.can_access(o.tenant_id,o.store_id,ARRAY['owner','manager','sales']) AS can_simulate,
+    coalesce((SELECT max(e.step) FROM commerce.local_fulfillment_events e WHERE e.order_id=o.id AND e.tenant_id=o.tenant_id AND e.store_id=o.store_id),0) AS simulation_step,
     CASE WHEN cancelled_at IS NOT NULL THEN 'cancelled' WHEN hold_expires_at>now() THEN 'held' ELSE 'expired' END AS reservation_status
-   FROM commerce.local_orders WHERE tenant_id=$1 AND store_id=$2 ORDER BY created_at DESC,id DESC LIMIT 50
+   FROM commerce.local_orders o WHERE tenant_id=$1 AND store_id=$2 ORDER BY created_at DESC,id DESC LIMIT 50
   `,[scope.tenant,scope.store])).rows;
  });
+}
+
+export async function simulateLocalFulfillment(pool,scope,id,expected){
+ if(!Number.isInteger(expected)||expected<0||expected>2)throw new CheckoutError(422,'invalid');
+ try{
+  return await transaction(pool,scope,async(c)=>{
+   const {rows:[order]}=await c.query(`SELECT id FROM commerce.local_orders WHERE id=$1 AND tenant_id=$2 AND store_id=$3
+    AND commerce.can_access(tenant_id,store_id,ARRAY['owner','manager','sales'])`,[id,scope.tenant,scope.store]);
+   if(!order)throw new CheckoutError(404,'missing');
+   await c.query("SELECT pg_advisory_xact_lock(hashtext('local-fulfillment'),hashtext($1::text))",[order.id]);
+   const {rows:[{step}]}=await c.query(`SELECT coalesce(max(step),0) AS step FROM commerce.local_fulfillment_events
+    WHERE order_id=$1 AND tenant_id=$2 AND store_id=$3`,[id,scope.tenant,scope.store]);
+   const {rows:[{is_open}]}=await c.query(`SELECT cancelled_at IS NULL AND hold_expires_at>clock_timestamp() AS is_open
+    FROM commerce.local_orders WHERE id=$1 AND tenant_id=$2 AND store_id=$3`,[id,scope.tenant,scope.store]);
+   if(!is_open)throw new CheckoutError(409,'simulation_conflict');
+   if(step===expected+1)return {simulationStep:step,replayed:true,realShipment:false};
+   if(step!==expected)throw new CheckoutError(409,'simulation_conflict');
+   await c.query(`INSERT INTO commerce.local_fulfillment_events(id,tenant_id,store_id,order_id,actor_id,step)
+    VALUES($1,$2,$3,$4,$5,$6)`,[randomUUID(),scope.tenant,scope.store,id,scope.actor,expected+1]);
+   return {simulationStep:expected+1,replayed:false,realShipment:false};
+  });
+ }catch(e){if(e.code==='PC014')throw new CheckoutError(409,'simulation_conflict');throw e;}
 }

@@ -77,6 +77,20 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   const rows=await read.json();assert.equal(rows.length,1);assert.equal(rows[0].payment_state,'disabled');
   assert.equal(Object.hasOwn(rows[0],'cart_id'),false);
   assert.equal((await pool.query('SELECT id FROM commerce.local_orders')).rowCount,0);
+  const simulation=(cookie,expectedStep)=>fetch(addr+path+'/'+rows[0].id+'/simulation',{
+   method:'POST',headers:{Origin:addr,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify({expectedStep})});
+  const ownerCookie=await login('order-owner@example.test'), outsiderCookie=await login('order-outsider@example.test');
+  assert.equal((await simulation(outsiderCookie,0)).status,404);
+  assert.equal((await simulation(ownerCookie,1)).status,409);
+  const once=await Promise.all([simulation(ownerCookie,0),simulation(ownerCookie,0)]);
+  assert.deepEqual(once.map(x=>x.status).sort(),[200,201]);
+  assert.equal((await simulation(ownerCookie,1)).status,201);
+  const done=await simulation(ownerCookie,2);assert.equal(done.status,201);
+  assert.deepEqual(await done.json(),{simulationStep:3,replayed:false,realShipment:false});
+  assert.equal((await simulation(ownerCookie,0)).status,409);
+  assert.deepEqual(await balances(),[2,3,0]);
+  assert.equal((await admin.query("SELECT payment_state FROM commerce.local_orders WHERE id=$1",[rows[0].id])).rows[0].payment_state,'disabled');
+
  });
  const notRegistered=(await raced.find(x=>x.status===201).json()).id;
  await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE tenant_id=$1",[a]);
@@ -124,6 +138,16 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.getByText('پرداخت و ارسال غیرفعال است.',{exact:false}).waitFor();
    assert.match(await page.locator('#cart-order-result').textContent(),/شناسهٔ سفارش آزمایشی/);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   const seller=await browser.newPage({viewport:{width:390,height:844}});
+   await seller.goto(addr+'/seller');
+   await seller.locator('#email').fill('order-owner@example.test');
+   await seller.locator('#password').fill(pw);
+   await seller.locator('#login button').click();
+   await seller.locator('#localOrders:visible').waitFor();
+   await seller.locator('#localOrdersRows details').first().locator('summary').click();
+   await seller.getByRole('button',{name:'ثبت بسته‌بندی تمرینی',exact:true}).click();
+   await seller.getByRole('button',{name:'ثبت ارسال شبیه‌سازی‌شده',exact:true}).waitFor();
+   await seller.close();
    page.once('dialog',dialog=>dialog.accept());
    await page.locator('#cart-cancel-order').click();
    await page.getByText('سفارش آزمایشی لغو شد؛',{exact:false}).waitFor();

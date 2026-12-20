@@ -79,7 +79,27 @@ async function loadLocalOrders(prefix,view){
    summary.textContent=(x.reservation_status==='cancelled'?'لغوشده':x.reservation_status==='held'?'رزرو فعال':'رزرو منقضی')+' • '+date.format(new Date(x.created_at))+' • '+fa.format(total/10n)+(rem?'٫'+fa.format(rem):'')+' تومان';
    const orderId=document.createElement('bdi');orderId.dir='ltr';orderId.textContent=x.id;
    const content=document.createElement('ul');list(content,x.item_snapshot,p=>p.title+' • '+fa.format(p.quantity)+' عدد');
-   details.append(summary,orderId,content);row.append(details);el.append(row);
+   const stages=['شروع نشده','بسته‌بندی تمرینی','ارسال شبیه‌سازی‌شده','تحویل شبیه‌سازی‌شده'];
+   const stage=document.createElement('p');stage.textContent='تمرین ارسال (بدون مرسوله): '+stages[x.simulation_step];
+   details.append(summary,orderId,content,stage);
+   if(x.can_simulate&&x.reservation_status==='held'&&x.simulation_step<3){
+    const advance=document.createElement('button');advance.type='button';
+    advance.textContent='ثبت '+stages[x.simulation_step+1];
+    advance.addEventListener('click',async()=>{
+     advance.disabled=true;
+     let result='مرحلهٔ تمرینی ثبت شد.';
+     try{await request(prefix+'/local-orders/'+x.id+'/simulation','POST',{expectedStep:x.simulation_step});}
+     catch(e){result=e.message;}
+     if(view!==viewCounter)return;
+     await loadLocalOrders(prefix,view);
+     if(view===viewCounter){
+      const target=Array.from(by('localOrdersRows').querySelectorAll('details')).find(d=>d.querySelector('bdi')?.textContent===x.id);
+      if(target){target.open=true;target.querySelector('summary')?.focus();}
+      show(result);
+     }
+    });
+    details.append(advance);
+   }row.append(details);el.append(row);
   }
   by('localOrdersStatus').textContent=orders.length?'':'هنوز سفارش آزمایشی ثبت نشده است.';
   by('localOrders').hidden=false;
