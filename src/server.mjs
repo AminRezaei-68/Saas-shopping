@@ -13,7 +13,7 @@ import { adjust, InventoryError } from './inventory.mjs';
 
 import { makeDraft, makeCart, expirationWorker, CheckoutError } from './checkout.mjs';
 
-import { overview,ReportError } from './reporting.mjs';
+import { overview,operationsHtml,ReportError } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
 import { registerLocalOrder,listLocalOrders,cancelLocalOrder,simulateLocalFulfillment } from './local-orders.mjs';
 import { applyTheme,readTheme,ThemeError } from './themes.mjs';
@@ -224,13 +224,17 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     if(!actor)stop(401,'required');
     return reply(res,200,await listLocalOrders(pool,{actor,tenant:orders[1],store:orders[2]}));
    }
-   const report=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/overview$/.exec(path);
+   const report=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/overview(\.html)?$/.exec(path);
    if(req.method==='GET' && report){
-    if(!report.slice(1).every(uuid))stop(404,'missing');
+    if(!report.slice(1,3).every(uuid))stop(404,'missing');
     if(!session)stop(401,'required');
     const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
     if(!actor)stop(401,'required');
-    return reply(res,200,await overview(pool,{actor,tenant:report[1],store:report[2]}));
+    const snapshot=await overview(pool,{actor,tenant:report[1],store:report[2]});
+    if(!report[3])return reply(res,200,snapshot);
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
+     'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'"});
+    return res.end(operationsHtml(snapshot));
    }
    const stock=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/skus\/([^/]+)\/adjustments$/.exec(path);
    if(req.method==='POST' && stock){

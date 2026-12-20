@@ -90,6 +90,20 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal((await simulation(ownerCookie,0)).status,409);
   assert.deepEqual(await balances(),[2,3,0]);
   assert.equal((await admin.query("SELECT payment_state FROM commerce.local_orders WHERE id=$1",[rows[0].id])).rows[0].payment_state,'disabled');
+  const reportPath='/api/tenants/'+a+'/stores/'+store+'/overview';
+  const getReport=(suffix,cookie)=>fetch(addr+reportPath+suffix,{headers:{Cookie:cookie}});
+  const report=await (await getReport('',ownerCookie)).json();
+  assert.equal(report.operations.simulation.delivered,'1');
+  assert.equal(report.operations.orders.open,'1');
+  assert.equal(report.operations.levels.empty,'1');
+  assert.equal(report.sales.collectedIrr,null);
+  assert.equal((await getReport('.html',outsiderCookie)).status,404);
+  const html=await getReport('.html',ownerCookie);
+  assert.equal(html.headers.get('cache-control'),'no-store');
+  const output=await html.text();
+  assert.match(output,/گزارش عملیات همین فروشگاه/);assert.match(output,/به منبع واقعی متصل نیست/);
+  assert.equal(output.includes(rows[0].id),false);
+
 
  });
  const notRegistered=(await raced.find(x=>x.status===201).json()).id;
@@ -147,6 +161,13 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await seller.locator('#localOrdersRows details').first().locator('summary').click();
    await seller.getByRole('button',{name:'ثبت بسته‌بندی تمرینی',exact:true}).click();
    await seller.getByRole('button',{name:'ثبت ارسال شبیه‌سازی‌شده',exact:true}).waitFor();
+   const popup=seller.waitForEvent('popup');
+   await seller.getByRole('link',{name:'گزارش قابل چاپ عملیات همین فروشگاه',exact:true}).click();
+   const printable=await popup;
+   await printable.getByRole('heading',{name:'گزارش عملیات همین فروشگاه',exact:true}).waitFor();
+   assert.equal(await printable.locator('html').getAttribute('dir'),'rtl');
+   await printable.close();
+
    await seller.close();
    page.once('dialog',dialog=>dialog.accept());
    await page.locator('#cart-cancel-order').click();

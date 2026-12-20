@@ -25,6 +25,35 @@ export async function overview(pool,{actor,tenant,store}){
     GROUP BY 1
    ) SELECT to_char(days.date,'YYYY-MM-DD') AS day,COALESCE(counts.reservations,0)::text reservations
    FROM days LEFT JOIN counts USING(date) ORDER BY days.date`,[tenant,store])).rows;
-  return {inventory,drafts,daily,sales:{status:'not_connected',grossIrr:null,netIrr:null,collectedIrr:null},timezone:'Asia/Tehran'};
+  const orders=(await c.query(`
+   SELECT count(*)::text total,
+    (count(*) FILTER(WHERE cancelled_at IS NOT NULL))::text cancelled,
+    (count(*) FILTER(WHERE cancelled_at IS NULL AND hold_expires_at<=now()))::text expired,
+    (count(*) FILTER(WHERE cancelled_at IS NULL AND hold_expires_at>now()))::text open
+   FROM commerce.local_orders WHERE tenant_id=$1 AND store_id=$2`,[tenant,store])).rows[0];
+  const simulation=(await c.query(`
+   WITH steps AS (SELECT max(step) AS step FROM commerce.local_fulfillment_events
+    WHERE tenant_id=$1 AND store_id=$2 GROUP BY order_id)
+   SELECT (count(*) FILTER(WHERE step=1))::text packed,
+    (count(*) FILTER(WHERE step=2))::text shipped,
+    (count(*) FILTER(WHERE step=3))::text delivered FROM steps`,[tenant,store])).rows[0];
+  const levels=(await c.query(`
+   SELECT (count(*) FILTER(WHERE on_hand-reserved=0))::text empty,
+    (count(*) FILTER(WHERE on_hand-reserved BETWEEN 1 AND 3))::text low
+   FROM commerce.stock_balances WHERE tenant_id=$1 AND store_id=$2`,[tenant,store])).rows[0];
+  return {inventory,drafts,daily,operations:{orders,simulation,levels,lowStockThreshold:3},sales:{status:'not_connected',grossIrr:null,netIrr:null,collectedIrr:null},timezone:'Asia/Tehran'};
  });
+}
+
+const fa=new Intl.NumberFormat('fa-IR');
+export function operationsHtml(x){
+ const rows=[
+  ['سفارش‌های آزمایشی بدون پرداخت',[['همه',x.operations.orders.total],['رزرو فعال',x.operations.orders.open],['منقضی',x.operations.orders.expired],['لغوشده',x.operations.orders.cancelled]]],
+  ['آخرین مرحلهٔ ثبت‌شدهٔ تمرین',[['بسته‌بندی',x.operations.simulation.packed],['ارسال شبیه‌سازی‌شده',x.operations.simulation.shipped],['تحویل شبیه‌سازی‌شده',x.operations.simulation.delivered]]],
+  ['موجودی آزاد',[['گونه با موجودی آزاد صفر',x.operations.levels.empty],['گونه با موجودی آزاد ۱ تا ۳ واحد',x.operations.levels.low]]],
+ ];
+ return '<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
+ '<title>گزارش عملیات فروشگاه</title><link rel="stylesheet" href="/assets/store.css"><main><h1>گزارش عملیات همین فروشگاه</h1><p>نسخهٔ قابل چاپ • بدون اطلاعات شخصی</p><div class="grid">'+
+ rows.map(([title,values])=>'<article><h2>'+title+'</h2><dl>'+values.map(([k,v])=>'<dt>'+k+'</dt><dd>'+fa.format(BigInt(v))+'</dd>').join('')+'</dl></article>').join('')+
+ '</div><p>فروش و وجه وصولی: به منبع واقعی متصل نیست. هیچ سفارش آزمایشی فروش نهایی محسوب نمی‌شود.</p></main></html>';
 }
