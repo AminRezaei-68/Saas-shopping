@@ -115,6 +115,51 @@ try{
    p95Ms:Number(samples[Math.ceil(samples.length*.95)-1].toFixed(1)),
    maxMs:Number(samples.at(-1).toFixed(1))}));
  }
+ if(process.env.COMMERCE_LOAD_MIN_COMPARE==='1'){
+  assert.ok(mixed,'Use the multi-variant fixture for this candidate');
+  measuring=false;
+  const cases=[['کتری','low',1000000,3000000,1,'home'],['کتری','high',null,null,2,null],
+   ['','recent',null,null,1,null],['کتری','recent',null,900000,1,'home'],['چراغ','low',null,null,3,'electronics']];
+  const readCases=()=>Promise.all(cases.map(args=>runtime.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)',
+   ['benchmark-shop',...args]).then(x=>x.rows)));
+  const prior=await readCases();
+  await admin.query(`CREATE INDEX benchmark_active_sku_price ON commerce.skus(tenant_id,store_id,offer_id,cash_irr) WHERE active;
+  CREATE OR REPLACE FUNCTION commerce.public_catalog_page(key text,needle text,ordering text,minimum bigint,maximum bigint,page integer,category text)
+  RETURNS TABLE(slug text,title text,description text,cash_irr bigint)
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $candidate$
+   WITH RECURSIVE selected(id) AS (
+    SELECT c.id FROM commerce.categories c WHERE c.slug=category
+    UNION
+    SELECT c.id FROM commerce.categories c JOIN selected p ON c.parent_id=p.id
+   ), matches AS (
+    SELECT o.id,o.slug,o.title,o.description,o.created_at,k.price
+    FROM commerce.stores s JOIN commerce.offers o ON o.tenant_id=s.tenant_id AND o.store_id=s.id
+    JOIN LATERAL (
+     SELECT k.cash_irr AS price FROM commerce.skus k
+     WHERE k.tenant_id=o.tenant_id AND k.store_id=o.store_id AND k.offer_id=o.id AND k.active
+     ORDER BY k.cash_irr LIMIT 1
+    ) k ON true
+    WHERE s.slug=key AND length(needle)<=160 AND strpos(o.search_title,needle)>0
+      AND (category IS NULL OR o.category_id IN (SELECT id FROM selected))
+   )
+   SELECT m.slug,m.title,m.description,m.price FROM matches m
+   WHERE (minimum IS NULL OR m.price>=minimum) AND (maximum IS NULL OR m.price<=maximum)
+   ORDER BY CASE WHEN ordering='low' THEN m.price END,
+     CASE WHEN ordering='high' THEN m.price END DESC,m.created_at DESC,m.id
+   LIMIT 25 OFFSET greatest(0,least(coalesce(page,1),250)-1)*24
+  $candidate$`);
+  const {rows:[auth]}=await admin.query(`SELECT pg_get_userbyid(proowner) AS owner,prosecdef AS definer
+   FROM pg_catalog.pg_proc WHERE oid='commerce.public_catalog_page(text,text,text,bigint,bigint,integer,text)'::regprocedure`);
+  assert.deepEqual(auth,{owner:'commerce_public_reader',definer:true});
+  assert.deepEqual(await readCases(),prior);
+  await search();
+  const samples=[];
+  for(let wave=0;wave<rounds;wave++)samples.push(...await Promise.all(Array.from({length:concurrency},()=>search())));
+  samples.sort((a,b)=>a-b);assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify({candidate:'indexed_active_price',matchingCases:cases.length,measuredRequests:samples.length,errors:0,
+   p50Ms:Number(samples[Math.ceil(samples.length*.5)-1].toFixed(1)),p95Ms:Number(samples[Math.ceil(samples.length*.95)-1].toFixed(1)),
+   maxMs:Number(samples.at(-1).toFixed(1))}));
+ }
  if(process.env.COMMERCE_LOAD_POOL_COMPARE==='1'){
   const shape=[];
   for(const max of [5,8,10,5]){
