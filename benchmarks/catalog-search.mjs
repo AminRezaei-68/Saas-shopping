@@ -42,9 +42,14 @@ const scale=process.env.COMMERCE_LOAD_SCALE==='1';
 assert.ok(!scale||mixed,'Use the mixed fixture for capacity comparison');
 const scaleAdmission=scale?catalogAdmission({activeLimit:8,waitingLimit:25,waitMs:1000}):null;
 const harnessPool=profiling?facade:runtime;
-const baselineRangePool=process.env.COMMERCE_LOAD_BOUNDED_PRICE==='1'?{query:(sql,args)=>{
- // The bounded-price experiment compares both shapes inside the original generic function.
- if(sql==='SELECT * FROM commerce.public_catalog_exact_price($1,$2,$3,$4,$5)')
+const historicalPriceExperiment=['COMMERCE_LOAD_BOUNDED_PRICE','COMMERCE_LOAD_PRICE_PROJECTION','COMMERCE_LOAD_TEXT_COMPARE',
+ 'COMMERCE_LOAD_COMPARE','COMMERCE_LOAD_MIN_COMPARE','COMMERCE_LOAD_CATEGORY_COMPARE','COMMERCE_LOAD_STACKED_MIN']
+ .some(flag=>process.env[flag]==='1');
+const baselineRangePool=historicalPriceExperiment?{query:(sql,args)=>{
+ // These experiments compare historical implementations inside the original generic function.
+ if(sql==='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)')
+  return harnessPool.query('SELECT * FROM commerce.public_catalog_page($1,$2,$3,$4,$5,$6,$7)',args);
+ if(process.env.COMMERCE_LOAD_BOUNDED_PRICE==='1'&&sql==='SELECT * FROM commerce.public_catalog_exact_price($1,$2,$3,$4,$5)')
   return harnessPool.query("SELECT * FROM commerce.public_catalog_page($1,$2,'low',$3,$3,$4,$5)",args);
  return harnessPool.query(sql,args);
 }}:harnessPool;
@@ -161,6 +166,13 @@ try{
  console.log(JSON.stringify({measuredRequests:timings.length,concurrency,rounds,offersPerStore,tenantCount:2,variantsPerOffer:mixed?3:1,categoryFilter:searchCategory,
   errors:0,successes:completed.length,temporaryRejections:timings.length-completed.length,
   p50Ms:percentile(.5),p95Ms:percentile(.95),maxMs:percentile(1),targetP95Ms:300,scale,host}));
+ if(process.env.COMMERCE_LOAD_SELECTIVE_RANGE==='1'){
+  assert.ok(scale&&offersPerStore===5000);
+  const {compareSelectiveRange}=await import('./catalog-selective-range.mjs');
+  const result=await compareSelectiveRange({admin,runtime,url,concurrency,rounds:2});
+  assert.deepEqual(await counts(),before);
+  console.log(JSON.stringify(result));
+ }
  if(process.env.COMMERCE_LOAD_EXACT_PRICE==='1'){
   assert.ok(scale&&offersPerStore===5000);
   const {compareExactPrice}=await import('./catalog-exact-price.mjs');

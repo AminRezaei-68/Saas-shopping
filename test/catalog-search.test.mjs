@@ -38,6 +38,17 @@ test('public price filters and pagination show only published shop offers', {ski
   FROM commerce.offers WHERE store_id=$1 AND slug IN ('filter-item-25','filter-item-26')`,[one]);
  const exact=await(await fetch(path+'?'+new URLSearchParams({min:'۲۶۰۰٫۵',max:'۲۶۰۰٫۵'}))).text();
  assert.deepEqual(list(exact),[26]);assert.match(exact,/۲٬۶۰۰٫۵ تومان/);
+ const boundedPath=path+'?'+new URLSearchParams({min:'۲۶۰۰',max:'۲۶۰۱',sort:'high'});
+ assert.deepEqual(list(await(await fetch(boundedPath)).text()),[26]);
+ const readBounds=target=>pool.query('SELECT * FROM commerce.'+target+"('filter-shop-a','','high',2000,26005,2,NULL)");
+ const current=(await readBounds('public_catalog_bounded_price')).rows;
+ assert.deepEqual(current,(await readBounds('public_catalog_page')).rows);
+ assert.deepEqual(current.map(x=>x.slug),['filter-item-2']);
+ const priceRole=(await admin.query(`SELECT pg_get_userbyid(proowner) AS owner,prosecdef AS definer,
+  has_function_privilege('commerce_runtime',oid,'EXECUTE') AS app,
+  has_function_privilege('commerce_catalog_moderator',oid,'EXECUTE') AS moderator
+  FROM pg_catalog.pg_proc WHERE oid='commerce.public_catalog_bounded_price(text,text,text,bigint,bigint,integer,text)'::regprocedure`)).rows[0];
+ assert.deepEqual(priceRole,{owner:'commerce_public_reader',definer:true,app:true,moderator:false});
  const role=(await admin.query(`SELECT pg_get_userbyid(proowner) AS owner,prosecdef AS definer,
   has_function_privilege('commerce_runtime',oid,'EXECUTE') AS app,
   has_function_privilege('commerce_catalog_moderator',oid,'EXECUTE') AS moderator
