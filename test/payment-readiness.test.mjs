@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
 import { paymentReadiness } from '../src/payment-readiness.mjs';
+import { localDueDate } from '../src/installments.mjs';
 import { hashPassword } from '../src/security.mjs';
 
 test('seller payment readiness is store scoped, read-only and never reports live capability',{skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
@@ -74,6 +75,13 @@ test('seller payment readiness is store scoped, read-only and never reports live
   assert.deepEqual(quote.lines.map(x=>x.unitsIrr),['2666','2666','2668']);
   assert.ok(quote.lines.every(x=>x.timeZone==='Asia/Tehran'));
   assert.equal(quote.financingDifferenceIrr,'1000');
+  const spaced=await (await send(managerCookie,{...input,stepMonths:2})).json();
+  assert.equal(spaced.stepMonths,2);
+  assert.deepEqual(spaced.lines.map(x=>x.jalali),[2,4,6].map(m=>localDueDate(spaced.referenceAt,m).jalali));
+  assert.deepEqual(spaced.lines.map(x=>x.amountIrr??x.unitsIrr),['2666','2666','2668']);
+  assert.equal((await send(Cookie,{...input,stepMonths:4})).status,422);
+  assert.equal((await send(Cookie,{...input,count:13,stepMonths:6})).status,422);
+
   for(const payload of [{...input,totalIrr:'2000'},{...input,count:37},{...input,providerUnit:'IRT'}]){
    assert.equal((await send(Cookie,payload)).status,422);
   }
@@ -100,11 +108,15 @@ test('seller payment readiness is store scoped, read-only and never reports live
   assert.deepEqual(first.schedule.map(x=>x.unitsIrr),['40000','40000','40000']);
   assert.equal((await send(Cookie,{...input,totalIrr:'150000'})).status,409);
   assert.equal((await send(Cookie,{...input,requestId:randomUUID()})).status,409);
-  const updated=await send(Cookie,{...input,requestId:randomUUID(),expectedVersion:1,totalIrr:'170000'});
+  const updated=await send(Cookie,{...input,requestId:randomUUID(),expectedVersion:1,totalIrr:'170000',stepMonths:2});
   assert.equal(updated.status,201);assert.equal((await updated.json()).version,2);
   const history=await (await read(Cookie,draftsPath())).json();
   assert.deepEqual(history.drafts.map(x=>x.totalIrr),['170000','140000']);
   assert.deepEqual(history.drafts.map(x=>x.version),[2,1]);
+  assert.deepEqual(history.drafts.map(x=>x.stepMonths),[2,1]);
+  assert.deepEqual(history.drafts[0].schedule.map(x=>x.jalali),[2,4,6].map(m=>localDueDate(history.drafts[0].referenceAt,m).jalali));
+  assert.deepEqual(history.drafts[1].schedule.map(x=>x.jalali),[1,2,3].map(m=>localDueDate(history.drafts[1].referenceAt,m).jalali));
+
   assert.equal(history.skus[0].version,2);
   assert.equal((await read(null,draftsPath())).status,401);
   assert.equal((await pool.query('SELECT id FROM commerce.local_installment_drafts')).rowCount,0);
@@ -213,10 +225,12 @@ test('seller payment readiness is store scoped, read-only and never reports live
    await estimate.getByLabel('مبلغ خرید نقدی فرضی (تومان)',{exact:true}).fill('۹۰۰');
    await estimate.getByLabel('مبلغ کل اقساط با پیش‌پرداخت (تومان)',{exact:true}).fill('۱٬۰۰۰');
    await estimate.getByLabel('پیش‌پرداخت (تومان)',{exact:true}).fill('۲۰۰');
+   await estimate.getByLabel('فاصلهٔ قسط‌ها در برآورد',{exact:true}).selectOption('3');
    await estimate.getByRole('button',{name:'محاسبهٔ آزمایشی',exact:true}).click();
    await estimate.locator('#installmentPreviewRows li').filter({hasText:'قسط ۳'}).waitFor();
    assert.match(await estimate.locator('#installmentPreviewRows li').last().textContent(),/۲۶۶٫۸ تومان/);
    assert.match(await estimate.locator('#installmentPreviewStatus').textContent(),/تفاوت با خرید نقدی: ۱۰۰ تومان/);
+   assert.match(await estimate.locator('#installmentPreviewStatus').textContent(),/فاصلهٔ قسط‌ها: هر ۳ ماه/);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    await page.locator('#stores').selectOption({label:'ویترین نمونه'});
    const drafts=page.locator('#installmentDraftBox');
@@ -246,14 +260,17 @@ test('seller payment readiness is store scoped, read-only and never reports live
    assert.equal(await drafts.getByLabel('مبلغ کل طرح (تومان)',{exact:true}).inputValue(),'14000');
    assert.equal(await drafts.getByLabel('پیش‌پرداخت طرح (تومان)',{exact:true}).inputValue(),'2000');
    assert.equal(await drafts.getByLabel('تعداد قسط طرح',{exact:true}).inputValue(),'3');
+   assert.equal(await drafts.getByLabel('فاصلهٔ قسط‌های طرح',{exact:true}).inputValue(),'1');
    assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.local_installment_drafts WHERE store_id=$1',[store])).rows[0].n,2);
 
    await drafts.getByLabel('پیش‌پرداخت طرح (تومان)',{exact:true}).fill('۲٬۰۰۰');
+   await drafts.getByLabel('فاصلهٔ قسط‌های طرح',{exact:true}).selectOption('6');
    await drafts.getByRole('button',{name:'ذخیرهٔ پیش‌نویس طرح',exact:true}).click();
    await drafts.getByText('نسخهٔ ۳ ذخیره شد؛ در ویترین منتشر نشده است.',{exact:true}).waitFor();
    const newVersion=drafts.locator('#installmentDraftRows details').filter({hasText:'نسخهٔ ۳'});
    await newVersion.locator('summary').click();
    await newVersion.getByText('قیمت نقدی این نسخه با قیمت امروز یکسان است.',{exact:true}).waitFor();
+   await newVersion.getByText('فاصلهٔ اقساط: هر ۶ ماه',{exact:true}).waitFor();
    await newVersion.getByRole('button',{name:'ارسال برای بازبینی داخلی',exact:true}).click();
    await newVersion.getByRole('button',{name:'ارسال برای بازبینی داخلی',exact:true}).waitFor({state:'hidden'});
    await newVersion.locator('summary').click();

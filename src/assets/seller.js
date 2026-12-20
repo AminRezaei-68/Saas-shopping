@@ -40,6 +40,7 @@ const parseToman=value=>{
    const [whole,decimal='0']=normalized.split('.');
    return String(BigInt(whole)*10n+BigInt(decimal));
   };
+const installmentInterval=(step,fmt)=>step===1?'ماهانه':'هر '+fmt.format(step)+' ماه';
 function configureInstallmentPreview(prefix,view){
  const box=by('installmentPreview'),form=by('installmentPreviewForm'),status=by('installmentPreviewStatus'),rows=by('installmentPreviewRows');
  const current=()=>view===viewCounter&&!by('workspace').hidden;
@@ -56,11 +57,11 @@ function configureInstallmentPreview(prefix,view){
   if(!cashIrr||!totalIrr||!downIrr||!/^\d{1,2}$/.test(countText)){status.textContent='مبلغ‌ها را به تومان و تعداد را به‌صورت عدد وارد کنید.';return;}
   const revision=++previewRevision;for(const x of form.elements)x.disabled=true;
   try{
-   const x=await request(prefix+'/installment-preview','POST',{cashIrr,totalIrr,downIrr,count:Number(countText)});
+   const x=await request(prefix+'/installment-preview','POST',{cashIrr,totalIrr,downIrr,count:Number(countText),stepMonths:Number(data.get('step'))});
    if(!current()||revision!==previewRevision)return;
    if(x.simulation!==true||x.contractCreated!==false||x.moneyReceived!==false||!Array.isArray(x.lines))throw new Error('برآورد معتبر نرسید.');
    const date=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'medium'});
-   status.textContent='برآورد از '+date.format(new Date(x.referenceAt))+' • پیش‌پرداخت: '+toman(x.downIrr)+' • کل پرداخت: '+toman(x.totalIrr)+' • تفاوت با خرید نقدی: '+toman(x.financingDifferenceIrr);
+   status.textContent='برآورد از '+date.format(new Date(x.referenceAt))+' • فاصلهٔ قسط‌ها: '+installmentInterval(x.stepMonths,money)+' • پیش‌پرداخت: '+toman(x.downIrr)+' • کل پرداخت: '+toman(x.totalIrr)+' • تفاوت با خرید نقدی: '+toman(x.financingDifferenceIrr);
    list(rows,x.lines,line=>'قسط '+money.format(line.sequence)+' • '+toman(line.unitsIrr)+' • سررسید '+faDigits(line.jalali.replaceAll('-','/')));
   }catch(e){if(current()&&revision===previewRevision)status.textContent=e.message;}
   finally{if(current()&&revision===previewRevision)for(const x of form.elements)x.disabled=false;}
@@ -77,7 +78,7 @@ function showInstallmentCard(x,title,toman,money){
   'این پیش‌نمایش مربوط به قیمت ثبت‌شدهٔ نسخه است، نه قیمت امروز کالا.';
  for(const [label,value] of [
   ['قیمت نقدی این نسخه',toman(x.cashIrr)],['مبلغ کل اقساط',toman(x.totalIrr)],
-  ['پیش‌پرداخت',toman(x.downIrr)],['تعداد اقساط ماهانه',money.format(x.count)],
+  ['پیش‌پرداخت',toman(x.downIrr)],['تعداد اقساط',money.format(x.count)],['فاصلهٔ اقساط',installmentInterval(x.stepMonths,money)],
   ['تفاوت با قیمت نقدی',toman(BigInt(x.totalIrr)-BigInt(x.cashIrr))]
  ]){
   const dt=document.createElement('dt'),dd=document.createElement('dd');
@@ -125,6 +126,7 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
     'قیمت نقدی امروز: '+(x.currentCashIrr===null?'در دسترس نیست':toman(x.currentCashIrr)),
     'مبلغ کل طرح: '+toman(x.totalIrr),
     'پیش‌پرداخت: '+toman(x.downIrr),
+    'فاصلهٔ اقساط: '+installmentInterval(x.stepMonths,money),
     'تفاوت با قیمت نقدی همین نسخه: '+toman(BigInt(x.totalIrr)-BigInt(x.cashIrr))
    ],y=>y);
    const note=document.createElement('p');
@@ -209,7 +211,7 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
      field.value=sku.id;updateCash();
      by('installmentDraftTotal').value=inputToman(x.totalIrr);
      by('installmentDraftDown').value=inputToman(x.downIrr);
-     by('installmentDraftCount').value=String(x.count);
+     by('installmentDraftCount').value=String(x.count);by('installmentDraftStep').value=String(x.stepMonths);
      const low=BigInt(x.totalIrr)<BigInt(sku.cashIrr);
      message.textContent='شرایط در فرم کپی شد؛ هنوز نسخهٔ تازه ذخیره نشده است.'+
       (low?' مبلغ کل را دست‌کم به قیمت نقدی امروز برسانید.':'');
@@ -229,7 +231,7 @@ async function loadInstallmentDrafts(prefix,view,{preserveStatus=false,preferred
    const data=new FormData(form),totalIrr=parseToman(data.get('total')),downIrr=parseToman(data.get('down'));
    const number=data.get('count').trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632)));
    if(!totalIrr||!downIrr||!/^\d{1,2}$/.test(number)){message.textContent='مبلغ‌ها و تعداد قسط را به‌صورت عدد وارد کنید.';return;}
-   const input={skuId:x.id,expectedVersion:x.version,expectedCashIrr:x.cashIrr,totalIrr,downIrr,count:Number(number)};
+   const input={skuId:x.id,expectedVersion:x.version,expectedCashIrr:x.cashIrr,totalIrr,downIrr,count:Number(number),stepMonths:Number(data.get('step'))};
    const payload=JSON.stringify(input);if(retry?.payload!==payload)retry={payload,id:crypto.randomUUID()};
    for(const node of form.elements)node.disabled=true;message.textContent='در حال ذخیرهٔ پیش‌نویس…';
    try{

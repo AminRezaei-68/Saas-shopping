@@ -35,6 +35,7 @@ export function localDueDate(instant,offsetMonths){
  const iso=({year,month,day})=>[year,String(month).padStart(2,'0'),String(day).padStart(2,'0')].join('-');
  return {jalali:iso({year,month,day}),localDate:iso(local),lateFromLocalDate:iso(next),timeZone:'Asia/Tehran'};
 }
+export const validSellerInterval=months=>[1,2,3,6].includes(months);
 function money(x){if(!validPrice(x))throw new RangeError('Invalid integer IRR amount');return BigInt(x);}
 export function createSchedule({cashIrr,totalIrr,downIrr,count,stepMonths=1,approvedAt,providerUnit='IRR'}){
  const cash=money(cashIrr),total=money(totalIrr),down=money(downIrr);
@@ -47,7 +48,7 @@ export function createSchedule({cashIrr,totalIrr,downIrr,count,stepMonths=1,appr
  const lines=Array.from({length:count},(_,index)=>({
    sequence:index+1,unitsIrr:String(index===count-1?open-usual*(n-1n):usual),...localDueDate(approvedAt,(index+1)*stepMonths)
  }));
- return {currency:'IRR',providerUnit,cashIrr:String(cash),totalIrr:String(total),downIrr:String(down),financingDifferenceIrr:String(total-cash),lines,version:'fixed-seller-v1'};
+ return {currency:'IRR',providerUnit,cashIrr:String(cash),totalIrr:String(total),downIrr:String(down),financingDifferenceIrr:String(total-cash),stepMonths,lines,version:'fixed-seller-v1'};
 }
 export function allocateOldest(lines,receivedIrr){
  let amount=money(receivedIrr);
