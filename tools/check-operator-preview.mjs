@@ -3,7 +3,19 @@ import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright-core';
 import {tokenFormat} from '../src/security.mjs';
 
-const base='http://127.0.0.1:8781';
+const base='http://127.0.0.1:8781',storefront='http://127.0.0.1:8778';
+const fetchLocal=(url,options={})=>fetch(url,{redirect:'manual',signal:AbortSignal.timeout(3000),...options});
+const publicAdmin=await fetchLocal(storefront+'/admin');
+assert.equal(publicAdmin.status,404,'The storefront must not serve administrator pages');
+const protectedQueue=await fetchLocal(base+'/admin/reviews');
+assert.equal(protectedQueue.status,303);
+assert.equal(protectedQueue.headers.get('location'),'/admin');
+assert.equal(protectedQueue.headers.get('cache-control'),'no-store');
+assert.match(protectedQueue.headers.get('content-security-policy')??'',/frame-ancestors 'none'/);
+const denied=await fetchLocal(base+'/admin/login',{method:'POST',headers:{Origin:storefront}});
+assert.equal(denied.status,403,'The seller preview may not initiate an operator sign-in');
+console.log('PASS isolated operator entry, uncached unauthenticated queue, and seller-origin denial');
+
 const fixture=JSON.parse(await readFile(new URL('../.local/preview/operator-login.json',import.meta.url),'utf8'));
 assert.equal(fixture.username,'admin@preview.test');
 assert.ok(tokenFormat(fixture.password),'Expected the private operator sample login');
