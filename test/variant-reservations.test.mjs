@@ -132,7 +132,7 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await page.locator('#checkout-timer').waitFor({state:'visible'});
   await page.reload();
   await page.locator('#checkout-timer').getByText(/زمان باقی‌مانده برای پرداخت/).waitFor();
-  await page.getByRole('button',{name:'ثبت سفارش',exact:true}).click();
+  await page.getByRole('button',{name:'ثبت سفارش آزمایشی',exact:true}).click();
   await page.locator('#cart-order-result').getByText(/پرداخت و ارسال غیرفعال است/).waitFor();
   assert.deepEqual(await balances(),{[offer.sku]:2,[second.id]:3,[hidden.id]:0});
   const order=(await admin.query('SELECT item_snapshot,payment_state FROM commerce.local_orders WHERE store_id=$1',[store])).rows[0];
@@ -232,7 +232,7 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   await next.locator('#checkout-timer').waitFor({state:'visible'});
   assert.equal(await next.locator('#cart-lines li').count(),1);
   assert.deepEqual(await balances(),{[offer.sku]:3,[second.id]:4,[hidden.id]:0});
-  await next.getByRole('button',{name:'ثبت سفارش',exact:true}).click();
+  await next.getByRole('button',{name:'ثبت سفارش آزمایشی',exact:true}).click();
   await next.locator('#cart-order-result').getByText(/پرداخت و ارسال غیرفعال است/).waitFor();
   const subset=(await admin.query('SELECT item_snapshot,goods_subtotal_irr::text,payment_state FROM commerce.local_orders WHERE store_id=$1 ORDER BY created_at DESC LIMIT 1',[store])).rows[0];
   assert.deepEqual(subset.item_snapshot.map(x=>x.title),['کالای دونوعی • رنگ اول']);

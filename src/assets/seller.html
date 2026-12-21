@@ -6,7 +6,7 @@
 <script type="module" src="/assets/seller.js"></script>
 <body><header><a href="/seller">پیشخوان فروشنده</a><small>پیش‌نمایش محلی</small></header>
 <main>
-<section class="intro"><h1>فروشگاه خودت</h1><p>درخواست راه‌اندازی، ساخت کالا و موجودی فروشگاه را از همین‌جا مدیریت کن.</p></section>
+<section class="intro" id="sellerIntro"><h1>فروشگاه خودت</h1><p>درخواست راه‌اندازی، ساخت کالا و موجودی فروشگاه را از همین‌جا مدیریت کن.</p></section>
 <p id="status" role="status" aria-live="polite"></p>
 <section id="sign-in"><h2>ورود به حساب فروشنده</h2><form id="login">
 <label for="email">ایمیل</label><input id="email" name="email" type="email" autocomplete="username" required>
@@ -14,24 +14,27 @@
 <button>ورود</button></form></section>
 <section id="workspace" hidden>
 <button type="button" class="secondary" id="logout">خروج از حساب</button>
-<section><h2>درخواست راه‌اندازی</h2><p id="applicationHint" role="status"></p><ul id="applications"></ul><button type="button" id="reviseApplication" hidden>اصلاح و ارسال دوباره</button><div id="noAgreement" hidden>توافق‌نامهٔ فعال در دسترس نیست.</div>
+<section id="sellerHome"><h2>مدیریت فروشگاه</h2>
+<p id="emptyStores" hidden>فروشگاه تأییدشده‌ای برای این حساب نیست.</p>
+<label for="stores">فروشگاه</label><select id="stores"></select>
+<p id="storeLink"></p>
+<nav id="catalogShortcuts" aria-label="کارهای فروشگاه" hidden>
+<a id="newOfferLink" class="catalog-shortcut primary" href="#newOfferTitle" hidden>افزودن کالا</a>
+<a class="catalog-shortcut" href="#catalogListTitle">فهرست کالاها</a>
+<a class="catalog-shortcut" id="ordersShortcut" href="#local-orders-title" hidden>سفارش‌ها</a>
+<a class="catalog-shortcut" id="dashboardShortcut" href="#dashboard-title" hidden>گزارش‌ها</a>
+<button id="importShortcut" type="button" class="catalog-shortcut" hidden>ثبت گروهی کالا</button>
+</nav>
+<p id="catalogNextStep" role="status" hidden></p>
+<details id="onboardingPanel" open><summary>درخواست راه‌اندازی فروشگاه</summary><p id="applicationHint" role="status"></p><ul id="applications"></ul><button type="button" id="reviseApplication" hidden>اصلاح و ارسال دوباره</button><div id="noAgreement" hidden>توافق‌نامهٔ فعال در دسترس نیست.</div>
 <form id="apply" hidden>
 <p>برای این درخواست مدرک هویتی لازم نیست. فقط اطلاعات کسب‌وکار را وارد کنید.</p>
 <label for="business">نام کسب‌وکار</label><input id="business" name="businessName" maxlength="120" required>
 <label for="slug">نشانی پیشنهادی فروشگاه</label><input id="slug" name="storeSlug" dir="ltr" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" maxlength="63" required>
 <details><summary id="agreementTitle">متن توافق‌نامه</summary><p id="agreementContent"></p></details>
 <label class="check"><input name="accepted" type="checkbox" required> این نسخه را می‌پذیرم.</label>
-<button>ارسال درخواست</button></form></section>
-<section><h2>فروشگاه‌ها و کالاها</h2>
-<p id="emptyStores" hidden>فروشگاه تأییدشده‌ای برای این حساب نیست.</p>
-<label for="stores">فروشگاه</label><select id="stores"></select>
-<p id="storeLink"></p>
-<nav id="catalogShortcuts" aria-label="مدیریت کالاها" hidden>
-<a id="newOfferLink" class="catalog-shortcut primary" href="#newOfferTitle" hidden>افزودن کالا</a>
-<a class="catalog-shortcut" href="#catalogListTitle">فهرست کالاها</a>
-<button id="importShortcut" type="button" class="catalog-shortcut" hidden>ثبت گروهی کالا</button>
-</nav>
-<p id="catalogNextStep" role="status" hidden></p>
+<button>ارسال درخواست</button></form></details>
+
 <section id="billing" hidden aria-labelledby="billing-title"><h3 id="billing-title">اشتراک فروشنده</h3>
 <p id="billingState"></p><p id="billingPlan"></p><p id="billingNext"></p>
 <section id="billingLimits" hidden aria-labelledby="billing-limits-title"><h4 id="billing-limits-title">مصرف و سقف‌های پلن</h4><ul id="billingLimitsRows"></ul><p>کالاهای پیش‌نویس و منتشرشده شمرده می‌شوند، نه رنگ‌ها و مدل‌های هر کالا. هر حساب فعال تیم و عکس یکسان در فروشگاه‌های این کسب‌وکار فقط یک‌بار شمرده می‌شود.</p></section>

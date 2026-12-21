@@ -19,7 +19,9 @@
     "check:preview-layout": "node tools/check-preview-layout.mjs",
     "check:demo-journey": "node tools/check-demo-journey.mjs",
     "check:preview-acceptance": "node tools/check-preview-acceptance.mjs",
-    "check:docs": "python3 tools/check_docs.py"
+    "check:docs": "python3 tools/check_docs.py",
+    "start:operator-preview": "node tools/start-operator-preview.mjs",
+    "check:operator-preview": "node tools/check-operator-preview.mjs"
   },
   "dependencies": {
     "pg": "8.16.3",

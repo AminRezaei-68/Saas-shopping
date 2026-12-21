@@ -17,3 +17,5 @@ section:not(.intro){margin:1rem 0}#workspace>section,#sign-in{border:1px solid #
 #catalogShortcuts .catalog-shortcut:hover{text-decoration:underline}
 #catalogShortcuts .catalog-shortcut:focus-visible,#newOfferTitle:focus,#catalogListTitle:focus{outline:2px solid #914819;outline-offset:3px}
 #newOfferTitle,#catalogListTitle,#importBox{scroll-margin-block-start:1rem}
+
+#sellerHome>h2{margin-top:0}#onboardingPanel{margin:1rem 0;border-radius:.65rem}#onboardingPanel summary{cursor:pointer}#storeLink{margin-block:.45rem}#catalogShortcuts{margin-top:.55rem}

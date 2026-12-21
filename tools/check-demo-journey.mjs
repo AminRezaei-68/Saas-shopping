@@ -29,6 +29,11 @@ try{
  const buyer=await contextFor('buyer');
  try{
   const page=await buyer.newPage();
+  assert.equal((await page.goto(origin+demo)).status(),200);
+  const filters=page.locator('.catalog-options');
+  assert.equal(await filters.evaluate(node=>node.open),false);
+  await filters.locator('summary').click();
+  assert.equal(await page.getByLabel('کمترین قیمت (تومان)',{exact:true}).isVisible(),true);
   assert.equal((await page.goto(origin+product)).status(),200);
   await page.locator('#choice-sku').waitFor();
   const option=await page.locator('#choice-sku option[data-available="true"]').first().getAttribute('value');
@@ -39,7 +44,17 @@ try{
   await page.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
   await page.locator('#cart-lines li').first().waitFor();
   assert.equal(await page.locator('#cart-lines li').count(),1);
-  assert.equal(await page.getByRole('button',{name:'پرداخت',exact:true}).count(),1);
+  const pay=page.getByRole('button',{name:'پرداخت',exact:true});
+  assert.equal(await pay.count(),1);
+  const box=await pay.boundingBox();
+  assert.ok(box&&box.y+box.height<=800,'Mobile payment control is above the viewport end');
+  const city=page.getByLabel('شهر تحویل',{exact:true});
+  assert.equal(await city.isVisible(),false);
+  if(await page.getByLabel('روش تحویل',{exact:true}).isVisible()){
+   await page.getByLabel('روش تحویل',{exact:true}).selectOption('pickup');
+   await page.waitForFunction(()=>!document.querySelector('#cart-pay').disabled);
+   assert.equal(await city.isVisible(),false);
+  }
   assert.equal(await page.locator('#cart-reserve').isVisible(),false);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   const direct=await buyer.newPage();
@@ -68,7 +83,11 @@ try{
   await payment.getByRole('heading',{name:'سوابق تمرین پرداخت',exact:true}).waitFor();
   assert.equal(await payment.locator('input[type=password],input[type=file]').count(),0);
   answers.gatewayNotConnected=true;
-  await page.getByRole('link',{name:'افزودن کالا',exact:true}).click();
+  const createLink=page.getByRole('link',{name:'افزودن کالا',exact:true});
+  assert.equal(await page.locator('#onboardingPanel').evaluate(node=>node.open),false);
+  const shortcut=await createLink.boundingBox();
+  assert.ok(shortcut&&shortcut.y+shortcut.height<800,'Main seller action is above the viewport end');
+  await createLink.click();
   await page.waitForURL(/#newOfferTitle$/);
   assert.equal(await page.getByLabel('رنگ یا مدل',{exact:true}).inputValue(),'معمولی');
   assert.equal(await page.locator('#offerWebAddress').evaluate(x=>x.open),false);

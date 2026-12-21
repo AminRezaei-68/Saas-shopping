@@ -410,11 +410,13 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await method.selectOption('pickup');
    assert.match(await page.locator('#shipping-cost').textContent(),/رایگان/);
    const city=page.getByLabel('شهر تحویل',{exact:true});
+   assert.equal(await city.isVisible(),false);
+   await method.selectOption('seller_delivery');
    await city.selectOption('other');
    await page.getByText('ارسال فروشگاه به این شهر فعال نیست.',{exact:true}).waitFor();
-   assert.equal(await method.locator('option[value=seller_delivery]').isDisabled(),true);
+   assert.equal(await pay.isDisabled(),true);
    await city.selectOption('tehran');
-   await method.selectOption('seller_delivery');
+   assert.equal(await pay.isEnabled(),true);
    assert.match(await page.locator('#shipping-free-note').textContent(),/۹٬۹۰۰٫۵ تومان تا ارسال رایگان/);
    await page.getByRole('button',{name:'افزایش تعداد محصول اول'}).click();
    await page.getByText('این سفارش مشمول ارسال رایگان است.',{exact:true}).waitFor();
@@ -455,11 +457,13 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    const newBuyer=await browser.newPage({viewport:{width:390,height:844}});
    await newBuyer.goto(addr+'/shop/test-cart-a/cart');
    const newBuyerCity=newBuyer.getByLabel('شهر تحویل',{exact:true});
-   const pricedOption=newBuyer.getByLabel('روش تحویل',{exact:true}).locator('option[value=seller_delivery]');
+   const newBuyerMethod=newBuyer.getByLabel('روش تحویل',{exact:true});
+   const pricedOption=newBuyerMethod.locator('option[value=seller_delivery]');
+   await newBuyerMethod.selectOption('seller_delivery');
    await newBuyerCity.selectOption('tehran');
-   assert.equal(await pricedOption.isDisabled(),true);
+   await newBuyer.getByText('ارسال فروشگاه به این شهر فعال نیست.',{exact:true}).waitFor();
    await newBuyerCity.selectOption('karaj');
-   assert.equal(await pricedOption.isDisabled(),false);
+   await newBuyer.getByText('ارسال فروشگاه به این شهر در دسترس است.',{exact:true}).waitFor();
    assert.match(await pricedOption.textContent(),/۶۵٬۰۰۰٫۵ تومان/);
    await seller.getByRole('group',{name:'ارسال توسط فروشگاه',exact:true}).getByRole('checkbox',{name:'نمایش در سبد خرید',exact:true}).uncheck();
    await seller.getByRole('button',{name:'ذخیرهٔ ارسال توسط فروشگاه',exact:true}).click();
@@ -574,12 +578,20 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await weightedBuyer.goto(addr+'/shop/test-cart-a/products/cart-product-a');
    await weightedBuyer.locator('#cart-add').click();
    await weightedBuyer.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
-   await weightedBuyer.getByLabel('شهر تحویل',{exact:true}).selectOption('karaj');
+   const cityField=weightedBuyer.getByLabel('شهر تحویل',{exact:true});
+   assert.equal(await cityField.isVisible(),false);
    const choice=weightedBuyer.getByLabel('روش تحویل',{exact:true}), weightedPay=weightedBuyer.getByRole('button',{name:'پرداخت',exact:true});
    await choice.selectOption('seller_delivery');
+   await cityField.waitFor();
+   assert.equal(await weightedPay.isDisabled(),true);
+   await cityField.selectOption('other');
+   await weightedBuyer.getByText('ارسال به این شهر در دسترس نیست. روش دیگری انتخاب کنید.',{exact:true}).waitFor();
+   assert.equal(await weightedPay.isDisabled(),true);
+   await cityField.selectOption('karaj');
    await weightedBuyer.getByText(/هزینهٔ ارسال این سبد مشخص نیست/).waitFor();
    assert.equal(await weightedPay.isDisabled(),true);
    await choice.selectOption('pickup');
+   assert.equal(await cityField.isVisible(),false);
    assert.equal(await weightedPay.isDisabled(),false);
    await admin.query('UPDATE commerce.local_sku_package_weights SET weight_g=1001 WHERE sku_id=$1',[skuA]);
    await choice.selectOption('seller_delivery');
@@ -602,7 +614,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    assert.equal(await weightedBuyer.locator('#shipping-eta').textContent(),etaText);
    const [weightedOrder]=await Promise.all([
     weightedBuyer.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/orders'),{timeout:8000}),
-    weightedBuyer.getByRole('button',{name:'ثبت سفارش',exact:true}).click()
+    weightedBuyer.getByRole('button',{name:'ثبت سفارش آزمایشی',exact:true}).click()
    ]);
    assert.equal(weightedOrder.status(),201,await weightedOrder.text());
    await weightedBuyer.getByRole('link',{name:'مشاهدهٔ سفارش',exact:true}).click();

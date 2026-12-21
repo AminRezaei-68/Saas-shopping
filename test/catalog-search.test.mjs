@@ -165,6 +165,8 @@ test('public price filters and pagination show only published shop offers', {ski
    await page.getByRole('link',{name:'صفحهٔ قبل'}).click();
    await page.waitForURL(url=>url.searchParams.get('p')==='1');
    assert.equal(await page.locator('section[aria-label="کالاها"] article').count(),24);
+   assert.equal(await page.locator('.catalog-options').evaluate(node=>node.open),false);
+   await page.locator('.catalog-options summary').click();
    await page.getByLabel('مرتب‌سازی').selectOption('low');
    await page.getByRole('button',{name:'جست‌وجو',exact:true}).click();
    await page.getByRole('link',{name:'صفحهٔ بعد'}).click();

@@ -71,7 +71,7 @@ test('pickup uses its own preparation and handover instead of simulated shipment
    assert.match(await buyer.locator('#shipping-cost').textContent(),/رایگان/);
    await buyer.getByRole('button',{name:'پرداخت',exact:true}).click();
    await buyer.getByText(/هیچ پرداختی انجام نشده است/).waitFor();
-   await buyer.getByRole('button',{name:'ثبت سفارش',exact:true}).click();
+   await buyer.getByRole('button',{name:'ثبت سفارش آزمایشی',exact:true}).click();
    await buyer.getByRole('link',{name:'مشاهدهٔ سفارش',exact:true}).click();
    await buyer.locator('#guest-history-list summary').first().click();
    await buyer.getByText('وضعیت آزمایشی: ثبت سفارش (بدون تحویل واقعی)',{exact:true}).waitFor();

@@ -14,7 +14,7 @@ function list(el,items,render){
  el.replaceChildren();
  for(const x of items){const li=document.createElement('li');li.textContent=render(x);el.append(li);}
 }
-function openWorkspace(signedIn){by('sign-in').hidden=signedIn;by('workspace').hidden=!signedIn;}
+function openWorkspace(signedIn){by('sign-in').hidden=signedIn;by('workspace').hidden=!signedIn;by('sellerIntro').hidden=signedIn&&shops.length>0;}
 const billingStates={not_configured:'هنوز پلنی ثبت نشده است.',scheduled:'اشتراک برای آینده ثبت شده است.',trial:'دورهٔ آزمایشی',active:'فعال',grace:'مهلت تمدید',expired:'منقضی',cancelled:'لغوشده'};
 async function loadBilling(chosen,view){
  const same=()=>view===viewCounter&&selected?.id===chosen.id&&!by('workspace').hidden;
@@ -550,7 +550,7 @@ async function loadOffers(){
  by('paymentRunner').hidden=true;by('paymentRunnerForm').hidden=true;by('paymentRunnerForm').onsubmit=null;
  by('paymentRunnerScenario').value='approve';by('paymentRunnerScenario').disabled=false;
  by('paymentRunnerOrder').disabled=false;by('paymentRunnerForm').querySelector('button').disabled=false;
- by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
+ by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('ordersShortcut').hidden=true;by('dashboardShortcut').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  by('stockAlerts').hidden=true;by('stockAlerts').open=false;by('stockAlerts').ontoggle=null;
  by('returnMetrics').hidden=true;by('returnMetricCells').replaceChildren();
  by('opsReportCsv').hidden=true;by('opsReportCsv').removeAttribute('href');
@@ -565,7 +565,7 @@ async function loadOffers(){
  const billing=loadBilling(chosen,view);
  const theme=loadTheme(chosen,view);
  const categories=loadCategories(view);
- if(chosen.published){const a=document.createElement('a');a.textContent='مشاهدهٔ ویترین عمومی فروشگاه';a.href='/shop/'+encodeURIComponent(chosen.slug);goTo.append(a);}
+ if(chosen.published){const a=document.createElement('a');a.textContent='دیدن ویترین';a.href='/shop/'+encodeURIComponent(chosen.slug);goTo.append(a);}
  else goTo.textContent='ویترین این فروشگاه هنوز منتشر نشده است.';
  const prefix='/api/tenants/'+chosen.tenant+'/stores/'+chosen.id;
  const shipping=loadShipping(prefix,view);
@@ -585,7 +585,7 @@ async function loadOffers(){
   else if(hasPublished&&!chosen.published)nextStep.textContent='کالای تأییدشده در فهرست هست، اما ویترین این فروشگاه هنوز منتشر نشده است.';
   nextStep.hidden=!nextStep.textContent;
  }
- by('dashboard').hidden=!stats;
+ by('dashboard').hidden=!stats;by('dashboardShortcut').hidden=!stats;
  if(!stats)return;
  by('opsReport').href=prefix+'/overview.html';
  by('catalogExport').hidden=!stats.canExportCatalog;
@@ -861,7 +861,7 @@ async function loadLocalOrders(prefix,view){
    }row.append(details);el.append(row);
   }
   by('localOrdersStatus').textContent=orders.length?'':'هنوز سفارش آزمایشی ثبت نشده است.';
-  by('localOrders').hidden=false;
+  by('localOrders').hidden=false;by('ordersShortcut').hidden=false;
  }catch(e){if(e.status!==404&&view===viewCounter)show('سفارش‌های آزمایشی فعلاً در دسترس نیستند.');}
 }
 function renderThemeSample(){
@@ -1239,6 +1239,7 @@ function addDraftEditor(details,api,row,choices,setSummary){
 }
 async function load(){
  shops=await request('/api/me/stores');openWorkspace(true);
+ by('onboardingPanel').open=shops.length===0;
  const target=by('stores');target.replaceChildren();by('emptyStores').hidden=shops.length!==0;target.disabled=shops.length===0;
  for(const x of shops){const o=document.createElement('option');o.value=x.id;o.textContent=x.label;target.append(o);}
  selected=shops.find(x=>x.id===selected?.id)??shops[0];target.value=selected?.id??'';

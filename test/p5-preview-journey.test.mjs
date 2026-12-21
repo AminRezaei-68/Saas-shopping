@@ -57,8 +57,8 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
   await buyer.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).click();
   assert.deepEqual(await stock(),{on_hand:2,reserved:0});
   await buyer.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
-  await buyer.getByLabel('شهر تحویل',{exact:true}).selectOption('tehran');
   await buyer.getByLabel('روش تحویل',{exact:true}).selectOption('seller_delivery');
+  await buyer.getByLabel('شهر تحویل',{exact:true}).selectOption('tehran');
   await buyer.getByText('هزینهٔ تحویل: ۴۹٬۰۰۰ تومان',{exact:true}).waitFor();
   await buyer.getByText('تحویل تخمینی: ۲ تا ۴ روز پس از تکمیل خرید',{exact:true}).waitFor();
   const increase=buyer.getByRole('button',{name:/افزایش تعداد.*آبی/});
@@ -80,8 +80,8 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
   await variants.selectOption(blue);
   await buyer.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).click();
   await buyer.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
-  await buyer.getByLabel('شهر تحویل',{exact:true}).selectOption('tehran');
   await buyer.getByLabel('روش تحویل',{exact:true}).selectOption('seller_delivery');
+  await buyer.getByLabel('شهر تحویل',{exact:true}).selectOption('tehran');
   await buyer.getByText('هزینهٔ تحویل: ۴۹٬۰۰۰ تومان',{exact:true}).waitFor();
 
   assert.match(await buyer.locator('#shipping-total').textContent(),/۱٬۲۹۹٬۰۰۰ تومان/);
@@ -100,7 +100,7 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
   await buyer.locator('#checkout-timer').waitFor();
   assert.deepEqual(await stock(),{on_hand:2,reserved:1});
   const [placed]=await Promise.all([buyer.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/orders'),{timeout:10000}),
-   buyer.getByRole('button',{name:'ثبت سفارش',exact:true}).click()]);
+   buyer.getByRole('button',{name:'ثبت سفارش آزمایشی',exact:true}).click()]);
   assert.equal(placed.status(),201);
   const {id:orderId,paymentEnabled,fulfillmentEnabled}=await placed.json();
   assert.equal(paymentEnabled,false);assert.equal(fulfillmentEnabled,false);

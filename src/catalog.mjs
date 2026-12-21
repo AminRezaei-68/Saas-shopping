@@ -213,7 +213,7 @@ export function toman(irr){
 function cartPanel(slug,stage,shipping,coverage){
  const base='/shop/'+esc(slug), pay=stage==='checkout', cart=stage==='cart', orders=stage==='orders';
  const names={pickup:'تحویل حضوری',seller_delivery:'ارسال توسط فروشگاه'};
- const cities=coverage?.length?`<label for="shipping-city">شهر تحویل</label><select id="shipping-city" data-covered="${esc(coverage.join(','))}"><option value="">انتخاب شهر</option>${Object.entries(shippingCities).map(([v,label])=>`<option value="${v}">${label}</option>`).join('')}<option value="other">سایر شهرها</option></select><p id="shipping-city-note" role="status"></p>`:'';
+ const cities=coverage?.length?`<div id="shipping-city-fields" hidden><label for="shipping-city">شهر تحویل</label><select id="shipping-city" data-covered="${esc(coverage.join(','))}"><option value="">انتخاب شهر</option>${Object.entries(shippingCities).map(([v,label])=>`<option value="${v}">${label}</option>`).join('')}<option value="other">سایر شهرها</option></select><p id="shipping-city-note" role="status"></p></div>`:'';
  const delivery=shipping.length?`<label for="shipping-method">روش تحویل</label><select id="shipping-method"><option value="">انتخاب روش تحویل</option>${shipping.map(x=>`<option value="${esc(x.method)}" data-cash="${esc(x.cash_irr)}" data-base="${esc(x.cash_irr)}" data-weighted="${x.weight_per_kg_irr?'yes':''}" data-eta-min="${esc(x.eta_min_days??'')}" data-eta-max="${esc(x.eta_max_days??'')}" data-free-above="${esc(x.free_above_irr??'')}" data-rates="${esc(JSON.stringify(x.city_rates))}">${names[x.method]}${x.coverage||x.weight_per_kg_irr?'':' • '+(x.cash_irr==='0'?'رایگان':toman(x.cash_irr))}</option>`).join('')}</select>`:'';
  return `<section class="local-cart" data-local-cart data-stage="${stage}" data-shop="${esc(slug)}"${pay||cart||orders?'':' hidden'}>
  ${pay||cart?'<h1 id="cart-heading" tabindex="-1">'+(pay?'پرداخت':'سبد خرید')+'</h1>':''}
@@ -221,14 +221,14 @@ function cartPanel(slug,stage,shipping,coverage){
  <div class="buy-layout"${pay||cart?'':' hidden'}>
   <section class="buy-card" aria-label="کالاهای سبد"><ul id="cart-lines"></ul><a href="${pay?base+'/cart':base}">${pay?'بازگشت به سبد خرید':'ادامهٔ خرید'}</a></section>
   <aside class="buy-card buy-summary"><h2>خلاصهٔ سفارش</h2><p id="cart-total" role="status" aria-atomic="true" tabindex="-1"></p>
-   ${cart?cities+delivery:''}<p id="shipping-cost" role="status"></p><p id="shipping-free-note" role="status" hidden></p><p id="shipping-total"></p><p id="shipping-eta" role="status" hidden></p>
-   ${cart?'<button id="cart-pay" type="button" disabled>پرداخت</button>':''}
+   ${cart?delivery+cities:''}<p id="shipping-cost" role="status"></p><p id="shipping-free-note" role="status" hidden></p><p id="shipping-total"></p><p id="shipping-eta" role="status" hidden></p>
+   ${cart?'<div class="cart-action"><span id="cart-action-total" aria-hidden="true"></span><button id="cart-pay" type="button" aria-describedby="shipping-cost" disabled>پرداخت</button></div>':''}
    ${pay?'<p class="preview-note">پرداخت واقعی در نسخهٔ آزمایشی فعال نیست.</p>':''}
    <p id="checkout-timer" role="timer" aria-live="off" hidden></p><p id="cart-result" role="status"></p>
    <button id="cart-reserve" type="button" hidden disabled>پرداخت</button>
    <section id="cart-recovery" hidden aria-labelledby="cart-recovery-title"><h3 id="cart-recovery-title">این کالاها در دسترس نیستند</h3>
     <ul id="cart-excluded"></ul><p id="cart-recovery-note"></p><button id="cart-available" type="button" hidden>پرداخت فقط برای اقلام موجود</button></section>
-   <div id="checkout-demo" hidden><button id="cart-order" type="button" hidden>ثبت سفارش</button><button id="cart-cancel-order" class="secondary" type="button" hidden>لغو سفارش</button></div>
+   <div id="checkout-demo" hidden><button id="cart-order" type="button" hidden>ثبت سفارش آزمایشی</button><button id="cart-cancel-order" class="secondary" type="button" hidden>لغو سفارش</button></div>
    <p id="cart-order-result" role="status"></p><a id="view-orders" href="${base}/orders" hidden>مشاهدهٔ سفارش</a>
   </aside>
  </div>
@@ -343,16 +343,18 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
  const categoryLabels=new Map(cats.map(x=>[x.slug,x.label]));
  const results=pageResult.rows;
  const list=results.slice(0,24);
+ const detailsOpen=Boolean(f.validationError||f.lower||f.upper||f.category||f.sort!=='recent');
  const form=(f.validationError?'<p role="alert" id="catalog-filter-error">'+esc(f.validationError)+'</p>':'')+
   '<form method="get" class="catalog-filters"'+(f.validationError?' aria-describedby="catalog-filter-error"':'')+'>'+
   '<label for="q">جست‌وجوی کالا<input id="q" name="q" maxlength="80" value="'+esc(f.q)+'"></label>'+
+  '<button>جست‌وجو</button><details class="catalog-options"'+(detailsOpen?' open':'')+'><summary>فیلترها و مرتب‌سازی</summary><div>'+
   '<label for="price-min">کمترین قیمت (تومان)<input id="price-min" name="min" inputmode="decimal" maxlength="20" value="'+esc(f.lower)+'"></label>'+
   '<label for="price-max">بیشترین قیمت (تومان)<input id="price-max" name="max" inputmode="decimal" maxlength="20" value="'+esc(f.upper)+'"></label>'+
   (cats.length||f.category?'<label for="catalog-category">دسته<select id="catalog-category" name="cat"><option value="">همهٔ دسته‌ها</option>'+
    (f.category&&!categoryLabels.has(f.category)?'<option value="'+esc(f.category)+'" selected>دستهٔ در دسترس نیست</option>':'')+
    cats.map(x=>'<option value="'+esc(x.slug)+'"'+(x.slug===f.category?' selected':'')+'>'+esc((categoryLabels.has(x.parent_slug)?categoryLabels.get(x.parent_slug)+' / ':'')+x.label)+'</option>').join('')+'</select></label>':'')+
   '<label for="catalog-sort">مرتب‌سازی<select id="catalog-sort" name="sort">'+Object.entries(sorts).map(([k,v])=>'<option value="'+k+'"'+(k===f.sort?' selected':'')+'>'+v+'</option>').join('')+'</select></label>'+
-  '<button>جست‌وجو</button><a href="/shop/'+esc(key)+'">پاک‌کردن فیلترها</a></form>';
+  '<a href="/shop/'+esc(key)+'">پاک‌کردن فیلترها</a></div></details></form>';
  return shell(store,'<section class="intro"><h1>'+esc(store.label)+'</h1><p>'+esc(store.headline||'کالاهای فروشگاه')+'</p>'+form+'</section>'+
   (f.validationError?'':list.length?'<section class="grid" aria-label="کالاها">'+list.map(x=>'<article><h2><a href="/shop/'+esc(key)+'/products/'+esc(x.slug)+'">'+esc(x.title)+'</a></h2><p class="price">'+toman(x.cash_irr)+'</p><p>'+esc([...x.description].slice(0,200).join(''))+'</p></article>').join('')+'</section>':'<p role="status">کالایی برای نمایش پیدا نشد.</p>')+
   (f.validationError?'':catalogNav(key,f,results.length>24,recentAnchorPreview&&recentUnfiltered?list.at(-1)?.slug:null)),localCheckout);
@@ -362,7 +364,7 @@ export const css='*{box-sizing:border-box}body{margin:0;background:#f8f2e9;color
 
 export const themeCss='.local-cart{margin-top:2rem;padding:1rem;border:1px solid #6f766a;border-radius:.75rem}.local-cart li{margin-block:.5rem}.local-cart li button,#cart-add{margin-inline-start:.5rem;margin-block-start:.5rem}.local-cart button:disabled{opacity:.55} .theme-electronics{background:#edf4fa;color:#17283d}.theme-electronics .intro{background:#dbeafe;border-inline-start:5px solid #1d4ed8}.theme-electronics header,.theme-electronics footer{background:#142d4d;color:#fff}.theme-electronics button{background:#174399}.theme-electronics a:not(header a),.theme-electronics .price{color:#143f77}.theme-electronics article{border-color:#a8bed5;border-radius:.35rem}.theme-minimal{background:#faf9f6;color:#262324}.theme-minimal .intro{background:#f2eee9;border-radius:0;border-bottom:1px solid #65575a}.theme-minimal .grid{gap:1.75rem}.theme-minimal header,.theme-minimal footer{background:#392e31;color:#fff}.theme-minimal button{background:#5b3444}.theme-minimal a:not(header a),.theme-minimal .price{color:#652f48}.theme-minimal article{border-color:#cfc2bc;border-radius:.1rem}';
 
-export const catalogCss='#variant-alternatives ul{display:flex;flex-wrap:wrap;gap:.5rem;list-style:none;padding:0}#variant-alternatives button{white-space:normal;text-wrap:wrap;text-align:start} .catalog-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.65rem;align-items:end}.catalog-filters input,.catalog-filters select{display:block;width:100%;font:inherit;border:1px solid #6b7165;border-radius:.5rem;padding:.45rem;background:#fff}.catalog-pages{display:flex;gap:1rem;flex-wrap:wrap;margin-block:1.5rem}';
+export const catalogCss='#variant-alternatives ul{display:flex;flex-wrap:wrap;gap:.5rem;list-style:none;padding:0}#variant-alternatives button{white-space:normal;text-wrap:wrap;text-align:start} .catalog-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.65rem;align-items:end}.catalog-filters input,.catalog-filters select{display:block;width:100%;font:inherit;border:1px solid #6b7165;border-radius:.5rem;padding:.45rem;background:#fff}.catalog-pages{display:flex;gap:1rem;flex-wrap:wrap;margin-block:1.5rem}.catalog-options{grid-column:1/-1}.catalog-options summary{display:list-item;padding:.4rem 0;cursor:pointer}.catalog-options>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.5rem}.catalog-options>div>a{align-self:end}';
 
 export const receiptCss=`
 #local-order-receipt{max-width:min(45rem,calc(100% - 1rem));max-height:90vh;padding:1rem;border:1px solid #777;border-radius:.6rem;background:#fff;color:#171717;overflow:auto}
@@ -418,4 +420,11 @@ button{min-height:44px;cursor:pointer}button:disabled{cursor:default}button.seco
 .order-tracking li[data-done]::before{content:"✓ ";color:#25603c}
 .preview-note{color:#535853;font-size:.9rem;border-block-start:1px solid #ddd;padding-block-start:.55rem}
 @media(max-width:700px){.buy-layout{grid-template-columns:minmax(0,1fr)}.shop-header{padding:.7rem}.shop-header nav{gap:.4rem}}
+#cart-action-total{display:none}
+@media(max-width:540px){
+  [data-stage="cart"] .buy-layout{padding-bottom:5.2rem}
+  [data-stage="cart"] .cart-action{position:fixed;inset:auto 0 0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:.45rem;background:#fffefa;border-top:1px solid #d6cec0;padding:.6rem 1rem calc(.5rem + env(safe-area-inset-bottom))}
+  #cart-action-total{display:block;color:#23372e;font-weight:650;font-size:.88rem;min-width:0;overflow-wrap:anywhere}
+  .buy-summary #cart-pay{width:auto;min-width:6.25rem;margin:0}
+}
 `;

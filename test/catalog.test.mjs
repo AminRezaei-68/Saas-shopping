@@ -270,7 +270,7 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
     JOIN commerce.skus k ON k.id=b.sku_id WHERE k.offer_id=$1`,[automatic.id])).rows;
    assert.deepEqual(automaticStock,[{on_hand:0,reserved:0}]);
    assert.equal((await r('/shop/test-catalog/products/'+automatic.slug)).status,404);
-   await page.getByRole('link',{name:'مشاهدهٔ ویترین عمومی فروشگاه'}).click();
+   await page.getByRole('link',{name:'دیدن ویترین',exact:true}).click();
    await page.getByRole('heading',{name:'فروشگاه آزمایش',exact:true}).waitFor();
    assert.equal(await page.getByRole('link',{name:'کتری در تب دوم'}).count(),0);
    assert.deepEqual(errors,[]);
