@@ -60,6 +60,14 @@ try{
   assert.equal(await page.locator('#billingLimitsRows li').count(),4);
   await page.locator('#opsReportCsv').waitFor();
   assert.match(await page.locator('#opsReportCsv').getAttribute('href'),/^\/api\/tenants\/[a-f\d-]+\/stores\/[a-f\d-]+\/overview\.csv$/i);
+  const payment=page.locator('#paymentReadiness');
+  await payment.locator('summary').click();
+  await payment.getByText('درگاه متصل نیست. هیچ پرداخت واقعی انجام نمی‌شود.',{exact:true}).waitFor();
+  assert.equal(await payment.locator('#paymentLiveChecks li').count(),4);
+  await payment.getByText('پرداخت در محیط آزمایشی درگاه هنوز بررسی نشده است.',{exact:true}).waitFor();
+  await payment.getByRole('heading',{name:'سوابق تمرین پرداخت',exact:true}).waitFor();
+  assert.equal(await payment.locator('input[type=password],input[type=file]').count(),0);
+  answers.gatewayNotConnected=true;
   await page.getByRole('link',{name:'افزودن کالا',exact:true}).click();
   await page.waitForURL(/#newOfferTitle$/);
   assert.equal(await page.getByLabel('رنگ یا مدل',{exact:true}).inputValue(),'معمولی');
