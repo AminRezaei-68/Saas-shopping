@@ -31,6 +31,8 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
  const compareVisibility=process.env.COMMERCE_LOAD_SORT_POLICY_HTTP==='1';
  const compareLean=process.env.COMMERCE_LOAD_SORT_UNFILTERED_PRICE==='1';
  const compareSnapshot=process.env.COMMERCE_LOAD_SORT_FROZEN_SNAPSHOT==='1';
+ const useSyncSnapshot=process.env.COMMERCE_LOAD_SORT_SYNC_SNAPSHOT_HTTP==='1';
+ assert.ok(!useSyncSnapshot||compareSnapshot);
  const checkSnapshotSync=process.env.COMMERCE_LOAD_SORT_SYNC_SNAPSHOT==='1';
  const maintenanceTrial=process.env.COMMERCE_LOAD_SORT_MAINTENANCE==='1';
  const leanQuery='SELECT * FROM commerce.benchmark_unfiltered_price_page($1,$2,$3)';
@@ -105,6 +107,14 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   const experiment=await import('./catalog-ordered-price-snapshot.mjs');
   await experiment.installOrderedPriceSnapshot(admin);
   snapshotQueries=experiment.snapshotQueries;
+  if(useSyncSnapshot){
+   await admin.query(await readFile(new URL('./catalog-ordered-price-sync.sql',import.meta.url),'utf8'));
+   await admin.query(`ALTER POLICY bench_frozen_public_store ON commerce.benchmark_ordered_prices
+    USING((tenant_id,store_id) IN (SELECT s.tenant_id,s.id FROM commerce.stores s))`);
+   await admin.query("UPDATE commerce.skus SET cash_irr=2700000 WHERE tenant_id=$1 AND code='own-4'",[tenant]);
+   const args=['benchmark-shop','کتری','high','800000','3000000',1,null];
+   assert.deepEqual((await runtime.query(snapshotQueries.high,args)).rows,(await runtime.query(bounded,args)).rows);
+  }
  }
  if(process.env.COMMERCE_LOAD_SORT_FROZEN_PLAN==='1'){
   assert.ok(compareSnapshot);
@@ -293,7 +303,7 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
    const successful=all.filter(x=>x.pass);
    assert.ok(successful.length);
    assert.equal((await get(name)).pass,true);
-   console.log(JSON.stringify({name,...(compareSnapshot?{variant:flag?'frozen-ordered-snapshot':'existing'}:maintenanceTrial?{variant:flag?'after-fixture-maintenance':'before-fixture-maintenance'}:compareLean?{variant:flag?'late-display-fields':'existing'}:compareVisibility?{variant:flag?(compareCustom?'custom-request-plan':compareGrouped?'group-once-policy-jit-off':'set-membership-jit-off'):'existing'}:compareHigh?{useFloor,variant:candidateName}:{}),concurrency:25,requested:all.length,successful:successful.length,
+   console.log(JSON.stringify({name,...(compareSnapshot?{variant:flag?(useSyncSnapshot?'synchronized-ordered-snapshot':'frozen-ordered-snapshot'):'existing'}:maintenanceTrial?{variant:flag?'after-fixture-maintenance':'before-fixture-maintenance'}:compareLean?{variant:flag?'late-display-fields':'existing'}:compareVisibility?{variant:flag?(compareCustom?'custom-request-plan':compareGrouped?'group-once-policy-jit-off':'set-membership-jit-off'):'existing'}:compareHigh?{useFloor,variant:candidateName}:{}),concurrency:25,requested:all.length,successful:successful.length,
     temporary:all.length-successful.length,p95Ms:p95(successful.map(x=>x.ms)),loadStart,loadEnd:loadavg()[0]}));
   }
  if(compareVisibility)await selectVisibilityPlan(false);
