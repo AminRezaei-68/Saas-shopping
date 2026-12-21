@@ -94,6 +94,10 @@ export async function checkOrderedPriceSync({admin,runtime,tenant}){
     try{await observer.query('ROLLBACK');}finally{observer.release();}
    }
   }
+  if(process.env.COMMERCE_LOAD_SORT_SYNC_SNAPSHOT_MULTI_OFFER==='1'){
+   const {checkMultiOfferReads}=await import('./catalog-ordered-price-multi-offer.mjs');
+   await checkMultiOfferReads({admin,runtime,tenant,home});
+  }
   await admin.query('UPDATE commerce.stores SET published=false WHERE id=$1',[home]);
   assert.deepEqual((await runtime.query(snapshotQueries.high,renamed)).rows,[]);
   assert.equal((await pair(admin)).recorded,'2500000');
