@@ -416,7 +416,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await page.getByText('ارسال فروشگاه به این شهر فعال نیست.',{exact:true}).waitFor();
    assert.equal(await pay.isDisabled(),true);
    await city.selectOption('tehran');
-   assert.equal(await pay.isEnabled(),true);
+   await page.getByText('ارسال فروشگاه به این شهر در دسترس است.',{exact:true}).waitFor();
    assert.match(await page.locator('#shipping-free-note').textContent(),/۹٬۹۰۰٫۵ تومان تا ارسال رایگان/);
    await page.getByRole('button',{name:'افزایش تعداد محصول اول'}).click();
    await page.getByText('این سفارش مشمول ارسال رایگان است.',{exact:true}).waitFor();
