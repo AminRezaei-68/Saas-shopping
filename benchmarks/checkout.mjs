@@ -18,6 +18,10 @@ const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
 const snapshotTrial=process.env.COMMERCE_CHECKOUT_PRICE_SNAPSHOT??'';
 assert.ok(['','existing','synchronized','synchronized-set-store','synchronized-bundled','synchronized-full-bundled','synchronized-projected-categories'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
 const snapshotEnabled=snapshotTrial.startsWith('synchronized');
+const snapshotSort=process.env.COMMERCE_CHECKOUT_SNAPSHOT_SORT??'high';
+assert.ok(['high','low'].includes(snapshotSort)&&(!snapshotTrial?snapshotSort==='high':true));
+const snapshotPage=snapshotSort==='low'?150:1;
+const snapshotNeedle=snapshotSort==='low'?'':'کتری';
 const projectedCats=snapshotTrial==='synchronized-projected-categories';
 const fullBundle=snapshotTrial==='synchronized-full-bundled'||projectedCats;
 const snapshotBundle=snapshotTrial==='synchronized-bundled'||fullBundle;
@@ -28,7 +32,7 @@ const bundleSql=`SELECT
  (SELECT coalesce(jsonb_agg(to_jsonb(c)-'ordinality' ORDER BY c.ordinality),'[]'::jsonb)
   FROM commerce.${projectedCats?'benchmark_snapshot_categories':'public_shop_categories'}($1) WITH ORDINALITY c) AS categories,
  (SELECT coalesce(jsonb_agg((to_jsonb(p)-'ordinality')||jsonb_build_object('cash_irr',p.cash_irr::text) ORDER BY p.ordinality),'[]'::jsonb)
-  FROM commerce.benchmark_snapshot_price_high($1,$2,$3,$4,$5,$6,$7) WITH ORDINALITY p) AS products`;
+  FROM commerce.benchmark_snapshot_price_${snapshotSort}($1,$2,$3,$4,$5,$6,$7) WITH ORDINALITY p) AS products`;
 const distributed=process.env.COMMERCE_CHECKOUT_DISTRIBUTED==='1';
 const instrument=process.env.COMMERCE_CHECKOUT_PROFILE==='1';
 const sampleLocks=process.env.COMMERCE_CHECKOUT_SAMPLE_LOCKS==='1';
@@ -42,6 +46,7 @@ assert.ok(!split||searchPressure,'Use the same search workload when comparing po
 const runtimeLimit=split?reserveConnections:5,readLimit=split?5-reserveConnections:0;
 const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime',max:runtimeLimit,application_name:'checkout-fixture-runtime'});
 const reader=split?new pg.Pool({user:'commerce_runtime',max:readLimit}):null;
+const snapshotPool=reader??runtime;
 const allowedRead=new Set(['public_store','public_shop_categories','public_catalog_page']);
 let broadReads=0,narrowReads=0;
 function noteBroadRead(sql){
@@ -49,7 +54,7 @@ function noteBroadRead(sql){
  if(sql.includes('commerce.public_catalog_broad_low_price('))broadReads++;
  if(sql.includes('commerce.public_catalog_narrow_low_price('))narrowReads++;
 }
-const bundleArgs=['read-pressure','کتری','high','1000000','3000000',1,null];
+const bundleArgs=['read-pressure',snapshotNeedle,snapshotSort,'1000000','3000000',snapshotPage,null];
 const fullBundleSql=bundleSql+`,
  (SELECT to_jsonb(x) FROM (
   SELECT s.slug,s.label,t.preset,t.headline FROM commerce.public_store($1) s
@@ -61,7 +66,7 @@ const routed={query:async(sql,args)=>{
  const context=fullBundle?readContext.getStore():null;
  if(context&&args?.[0]==='read-pressure'){
   if(name==='public_store'&&sql.includes('commerce.public_store_theme(')){
-   context.result=(await runtime.query(fullBundleSql,bundleArgs)).rows[0];
+   context.result=(await snapshotPool.query(fullBundleSql,bundleArgs)).rows[0];
    fullBundleReads++;bundleReads++;
    return {rows:context.result.header?[context.result.header]:[]};
   }
@@ -84,13 +89,13 @@ const routed={query:async(sql,args)=>{
    });
   });
  }
- if(snapshotEnabled&&name==='public_catalog_bounded_price'&&args?.[0]==='read-pressure'&&args[2]==='high'&&args[6]===null){
+ if(snapshotEnabled&&name==='public_catalog_bounded_price'&&args?.[0]==='read-pressure'&&args[2]===snapshotSort&&args[6]===null){
   snapshotReads++;
   const categories=snapshotBundle?waitingCategories.shift():null;
-  if(!categories)return runtime.query(snapshotQueries.high,args);
+  if(!categories)return snapshotPool.query(snapshotQueries[snapshotSort],args);
   bundleReads++;
   try{
-   const {rows:[result]}=await runtime.query(bundleSql,args);
+   const {rows:[result]}=await snapshotPool.query(bundleSql,args);
    categories.resolve({rows:result.categories});
    return {rows:result.products};
   }catch(error){categories.reject(error);throw error;}
@@ -142,6 +147,7 @@ assert.ok(!searchOnly||searchPressure&&listingAdmission&&!abandon&&!stagger&&!sa
 const writeCount=searchOnly?0:concurrency,expectedHolds=searchOnly?0:stock;
 const readerOffers=Number(process.env.COMMERCE_CHECKOUT_READER_OFFERS??1500);
 assert.ok([1500,5000].includes(readerOffers)&& (searchPressure||readerOffers===1500));
+assert.ok(snapshotPage===1||readerOffers===5000);
 const searchWorkers=Number(process.env.COMMERCE_CHECKOUT_SEARCH_WORKERS??25);
 assert.ok([25,40].includes(searchWorkers));
 if(searchWorkers>25)assert.ok(searchPressure&&listingAdmission,'Use the bounded queue for the overload scenario');
@@ -197,11 +203,11 @@ try{
    assert.equal(expected[0].cash_irr,'2400000');
    if(snapshotEnabled)assert.deepEqual((await runtime.query(snapshotQueries.high,args)).rows,expected);
    if(snapshotBundle){
-    const {rows:[result]}=await runtime.query(bundleSql,args);
-    assert.deepEqual(result.products,expected);
+    const {rows:[result]}=await runtime.query(bundleSql,bundleArgs);
+    assert.deepEqual(result.products,(await runtime.query(source,bundleArgs)).rows);
     assert.deepEqual(result.categories,(await runtime.query('SELECT * FROM commerce.public_shop_categories($1)',[args[0]])).rows);
     if(fullBundle){
-     const {rows:[full]}=await runtime.query(fullBundleSql,args);
+     const {rows:[full]}=await runtime.query(fullBundleSql,bundleArgs);
      const {rows:[head]}=await runtime.query(`SELECT s.slug,s.label,t.preset,t.headline FROM commerce.public_store($1) s
       LEFT JOIN LATERAL commerce.public_store_theme(s.slug) t ON true`,[args[0]]);
      assert.deepEqual(full.header,head);
@@ -213,8 +219,9 @@ try{
  }
  if(fullBundle)server.prependListener('request',req=>{
   const url=new URL(req.url,'http://127.0.0.1'),p=url.searchParams;
-  const match=req.method==='GET'&&url.pathname==='/shop/read-pressure'&&[...p].length===4&&
-   p.get('q')==='کتری'&&p.get('sort')==='high'&&p.get('min')==='100000'&&p.get('max')==='300000';
+  const match=req.method==='GET'&&url.pathname==='/shop/read-pressure'&&[...p].length===(snapshotPage===1?4:5)&&
+   p.get('q')===snapshotNeedle&&p.get('sort')===snapshotSort&&(p.get('p')??'1')===String(snapshotPage)&&
+   p.get('min')==='100000'&&p.get('max')==='300000';
   // In the benchmark only, simulate a listing request carrying one response envelope.
   readContext.enterWith(match?{}:null);
  });
@@ -234,7 +241,7 @@ try{
   const data=await res.json();
   return {target,guest,key,status:res.status,data,ms:performance.now()-started};
  }
- const searchPath='/shop/read-pressure?'+new URLSearchParams({q:'کتری',...(snapshotTrial?{sort:'high'}:{cat:'home',sort:'low'}),min:narrowPricePreview?'199000':'100000',max:narrowPricePreview?'201000':'300000'});
+ const searchPath='/shop/read-pressure?'+new URLSearchParams({q:snapshotTrial?snapshotNeedle:'کتری',...(snapshotTrial?{sort:snapshotSort,...(snapshotPage>1?{p:String(snapshotPage)}:{})}:{cat:'home',sort:'low'}),min:narrowPricePreview?'199000':'100000',max:narrowPricePreview?'201000':'300000'});
  let activeSearch=0;
  async function search(signal=AbortSignal.timeout(7000)){
   activeSearch++;
@@ -385,7 +392,7 @@ try{
   return {wave,requests:selected.length,reserved:selected.filter(x=>x.status===201).length,
    activeSearchAtSubmit:Math.min(...selected.map(x=>x.cooperativeReads)),maxMs:percentile(selected.map(x=>x.ms),1)};
  });
- console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotReads,bundleReads,fullBundleReads,projectedCats,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
+ console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotSort:snapshotTrial?snapshotSort:null,snapshotPage:snapshotTrial?snapshotPage:null,snapshotReads,bundleReads,fullBundleReads,projectedCats,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
   orders:0,paymentEnabled:false,searchPressure,broadPricePreview,broadReads,narrowPricePreview,narrowReads,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
