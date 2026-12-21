@@ -130,6 +130,12 @@ try{
   const before=await counts();
   await compareRecentAnchors({admin,runtime,tenant});
   assert.deepEqual(await counts(),before);
+ }else if(process.env.COMMERCE_LOAD_PRICE_REHEARSAL_HTTP==='1'){
+  assert.ok(scale&&mixed&&offersPerStore===5000);
+  const {checkPriceRehearsalHttp}=await import('./catalog-price-rehearsal-http.mjs');
+  const before=await counts();
+  await checkPriceRehearsalHttp({admin,runtime,tenant,store});
+  assert.deepEqual(await counts(),before);
  }else if(process.env.COMMERCE_LOAD_PRICE_SHADOW_HTTP==='1'){
   assert.ok(scale&&mixed&&offersPerStore===5000);
   const {checkPriceShadowHttp}=await import('./catalog-price-shadow-http.mjs');
