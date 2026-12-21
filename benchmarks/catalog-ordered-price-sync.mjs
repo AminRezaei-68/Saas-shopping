@@ -121,6 +121,26 @@ export async function checkOrderedPriceSync({admin,runtime,tenant}){
   await categoryRead();
   console.log(JSON.stringify({categoryAncestryMatched:true,categoryVisibilityFromActiveVariants:true}));
   await assert.rejects(runtime.query('SELECT * FROM commerce.benchmark_ordered_prices'),{code:'42501'});
+  if(process.env.COMMERCE_LOAD_SORT_SYNC_SNAPSHOT_REMOVAL==='1'){
+   const source='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
+   const baseline=[];
+   for(const args of cases)baseline.push((await runtime.query(source,args)).rows);
+   await first.query('BEGIN');
+   await first.query('DROP TRIGGER bench_snapshot_sku_change ON commerce.skus');
+   await first.query('DROP TRIGGER bench_snapshot_offer_change ON commerce.offers');
+   await first.query('DROP FUNCTION commerce.benchmark_snapshot_after_change()');
+   await first.query('DROP FUNCTION commerce.benchmark_snapshot_refresh(uuid,uuid,uuid)');
+   await first.query('DROP TABLE commerce.benchmark_ordered_prices CASCADE');
+   await first.query('COMMIT');
+   for(let ix=0;ix<cases.length;ix++)assert.deepEqual((await runtime.query(source,cases[ix])).rows,baseline[ix]);
+   await admin.query("UPDATE commerce.skus SET active=true,cash_irr=2450000 WHERE tenant_id=$1 AND store_id=$2 AND code='own-4'",[tenant,home]);
+   const rows=(await runtime.query(source,renamed)).rows;
+   assert.deepEqual(rows.map(x=>[x.slug,x.cash_irr]),[['own-4','2450000']]);
+   const removed=(await admin.query("SELECT to_regclass('commerce.benchmark_ordered_prices') IS NULL AS gone")).rows[0];
+   assert.equal(removed.gone,true);
+   console.log(JSON.stringify({projectionRemoved:true,referenceUnchanged:true,regularSkuWriteStillWorks:true}));
+  }
+
   console.log(JSON.stringify({concurrentSkuChanges:true,rolledBackUncommittedDeactivation:true,offerPublication:true,
    changedSearchTitle:true,hiddenStoreDenied:true,storeReopened:true,directProjectionReadDenied:true,fixtureOnly:true}));
  }finally{
