@@ -21,7 +21,8 @@
     "check:preview-acceptance": "node tools/check-preview-acceptance.mjs",
     "check:docs": "python3 tools/check_docs.py",
     "start:operator-preview": "node tools/start-operator-preview.mjs",
-    "check:operator-preview": "node tools/check-operator-preview.mjs"
+    "check:operator-preview": "node tools/check-operator-preview.mjs",
+    "check:pilot": "npm run check:docs && npm run check:preview-acceptance && npm run check:operator-preview"
   },
   "dependencies": {
     "pg": "8.16.3",
