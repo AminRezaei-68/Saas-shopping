@@ -1327,12 +1327,41 @@ by('importShortcut').addEventListener('click',()=>{
  const box=by('importBox');if(box.hidden)return;
  box.open=true;box.querySelector('summary').focus();
 });
+// Keep the navigation scoped to sections the existing permission checks expose.
+const sectionNav=by('sellerSectionNav');
+const sectionLinks=[...sectionNav.querySelectorAll('[data-section]')];
+const syncSectionNav=()=>{
+ for(const a of sectionLinks)a.hidden=by(a.dataset.section).hidden;
+ sectionNav.hidden=sectionLinks.every(a=>a.hidden);
+};
+const sectionObserver=new MutationObserver(syncSectionNav);
+for(const a of sectionLinks){
+ const target=by(a.dataset.section);
+ sectionObserver.observe(target,{attributes:true,attributeFilter:['hidden']});
+ a.addEventListener('click',()=>{
+  if(target.hidden)return;
+  if(target.tagName==='DETAILS'){target.open=true;target.querySelector('summary').focus();}
+  else{target.tabIndex=-1;target.focus();}
+ });
+}
+syncSectionNav();
+let unsavedOffer=false;
+const offerForm=by('newOffer');
+offerForm.addEventListener('input',()=>{unsavedOffer=true;});
+offerForm.addEventListener('change',()=>{unsavedOffer=true;});
+offerForm.addEventListener('reset',()=>{unsavedOffer=false;});
 function resetCatalogForms(){
  by('newOffer').reset();by('offerWebAddress').open=false;by('offerBarcodeDetails').open=false;by('importForm').reset();by('importBox').open=false;
 }
 by('stores').addEventListener('change',()=>{
  const next=shops.find(x=>x.id===by('stores').value);
  if(next?.id===selected?.id)return;
+ if([by('newOffer').querySelector('button'),by('importForm').querySelector('button'),by('applyImport')].some(b=>b.disabled)){
+  by('stores').value=selected?.id??'';show('لطفاً تا پایان عملیات ثبت یا ورود گروهی صبر کنید.');return;
+ }
+ if((unsavedOffer||by('importFile').files.length||candidate)&&!window.confirm('اطلاعات ذخیره‌نشدهٔ کالا یا فایل ورود گروهی پاک می‌شود. فروشگاه را تغییر می‌دهید؟')){
+  by('stores').value=selected?.id??'';return;
+ }
  selected=next;resetCatalogForms();show('');loadOffers().catch(e=>show(e.message));
 });
 by('logout').addEventListener('click',async()=>{

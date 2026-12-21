@@ -346,12 +346,23 @@ if(cart){
  closeReceipt.type=printReceipt.type='button';closeReceipt.autofocus=true;closeReceipt.textContent='بستن';printReceipt.textContent='چاپ پیش‌فاکتور';
  receiptActions.className='receipt-actions';receiptActions.append(printReceipt,closeReceipt);
  receiptDialog.append(receiptHeading,receiptBody,receiptActions);document.body.append(receiptDialog);
- closeReceipt.addEventListener('click',()=>receiptDialog.close());
  let receiptTrigger=null;
- receiptDialog.addEventListener('close',()=>{
+ function clearReceipt(){
   receiptBody.replaceChildren();
   const target=receiptTrigger?.isConnected?receiptTrigger:refresh;
   receiptTrigger=null;
+  return target;
+ }
+ function dismissReceipt(){
+  const target=clearReceipt(); // Clear sensitive receipt text before hiding the modal.
+  receiptDialog.close();
+  if(target&&!target.disabled)target.focus();
+ }
+ closeReceipt.addEventListener('click',dismissReceipt);
+ receiptDialog.addEventListener('cancel',e=>{e.preventDefault();dismissReceipt();});
+ receiptDialog.addEventListener('close',()=>{
+  if(receiptDialog.open||!receiptTrigger)return;
+  const target=clearReceipt();
   if(target&&!target.disabled)target.focus();
  });
  printReceipt.addEventListener('click',()=>{if(receiptDialog.open)window.print();});
@@ -547,11 +558,22 @@ if(cart){
   const old=state.items.find(x=>lineKey(x)===lineKey(item));
   const keep=state.items.filter(x=>lineKey(x)!==lineKey(item)&&(x.product!==item.product||x.skuId&&item.skuId));
   if(keep.length>=8){productNote.textContent='سبد خرید حداکثر ۸ نوع کالا می‌پذیرد.';return;}
-  if(!old||old.quantity!==item.quantity||old.expectedCashIrr!==item.expectedCashIrr){
-   state.items=keep.concat(item);state.key=null;resetOrder();clearRecovery();
-   if(persist())productNote.textContent=old?'تعداد کالا در سبد خرید به‌روز شد.':'کالا به سبد خرید اضافه شد.';render();
-  }else{productNote.textContent='این کالا در سبد خرید است.';}
-  productCart.hidden=false;
+  if(old&&old.expectedCashIrr!==item.expectedCashIrr){
+   productNote.textContent='قیمت این کالا تغییر کرده است. قیمت جدید را ابتدا در سبد خرید بررسی و تأیید کنید.';
+   productCart.hidden=false;return;
+  }
+  const combined=(old?.quantity??0)+quantity;
+  if(combined>10){
+   productNote.textContent='حداکثر ۱۰ عدد از هر مدل کالا در سبد مجاز است. تعداد فعلی را در سبد خرید بررسی کنید.';
+   productCart.hidden=false;return;
+  }
+  // Repeated Add means add to the existing quantity, not overwrite it.
+  // Stock remains a server-side reservation check; adding does not hold inventory.
+  item.quantity=combined;
+  state.items=old?state.items.map(x=>lineKey(x)===lineKey(item)?item:x):keep.concat(item);
+  state.key=null;resetOrder();clearRecovery();
+  if(persist())productNote.textContent=old?'تعداد این مدل در سبد خرید: '+fmt.format(combined):'کالا به سبد خرید اضافه شد.';
+  render();productCart.hidden=false;
  });
  async function reserveCart(){
   if(!inCheckout||busy||state.hold||!state.items.length)return;

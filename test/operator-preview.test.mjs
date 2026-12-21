@@ -54,6 +54,9 @@ test('local operator web login isolates sellers, pages the queue and records one
  const rejectedHtml=await invalid.text();
  assert.match(rejectedHtml,/href="\/admin\/reviews\?state=submitted&amp;page=2"/);
  assert.match(rejectedHtml,/تأیید نهایی را علامت بزنید/);
+ assert.match(rejectedHtml,/name="confirm"[^>]* aria-invalid="true" aria-describedby="review-error"/);
+ assert.match(invalid.headers.get('content-security-policy'),/style-src 'self'; font-src 'self'/);
+ assert.doesNotMatch(invalid.headers.get('content-security-policy'),/unsafe-inline/);
  assert.match(rejectedHtml,/<option value="approved" selected>/);
  assert.match(rejectedHtml,/دلیل تمرینی &lt; متن و &amp; نشانه<\/textarea>/);
  assert.doesNotMatch(rejectedHtml,/name="confirm"[^>]* checked/);
@@ -107,6 +110,8 @@ test('local operator web login isolates sellers, pages the queue and records one
     await p.getByLabel('تصمیم و دلیل را بررسی کردم.').check();
     await p.getByRole('button',{name:'ثبت تصمیم',exact:true}).click();
     await p.getByRole('alert').getByText(/دلیل تصمیم را/).waitFor();
+    assert.equal(await p.getByLabel('دلیل تصمیم',{exact:true}).getAttribute('aria-invalid'),'true');
+    assert.equal(await p.getByLabel('دلیل تصمیم',{exact:true}).getAttribute('aria-describedby'),'review-error');
     assert.equal(await p.getByLabel('تصمیم',{exact:true}).inputValue(),'needs_changes');
     assert.equal(await p.getByLabel('تصمیم و دلیل را بررسی کردم.').isChecked(),false);
     await p.getByLabel('دلیل تصمیم',{exact:true}).fill('نشانی نمونه را روشن کنید.');

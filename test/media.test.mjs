@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp,readdir,rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import sharp from 'sharp';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
@@ -21,7 +22,7 @@ test('product media checks raster signature, output format and dimension bounds'
  assert.equal(m.format,'webp');assert.ok(!m.exif);assert.equal(m.width,24);
 });
 test('concurrent media dedup preserves references across two shops and public moderation', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
- const root=await mkdtemp('/tmp/commerce-media.');
+ const root=await mkdtemp(join(tmpdir(),'commerce-media.'));
  t.after(()=>rm(root,{recursive:true,force:true}));
  const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'});
  t.after(async()=>{await Promise.all([admin.end(),pool.end()]);});
@@ -56,11 +57,18 @@ test('concurrent media dedup preserves references across two shops and public mo
  const del=(u,c)=>fetch(origin+u,{method:'DELETE',headers:{Origin:origin,Cookie:c}});
  const pa='/shop/test-media-a/products/lamp/media/'+x.id,pb='/shop/test-media-b/products/lamp/media/'+y.id;
  assert.equal((await fetch(origin+pa)).headers.get('Content-Type'),'image/webp');
+ const listingA=await (await fetch(origin+'/shop/test-media-a')).text();
+ const listingB=await (await fetch(origin+'/shop/test-media-b')).text();
+ assert.ok(listingA.includes(pa));assert.ok(!listingA.includes(y.id));
+ assert.ok(listingB.includes(pb));assert.ok(!listingB.includes(x.id));
+
  assert.equal((await fetch(origin+'/shop/test-media-a/products/lamp/media/'+y.id)).status,404);
  assert.equal((await del(ua+'/'+x.id,cb)).status,404);
  assert.equal((await del(ua+'/'+x.id,ca)).status,200);
  assert.equal((await fetch(origin+pa)).status,404);
  assert.equal((await fetch(origin+pb)).status,200);
+ const listingAfter=await (await fetch(origin+'/shop/test-media-a')).text();
+ assert.ok(!listingAfter.includes(x.id));assert.match(listingAfter,/تصویر ثبت نشده/);
  assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.product_blobs')).rows[0].n,1);
  const html=await (await fetch(origin+'/shop/test-media-b/products/lamp')).text();
  assert.match(html,/&lt;نمونه&gt;/);assert.match(html,new RegExp(y.id));
@@ -81,6 +89,10 @@ test('concurrent media dedup preserves references across two shops and public mo
    await page.goto(origin+'/shop/test-media-a/products/lamp');
    await page.getByRole('img',{name:'چراغ مرورگر'}).waitFor();
    await page.waitForFunction(()=>document.querySelector('img')?.naturalWidth>0);
+   await page.goto(origin+'/shop/test-media-a');
+   await page.locator('.product-card .product-cover').waitFor();
+   await page.waitForFunction(()=>document.querySelector('.product-cover')?.naturalWidth>0);
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }finally{await browser.close();}
  }
 });

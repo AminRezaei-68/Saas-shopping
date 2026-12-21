@@ -291,6 +291,12 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    await scoped.getByLabel('نام کالا',{exact:true}).fill('ذخیره‌نشده');
    await scoped.getByRole('button',{name:'ثبت گروهی کالا',exact:true}).click();
    await scoped.locator('#importFile').setInputFiles({name:'unsubmitted.csv',mimeType:'text/csv',buffer:Buffer.from('unsubmitted')});
+   scoped.once('dialog',dialog=>dialog.dismiss());
+   await scoped.locator('#stores').selectOption(store);
+   assert.equal(await scoped.locator('#stores').inputValue(),contentShop);
+   assert.equal(await scoped.getByLabel('نام کالا',{exact:true}).inputValue(),'ذخیره‌نشده');
+   assert.equal(await scoped.locator('#importFile').evaluate(x=>x.files.length),1);
+   scoped.once('dialog',dialog=>dialog.accept());
    await scoped.locator('#stores').selectOption(store);
    assert.equal(await scoped.locator('#newOffer').isVisible(),false);
    await scoped.locator('#stores').selectOption(contentShop);

@@ -31,7 +31,8 @@ for i, line in enumerate(brief, 1):
     line = re.sub(r"^(?:[-*]\s+|\d+[.)]\s+)", "", line)
     if line and not skip.match(line):
         assert i in refs, f"unmapped brief line {i}"
-for path in root.rglob("*.md"):
+# Only project documentation; installed packages and disposable test directories are not project sources.
+for path in sorted([*root.glob("*.md"), *(root / "docs").rglob("*.md")]):
     data = path.read_text()
     assert sum(line.startswith("~~~") for line in data.splitlines()) % 2 == 0, path
     for target in re.findall(r"\]\(([^ )]+)\)", data):

@@ -750,3 +750,9 @@ PASS: local restore preserved tenant/offer/draft/review/movement/subscription/th
 - ✔ accepts only a complete synthetic proof and rejects extra sensitive fields without echo (0.480551ms)
 
 این چهار آزمون روی انتظارهای ساختگی‌اند و به درگاه رسمی متصل نمی‌شوند.
+
+## بازبینی مستقل UI/UX (شاخهٔ جدا)
+
+گزارش [مرحلهٔ اول UI/UX](docs/UI_UX_IMPROVEMENTS.md): ۸۲ آزمون موفق همراه Chromium در پایگاه دورریختنی؛ پنل فعال تغییر نکرد. بازیابی تازه، سنجش بار و پذیرش رسمی پرداخت باز هستند.
+
+- تکمیل خرید و CI: تست متمرکز PostgreSQL/Chromium پس از رفع رقابت زمانی پیش‌فاکتور ۱۴/۱۴؛ رگرسیون کامل و restore نسخهٔ تازه در CI باقی است. Runner 24.04 و semver 7.8.6.

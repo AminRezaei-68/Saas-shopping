@@ -19,3 +19,33 @@ section:not(.intro){margin:1rem 0}#workspace>section,#sign-in{border:1px solid #
 #newOfferTitle,#catalogListTitle,#importBox{scroll-margin-block-start:1rem}
 
 #sellerHome>h2{margin-top:0}#onboardingPanel{margin:1rem 0;border-radius:.65rem}#onboardingPanel summary{cursor:pointer}#storeLink{margin-block:.45rem}#catalogShortcuts{margin-top:.55rem}
+
+/* Seller navigation and readable, responsive controls. */
+.seller-panel{background:#f4f6f5;color:#1f3028}
+.seller-panel main{max-width:76rem;padding:clamp(.8rem,3vw,2rem)}
+.seller-panel header{background:#1e4035}
+#sellerHome>h2{font-size:clamp(1.45rem,3vw,2rem)}
+#workspace #sellerHome,#sign-in{background:white;border-color:#cdd7d1;box-shadow:0 2px 8px #18342a0b}
+#workspace #sellerHome>section,#workspace #sellerHome>details,#newOffer{border:1px solid #d5dfd9;border-radius:.8rem;background:#fff;padding:1rem;margin-block:1rem}
+#sellerHome>section h3{margin-block:0 .7rem}
+#sellerHome>details summary{font-weight:700;color:#1e4035}
+#sellerHome>details[open] summary{border-bottom:1px solid #d5dfd9;margin-bottom:.75rem}
+#sellerSectionNav{display:flex;flex-wrap:wrap;gap:.45rem;margin-block:.6rem 1rem}
+#sellerSectionNav a{display:inline-flex;align-items:center;min-block-size:44px;padding:.3rem .75rem;border-radius:.55rem;border:1px solid #b5c5bb;background:#f4f8f6;color:#1e4035;text-decoration:none}
+#sellerSectionNav a:hover{text-decoration:underline}
+#sellerSectionNav a:focus-visible{outline:3px solid #2563eb;outline-offset:3px}
+#sellerHome :is(section,details){scroll-margin-block-start:1rem}
+.seller-panel :is(input,textarea,select){border-color:#82978c}
+.seller-panel input[type="checkbox"]{accent-color:#1e4035;min-width:1.2rem;min-height:1.2rem}
+.seller-panel .check{min-height:44px}
+.seller-panel .metric-grid{gap:.7rem}
+.seller-panel .metric-grid>span{background:#f1f7f3;border-color:#c4d6ca;padding:.8rem;border-radius:.7rem}
+.seller-panel #offers{list-style:none;padding-inline-start:0}
+.seller-panel #offers>li{padding:.75rem;border:1px solid #d5dfd9;border-radius:.65rem;background:#f8faf9;overflow-wrap:anywhere}
+.seller-panel #status:not(:empty){border-radius:.5rem;padding:.5rem .75rem;background:#fff0d9;color:#75450c}
+.seller-panel button:not(.secondary):not(.catalog-shortcut){background:#1e4035}
+.seller-panel button.secondary{background:#fff;color:#1e4035;border-color:#869b91}
+@media(min-width:700px){#sign-in{max-width:34rem;margin:1.2rem auto}#sellerHome>section,#sellerHome>details{padding:1.25rem}}
+@media(max-width:540px){#sellerSectionNav a{flex:1 1 43%;justify-content:center;text-align:center}#workspace #sellerHome>section,#workspace #sellerHome>details,#newOffer{padding:.7rem}.seller-panel form{max-width:100%}.seller-panel form button{max-width:100%}}
+.seller-panel #status:empty{min-height:0;margin:0}
+#sign-in form button{width:100%;justify-self:stretch}
