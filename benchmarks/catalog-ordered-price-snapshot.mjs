@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 export const snapshotQueries=Object.fromEntries(['high','low'].map(order=>[order,
  'SELECT * FROM commerce.benchmark_snapshot_price_'+order+'($1,$2,$3,$4,$5,$6,$7)']));
-export async function installOrderedPriceSnapshot(admin){
+export async function installOrderedPriceSnapshot(admin,{deferVacuum=false}={}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
  // Frozen rows from a synthetic fixture only. This is not a deployable cache or a write model.
@@ -75,7 +75,7 @@ export async function installOrderedPriceSnapshot(admin){
   GRANT EXECUTE ON FUNCTION commerce.benchmark_snapshot_categories(text) TO commerce_runtime;
   REVOKE CREATE ON SCHEMA commerce FROM commerce_public_reader;
  `);
- await admin.query('VACUUM (ANALYZE) commerce.benchmark_ordered_prices');
+ if(!deferVacuum)await admin.query('VACUUM (ANALYZE) commerce.benchmark_ordered_prices');
  const {rows:[grant]}=await admin.query("SELECT has_table_privilege('commerce_runtime','commerce.benchmark_ordered_prices','SELECT') AS direct");
  assert.equal(grant.direct,false);
 }

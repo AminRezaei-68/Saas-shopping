@@ -102,6 +102,12 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   await measureSnapshotWrites({admin,runtime,tenant});
   return;
  }
+ if(process.env.COMMERCE_LOAD_SORT_SYNC_ATOMIC_INSTALL==='1'){
+  assert.ok(!checkSnapshotSync&&!compareSnapshot&&!compareVisibility&&!compareHigh&&!compareLean&&!maintenanceTrial);
+  const {checkAtomicPriceSnapshotInstall}=await import('./catalog-ordered-price-atomic-install.mjs');
+  await checkAtomicPriceSnapshotInstall({admin,runtime});
+  return;
+ }
  if(checkSnapshotSync){
   assert.ok(!compareSnapshot&&!compareVisibility&&!compareHigh&&!compareLean&&!maintenanceTrial);
   const {checkOrderedPriceSync}=await import('./catalog-ordered-price-sync.mjs');
