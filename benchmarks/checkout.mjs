@@ -16,16 +16,17 @@ assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
 assert.equal(process.env.PGDATABASE,'commerce');
 const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
 const snapshotTrial=process.env.COMMERCE_CHECKOUT_PRICE_SNAPSHOT??'';
-assert.ok(['','existing','synchronized','synchronized-set-store','synchronized-bundled','synchronized-full-bundled'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
+assert.ok(['','existing','synchronized','synchronized-set-store','synchronized-bundled','synchronized-full-bundled','synchronized-projected-categories'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
 const snapshotEnabled=snapshotTrial.startsWith('synchronized');
-const fullBundle=snapshotTrial==='synchronized-full-bundled';
+const projectedCats=snapshotTrial==='synchronized-projected-categories';
+const fullBundle=snapshotTrial==='synchronized-full-bundled'||projectedCats;
 const snapshotBundle=snapshotTrial==='synchronized-bundled'||fullBundle;
 const readContext=new AsyncLocalStorage();
 let snapshotReads=0,bundleReads=0,fullBundleReads=0;
 const waitingCategories=[];
 const bundleSql=`SELECT
  (SELECT coalesce(jsonb_agg(to_jsonb(c)-'ordinality' ORDER BY c.ordinality),'[]'::jsonb)
-  FROM commerce.public_shop_categories($1) WITH ORDINALITY c) AS categories,
+  FROM commerce.${projectedCats?'benchmark_snapshot_categories':'public_shop_categories'}($1) WITH ORDINALITY c) AS categories,
  (SELECT coalesce(jsonb_agg((to_jsonb(p)-'ordinality')||jsonb_build_object('cash_irr',p.cash_irr::text) ORDER BY p.ordinality),'[]'::jsonb)
   FROM commerce.benchmark_snapshot_price_high($1,$2,$3,$4,$5,$6,$7) WITH ORDINALITY p) AS products`;
 const distributed=process.env.COMMERCE_CHECKOUT_DISTRIBUTED==='1';
@@ -384,7 +385,7 @@ try{
   return {wave,requests:selected.length,reserved:selected.filter(x=>x.status===201).length,
    activeSearchAtSubmit:Math.min(...selected.map(x=>x.cooperativeReads)),maxMs:percentile(selected.map(x=>x.ms),1)};
  });
- console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotReads,bundleReads,fullBundleReads,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
+ console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotReads,bundleReads,fullBundleReads,projectedCats,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
   orders:0,paymentEnabled:false,searchPressure,broadPricePreview,broadReads,narrowPricePreview,narrowReads,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,

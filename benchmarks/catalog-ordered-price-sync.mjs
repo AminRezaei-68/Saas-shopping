@@ -67,6 +67,27 @@ export async function checkOrderedPriceSync({admin,runtime,tenant}){
   assert.equal((await pair(admin)).recorded,'2500000');
   await admin.query('UPDATE commerce.stores SET published=true WHERE id=$1',[home]);
   await compare();
+  const categoryRead=async()=>{
+   const scope=['benchmark-shop'];
+   const projected=(await runtime.query('SELECT * FROM commerce.benchmark_snapshot_categories($1)',scope)).rows;
+   const original=(await runtime.query('SELECT * FROM commerce.public_shop_categories($1)',scope)).rows;
+   assert.deepEqual(projected,original);
+   return projected;
+  };
+  await categoryRead();
+  const category=(await admin.query(`INSERT INTO commerce.categories(id,parent_id,slug,label)
+   SELECT gen_random_uuid(),id,'benchmark-new-leaf','زیر‌دستهٔ ساختگی تازه'
+   FROM commerce.categories WHERE slug='kitchen-appliances' RETURNING id`)).rows[0];
+  assert.ok(category);
+  await admin.query('UPDATE commerce.offers SET category_id=$1 WHERE id=$2',[category.id,focus.id]);
+  assert.ok((await categoryRead()).some(x=>x.slug==='benchmark-new-leaf'&&x.parent_slug==='kitchen-appliances'));
+  await admin.query('UPDATE commerce.skus SET active=false WHERE offer_id=$1',[focus.id]);
+  assert.ok(!(await categoryRead()).some(x=>x.slug==='benchmark-new-leaf'));
+  await admin.query('UPDATE commerce.stores SET published=false WHERE id=$1',[home]);
+  assert.deepEqual(await categoryRead(),[]);
+  await admin.query('UPDATE commerce.stores SET published=true WHERE id=$1',[home]);
+  await categoryRead();
+  console.log(JSON.stringify({categoryAncestryMatched:true,categoryVisibilityFromActiveVariants:true}));
   await assert.rejects(runtime.query('SELECT * FROM commerce.benchmark_ordered_prices'),{code:'42501'});
   console.log(JSON.stringify({concurrentSkuChanges:true,rolledBackUncommittedDeactivation:true,offerPublication:true,
    changedSearchTitle:true,hiddenStoreDenied:true,storeReopened:true,directProjectionReadDenied:true,fixtureOnly:true}));

@@ -9,11 +9,11 @@ export async function installOrderedPriceSnapshot(admin){
  await admin.query(`
   CREATE TABLE commerce.benchmark_ordered_prices(
    tenant_id uuid NOT NULL,store_id uuid NOT NULL,offer_id uuid NOT NULL,
-   cash_irr bigint NOT NULL,created_at timestamptz NOT NULL,search_title text NOT NULL,
+   cash_irr bigint NOT NULL,created_at timestamptz NOT NULL,search_title text NOT NULL,category_id uuid,
    PRIMARY KEY(tenant_id,store_id,offer_id)
   );
   INSERT INTO commerce.benchmark_ordered_prices
-  SELECT o.tenant_id,o.store_id,o.id,min(k.cash_irr),o.created_at,o.search_title
+  SELECT o.tenant_id,o.store_id,o.id,min(k.cash_irr),o.created_at,o.search_title,o.category_id
   FROM commerce.offers o JOIN commerce.stores s ON s.id=o.store_id AND s.tenant_id=o.tenant_id
   JOIN commerce.tenants t ON t.id=o.tenant_id
   JOIN commerce.skus k ON k.tenant_id=o.tenant_id AND k.store_id=o.store_id AND k.offer_id=o.id AND k.active
@@ -21,6 +21,7 @@ export async function installOrderedPriceSnapshot(admin){
   GROUP BY o.id;
   CREATE INDEX benchmark_snapshot_price_high ON commerce.benchmark_ordered_prices(tenant_id,store_id,cash_irr DESC,created_at DESC,offer_id) INCLUDE(search_title);
   CREATE INDEX benchmark_snapshot_price_low ON commerce.benchmark_ordered_prices(tenant_id,store_id,cash_irr,created_at DESC,offer_id) INCLUDE(search_title);
+  CREATE INDEX benchmark_snapshot_category ON commerce.benchmark_ordered_prices(tenant_id,store_id,category_id) WHERE category_id IS NOT NULL;
   ALTER TABLE commerce.benchmark_ordered_prices ENABLE ROW LEVEL SECURITY;
   ALTER TABLE commerce.benchmark_ordered_prices FORCE ROW LEVEL SECURITY;
   CREATE POLICY bench_frozen_public_store ON commerce.benchmark_ordered_prices FOR SELECT TO commerce_public_reader
@@ -53,7 +54,27 @@ export async function installOrderedPriceSnapshot(admin){
    GRANT EXECUTE ON FUNCTION commerce.benchmark_snapshot_price_${order}(text,text,text,bigint,bigint,integer,text) TO commerce_runtime;
   `);
  }
- await admin.query('REVOKE CREATE ON SCHEMA commerce FROM commerce_public_reader');
+ await admin.query(`
+  CREATE FUNCTION commerce.benchmark_snapshot_categories(key text)
+  RETURNS TABLE(slug text,label text,parent_slug text)
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+   WITH RECURSIVE target AS MATERIALIZED (
+    SELECT s.id,s.tenant_id FROM commerce.stores s WHERE s.slug=key
+   ), visible(id) AS (
+    SELECT DISTINCT p.category_id
+    FROM target t JOIN commerce.benchmark_ordered_prices p ON p.tenant_id=t.tenant_id AND p.store_id=t.id
+    WHERE p.category_id IS NOT NULL
+    UNION
+    SELECT c.parent_id FROM commerce.categories c JOIN visible v ON c.id=v.id WHERE c.parent_id IS NOT NULL
+   )
+   SELECT c.slug,c.label,p.slug FROM visible v JOIN commerce.categories c ON c.id=v.id
+   LEFT JOIN commerce.categories p ON p.id=c.parent_id ORDER BY c.label,c.slug LIMIT 100
+  $$;
+  ALTER FUNCTION commerce.benchmark_snapshot_categories(text) OWNER TO commerce_public_reader;
+  REVOKE EXECUTE ON FUNCTION commerce.benchmark_snapshot_categories(text) FROM PUBLIC;
+  GRANT EXECUTE ON FUNCTION commerce.benchmark_snapshot_categories(text) TO commerce_runtime;
+  REVOKE CREATE ON SCHEMA commerce FROM commerce_public_reader;
+ `);
  await admin.query('VACUUM (ANALYZE) commerce.benchmark_ordered_prices');
  const {rows:[grant]}=await admin.query("SELECT has_table_privilege('commerce_runtime','commerce.benchmark_ordered_prices','SELECT') AS direct");
  assert.equal(grant.direct,false);
