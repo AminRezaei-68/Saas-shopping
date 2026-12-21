@@ -9,6 +9,7 @@ import pg from 'pg';
 import { application } from '../src/server.mjs';
 import { token } from '../src/security.mjs';
 import { catalogAdmission } from '../src/catalog-admission.mjs';
+import { toman } from '../src/catalog.mjs';
 import { installOrderedPriceSnapshot,snapshotQueries } from './catalog-ordered-price-snapshot.mjs';
 
 assert.equal(process.env.COMMERCE_PG_TEST,'1','Run only through the disposable database script');
@@ -18,6 +19,8 @@ const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
 const snapshotTrial=process.env.COMMERCE_CHECKOUT_PRICE_SNAPSHOT??'';
 assert.ok(['','existing','synchronized','synchronized-set-store','synchronized-bundled','synchronized-full-bundled','synchronized-projected-categories'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
 const snapshotEnabled=snapshotTrial.startsWith('synchronized');
+const variedPrices=process.env.COMMERCE_CHECKOUT_VARIED_PRICE==='1';
+assert.ok(!variedPrices||snapshotTrial,'Varied prices require a pinned price-sort fixture');
 const snapshotSort=process.env.COMMERCE_CHECKOUT_SNAPSHOT_SORT??'high';
 assert.ok(['high','low'].includes(snapshotSort)&&(!snapshotTrial?snapshotSort==='high':true));
 const snapshotPage=snapshotSort==='low'?150:1;
@@ -27,6 +30,7 @@ const fullBundle=snapshotTrial==='synchronized-full-bundled'||projectedCats;
 const snapshotBundle=snapshotTrial==='synchronized-bundled'||fullBundle;
 const readContext=new AsyncLocalStorage();
 let snapshotReads=0,bundleReads=0,fullBundleReads=0;
+let referenceDisplay=null;
 const waitingCategories=[];
 const bundleSql=`SELECT
  (SELECT coalesce(jsonb_agg(to_jsonb(c)-'ordinality' ORDER BY c.ordinality),'[]'::jsonb)
@@ -182,11 +186,20 @@ try{
   await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state,category_id)
    SELECT gen_random_uuid(),$1,$2,'pressure-kettle-'||i,'کتری فهرست '||i,'کتری فهرست '||i,
     CASE WHEN i%20=0 THEN 'draft' ELSE 'published' END,c.id
-   FROM generate_series(1,$3::int) n(i) CROSS JOIN commerce.categories c WHERE c.slug='kitchen-appliances'`,[readerTenant,readerStore,readerOffers]);
+   FROM generate_series(1,$3::int) n(i) JOIN commerce.categories c
+   ON c.slug=CASE WHEN NOT $4 OR i%3=0 THEN 'kitchen-appliances' WHEN i%3=1 THEN 'digital-accessories' ELSE 'home' END`,
+   [readerTenant,readerStore,readerOffers,variedPrices]);
   await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr,active)
-   SELECT gen_random_uuid(),o.tenant_id,o.store_id,o.id,o.slug||v.suffix,v.label,v.price,v.active
+   SELECT gen_random_uuid(),o.tenant_id,o.store_id,o.id,o.slug||v.suffix,v.label,
+    CASE WHEN NOT $2 OR NOT v.active OR n.i=41 THEN v.price
+     WHEN n.i%11=0 THEN 3300000+(n.i*7919)%50000
+     WHEN n.i%13=0 THEN 900000+(n.i*3571)%40000
+     WHEN v.suffix='-blue' THEN 1300000+(n.i*7919)%750000
+     ELSE 1900000+(n.i*3571)%360000 END,v.active
    FROM commerce.offers o CROSS JOIN (VALUES('-blue','آبی',2000000,true),('-navy','سرمه‌ای',2400000,true),('-inactive','ناموجود',500000,false))
-    v(suffix,label,price,active) WHERE o.tenant_id=$1`,[readerTenant]);
+    v(suffix,label,price,active)
+   CROSS JOIN LATERAL (SELECT split_part(o.slug,'-',3)::int AS i) n
+   WHERE o.tenant_id=$1`,[readerTenant,variedPrices]);
   await admin.query('ANALYZE commerce.offers');await admin.query('ANALYZE commerce.skus');
   if(snapshotEnabled){
    await installOrderedPriceSnapshot(admin);
@@ -201,6 +214,12 @@ try{
    const expected=(await runtime.query(source,args)).rows;
    assert.equal(expected[0].slug,'pressure-kettle-41');
    assert.equal(expected[0].cash_irr,'2400000');
+   if(variedPrices){
+    const page=(await runtime.query(source,bundleArgs)).rows.slice(0,24);
+    assert.equal(page.length,24);
+    assert.ok(new Set(page.map(x=>x.cash_irr)).size>1);
+    referenceDisplay={ids:page.map(x=>Number(x.slug.split('-').at(-1))),prices:page.map(x=>toman(x.cash_irr))};
+   }
    if(snapshotEnabled)assert.deepEqual((await runtime.query(snapshotQueries.high,args)).rows,expected);
    if(snapshotBundle){
     const {rows:[result]}=await runtime.query(bundleSql,bundleArgs);
@@ -256,11 +275,15 @@ try{
     return {ms:performance.now()-start,status:503};
    }
    assert.equal(r.status,200);
-   assert.match(html,/۲۰۰٬۰۰۰ تومان/);
+   if(!variedPrices)assert.match(html,/۲۰۰٬۰۰۰ تومان/);
    assert.doesNotMatch(html,/benchmark-kettle|کتری نمونه/);
    const ids=[...html.matchAll(/href="\/shop\/read-pressure\/products\/pressure-kettle-(\d+)"/g)].map(x=>Number(x[1]));
    assert.equal(ids.length,24);
    assert.ok(ids.every(id=>id%20!==0));
+   if(referenceDisplay){
+    assert.deepEqual(ids,referenceDisplay.ids);
+    assert.deepEqual([...html.matchAll(/<p class="price">([^<]+)<\/p>/g)].map(x=>x[1]),referenceDisplay.prices);
+   }
    return {ms:performance.now()-start,status:200};
   }finally{activeSearch--;}
  }
@@ -392,7 +415,7 @@ try{
   return {wave,requests:selected.length,reserved:selected.filter(x=>x.status===201).length,
    activeSearchAtSubmit:Math.min(...selected.map(x=>x.cooperativeReads)),maxMs:percentile(selected.map(x=>x.ms),1)};
  });
- console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotSort:snapshotTrial?snapshotSort:null,snapshotPage:snapshotTrial?snapshotPage:null,snapshotReads,bundleReads,fullBundleReads,projectedCats,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
+ console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotSort:snapshotTrial?snapshotSort:null,snapshotPage:snapshotTrial?snapshotPage:null,variedPrices,snapshotReads,bundleReads,fullBundleReads,projectedCats,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
   orders:0,paymentEnabled:false,searchPressure,broadPricePreview,broadReads,narrowPricePreview,narrowReads,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,
