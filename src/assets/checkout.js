@@ -425,7 +425,7 @@ if(cart){
  }
  if(stage==='orders')void loadHistory();
  refresh.addEventListener('click',loadHistory);
- function resetOrder(){state.hold=null;state.pending=false;receipt=null;orderId=null;orderResult.textContent='';viewOrders.hidden=true;place.textContent='ثبت سفارش';}
+ function resetOrder(){state.hold=null;state.pending=false;receipt=null;orderId=null;orderResult.textContent='';viewOrders.hidden=true;place.textContent='ثبت سفارش آزمایشی';}
  function updateTimer(){
   timer.hidden=!inCheckout||!state.hold;
   if(!state.hold)return;
