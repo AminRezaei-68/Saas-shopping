@@ -48,9 +48,18 @@ test('local operator web login isolates sellers, pages the queue and records one
  assert.match(await following.text(),/صفحهٔ قبل/);
  assert.equal((await request('/admin/reviews?state=unknown',undefined,auth)).status,422);
  const fromPage=first+'?fromState=submitted&fromPage=2';
- const invalid=await request(fromPage,{decision:'approved',reason:'تأیید ساختگی',confirm:'no'},auth);
+ const draftText='دلیل تمرینی < متن و & نشانه';
+ const invalid=await request(fromPage,{decision:'approved',reason:draftText},auth);
  assert.equal(invalid.status,422);
- assert.match(await invalid.text(),/href="\/admin\/reviews\?state=submitted&amp;page=2"/);
+ const rejectedHtml=await invalid.text();
+ assert.match(rejectedHtml,/href="\/admin\/reviews\?state=submitted&amp;page=2"/);
+ assert.match(rejectedHtml,/تأیید نهایی را علامت بزنید/);
+ assert.match(rejectedHtml,/<option value="approved" selected>/);
+ assert.match(rejectedHtml,/دلیل تمرینی &lt; متن و &amp; نشانه<\/textarea>/);
+ assert.doesNotMatch(rejectedHtml,/name="confirm"[^>]* checked/);
+ assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.seller_review_log WHERE application_id=$1',[actions[0].id])).rows[0].n,0);
+ const fresh=await request(first,undefined,auth);
+ assert.doesNotMatch(await fresh.text(),/دلیل تمرینی/);
  const badContext=await request(first+'?fromState=submitted&fromPage=999',undefined,auth);
  assert.match(await badContext.text(),/href="\/admin\/reviews\?state=submitted&amp;page=1"/);
  const final=await Promise.all([request(first,{decision:'approved',reason:'تأیید ساختگی',confirm:'yes'},auth),
@@ -94,6 +103,12 @@ test('local operator web login isolates sellers, pages the queue and records one
     await p.getByRole('link',{name:'صفحهٔ قبل',exact:true}).click();
     await p.getByRole('link',{name:'بررسی درخواست درخواست نمونه '+(width===390?'1':'2'),exact:true}).click();
     await p.getByLabel('تصمیم',{exact:true}).selectOption('needs_changes');
+    await p.getByLabel('دلیل تصمیم',{exact:true}).fill('   ');
+    await p.getByLabel('تصمیم و دلیل را بررسی کردم.').check();
+    await p.getByRole('button',{name:'ثبت تصمیم',exact:true}).click();
+    await p.getByRole('alert').getByText(/دلیل تصمیم را/).waitFor();
+    assert.equal(await p.getByLabel('تصمیم',{exact:true}).inputValue(),'needs_changes');
+    assert.equal(await p.getByLabel('تصمیم و دلیل را بررسی کردم.').isChecked(),false);
     await p.getByLabel('دلیل تصمیم',{exact:true}).fill('نشانی نمونه را روشن کنید.');
     await p.getByLabel('تصمیم و دلیل را بررسی کردم.').check();
     await p.getByRole('button',{name:'ثبت تصمیم',exact:true}).click();

@@ -43,13 +43,16 @@ function queue(data){
   (data.items.map(row=>linkDetail(row,data)).join('')||'<p class="notice">در این صفحه درخواستی نیست.</p>')+
   (pages?'<nav aria-label="صفحه‌بندی">'+pages+'</nav>':''),true);
 }
-function details(row,{message='',error=false,source=null}={}){
+function details(row,{message='',error=false,source=null,draft=null}={}){
  const matchingSource=source?.state===row.state?source:null;
  const back=path(row.state,matchingSource?.page??1);
  const reviewForm=row.state==='submitted'?'<form method="post" action="/admin/reviews/'+h(row.id)+h(sourceQuery(matchingSource))+'">'+
   '<label for="decision">تصمیم</label><select id="decision" name="decision" required><option value="">انتخاب تصمیم</option>'+
-  Object.entries(actions).map(([v,label])=>'<option value="'+v+'"'+(v==='approved'&&!row.current_agreement?' disabled':'')+'>'+label+'</option>').join('')+
-  '</select><label for="reason">دلیل تصمیم</label><textarea id="reason" name="reason" maxlength="500" required></textarea>'+
+  Object.entries(actions).map(([v,label])=>{
+   const disabled=v==='approved'&&!row.current_agreement;
+   return '<option value="'+v+'"'+(disabled?' disabled':draft?.decision===v?' selected':'')+'>'+label+'</option>';
+  }).join('')+
+  '</select><label for="reason">دلیل تصمیم</label><textarea id="reason" name="reason" maxlength="500" required>'+h(draft?.reason)+'</textarea>'+
   '<fieldset><legend>تأیید نهایی</legend><p>تصمیم ثبت‌شده از این صفحه قابل تغییر نیست. تأیید، انتشار یا اتصال درگاه انجام نمی‌دهد.</p><label><input type="checkbox" name="confirm" value="yes" required> تصمیم و دلیل را بررسی کردم.</label></fieldset>'+
   '<button class="primary">ثبت تصمیم</button></form>':'';
  return layout('جزئیات درخواست','<p><a href="'+h(back)+'">بازگشت به فهرست '+labels[row.state]+'</a></p><article><h1>'+h(row.business_name)+'</h1>'+
@@ -58,12 +61,13 @@ function details(row,{message='',error=false,source=null}={}){
   (row.review_note?'<dt>دلیل ثبت‌شده</dt><dd>'+h(row.review_note)+'</dd>':'')+'</dl>'+reviewForm+'</article>',true);
 }
 function fail(status,code){throw new OnboardingError(status,code);}
-async function form(req,keys){
+async function form(req,keys,optional=[]){
  if((req.headers['content-type']??'').split(';')[0]!=='application/x-www-form-urlencoded')fail(415,'invalid');
  const chunks=[];let total=0;
  for await(const chunk of req){total+=chunk.length;if(total>8192)fail(413,'invalid');chunks.push(chunk);}
  const data=new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
- if([...data].length!==keys.length||keys.some(k=>data.getAll(k).length!==1))fail(422,'invalid');
+ if(keys.some(k=>data.getAll(k).length!==1)||optional.some(k=>data.getAll(k).length>1)||
+    [...data.keys()].some(k=>!keys.includes(k)&&!optional.includes(k)))fail(422,'invalid');
  return Object.fromEntries(data);
 }
 function readCookie(req){
@@ -83,7 +87,7 @@ export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,w
   res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Frame-Options','DENY');
   const html=(status,value)=>{res.writeHead(status,{'Content-Type':'text/html; charset=utf-8'});res.end(value);};
   const move=(target)=>{res.writeHead(303,{Location:target});res.end();};
-  let url,detailId,signed=false;
+  let url,detailId,draft,problem,signed=false;
   try{
    const expected='127.0.0.1:'+req.socket.localPort;
    if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==expected||req.headers['sec-fetch-site']==='cross-site')fail(403,'origin');
@@ -121,8 +125,13 @@ export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,w
    if(!match||!uuid(match[1]))fail(404,'missing');
    detailId=match[1];
    if(req.method==='POST'){
-    const {decision,reason,confirm}=await form(req,['decision','reason','confirm']);
-    if(confirm!=='yes')fail(422,'invalid');
+    const {decision,reason,confirm}=await form(req,['decision','reason'],['confirm']);
+    const validDecision=Object.hasOwn(actions,decision);
+    draft={decision:validDecision?decision:'',reason:reason.length<=500?reason:''};
+    if(!validDecision)problem='یک تصمیم انتخاب کنید.';
+    else if(!reason.trim()||[...reason.trim()].length>500)problem='دلیل تصمیم را در حداکثر ۵۰۰ نویسه بنویسید.';
+    else if(confirm!=='yes')problem='برای ثبت، تأیید نهایی را علامت بزنید.';
+    if(problem)fail(422,'invalid');
     await review(pool,detailId,decision,reason);
     return move(root+'/reviews/'+detailId+'?saved=1');
    }
@@ -132,9 +141,9 @@ export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,w
   }catch(e){
    if(!(e instanceof OnboardingError)){warn('operator_preview_unavailable');return html(503,layout('دسترسی موقتاً قطع است',note('کارتابل موقتاً در دسترس نیست. دوباره تلاش کنید.',true),signed));}
    const message=e.status===409?'درخواست یا نسخهٔ توافق تغییر کرده است. وضعیت فعلی را دوباره بررسی کنید.':
-    e.status===422?'فیلدهای فرم و تأیید نهایی را بررسی کنید.':'این درخواست در دسترس نیست.';
+    e.status===422?(problem??'فیلدهای فرم و تأیید نهایی را بررسی کنید.'):'این درخواست در دسترس نیست.';
    if(signed&&detailId&&[409,422].includes(e.status)){
-    try{const row=await operatorApplication(pool,detailId);if(row)return html(e.status,details(row,{message,error:true,source:queueSource(url.searchParams)}));}catch{warn('operator_preview_unavailable');}
+    try{const row=await operatorApplication(pool,detailId);if(row)return html(e.status,details(row,{message,error:true,source:queueSource(url.searchParams),draft:e.status===422?draft:null}));}catch{warn('operator_preview_unavailable');}
    }
    return html(e.status,layout('درخواست انجام نشد',note(message,true)+(signed?'<p><a href="/admin/reviews">بازگشت به کارتابل</a></p>':''),signed));
   }
