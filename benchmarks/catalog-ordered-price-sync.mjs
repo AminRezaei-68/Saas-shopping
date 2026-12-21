@@ -6,6 +6,18 @@ import { installOrderedPriceSnapshot,snapshotQueries } from './catalog-ordered-p
 export async function checkOrderedPriceSync({admin,runtime,tenant}){
  assert.equal(process.env.COMMERCE_PG_TEST,'1');
  assert.match(process.env.PGHOST??'',/^\/tmp\/commerce-pg\.[^/]+\/socket$/);
+ const removal=process.env.COMMERCE_LOAD_SORT_SYNC_SNAPSHOT_REMOVAL==='1';
+ const sourceBoundary=async()=>({
+  policies:(await admin.query(`SELECT tablename,policyname,roles,cmd,qual,with_check FROM pg_policies
+   WHERE schemaname='commerce' AND tablename IN ('offers','skus') ORDER BY tablename,policyname`)).rows,
+  columnACL:(await admin.query(`SELECT c.relname,a.attname,a.attacl::text AS acl
+   FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
+   WHERE a.attrelid IN ('commerce.offers'::regclass,'commerce.skus'::regclass)
+    AND a.attnum>0 AND NOT a.attisdropped ORDER BY c.relname,a.attnum`)).rows,
+  schemaCreate:(await admin.query(`SELECT has_schema_privilege('commerce_public_reader','commerce','CREATE') AS reader,
+   has_schema_privilege('commerce_runtime','commerce','CREATE') AS runtime`)).rows,
+ });
+ const beforeBoundary=removal?await sourceBoundary():null;
  await installOrderedPriceSnapshot(admin);
  await admin.query(await readFile(new URL('./catalog-ordered-price-sync.sql',import.meta.url),'utf8'));
  const cases=[
@@ -125,16 +137,12 @@ export async function checkOrderedPriceSync({admin,runtime,tenant}){
   await categoryRead();
   console.log(JSON.stringify({categoryAncestryMatched:true,categoryVisibilityFromActiveVariants:true}));
   await assert.rejects(runtime.query('SELECT * FROM commerce.benchmark_ordered_prices'),{code:'42501'});
-  if(process.env.COMMERCE_LOAD_SORT_SYNC_SNAPSHOT_REMOVAL==='1'){
+  if(removal){
    const source='SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)';
    const baseline=[];
    for(const args of cases)baseline.push((await runtime.query(source,args)).rows);
    await first.query('BEGIN');
-   await first.query('DROP TRIGGER bench_snapshot_sku_change ON commerce.skus');
-   await first.query('DROP TRIGGER bench_snapshot_offer_change ON commerce.offers');
-   await first.query('DROP FUNCTION commerce.benchmark_snapshot_after_change()');
-   await first.query('DROP FUNCTION commerce.benchmark_snapshot_refresh(uuid,uuid,uuid)');
-   await first.query('DROP TABLE commerce.benchmark_ordered_prices CASCADE');
+   await first.query(await readFile(new URL('./catalog-ordered-price-remove.sql',import.meta.url),'utf8'));
    await first.query('COMMIT');
    for(let ix=0;ix<cases.length;ix++)assert.deepEqual((await runtime.query(source,cases[ix])).rows,baseline[ix]);
    await admin.query("UPDATE commerce.skus SET active=true,cash_irr=2450000 WHERE tenant_id=$1 AND store_id=$2 AND code='own-4'",[tenant,home]);
@@ -142,7 +150,10 @@ export async function checkOrderedPriceSync({admin,runtime,tenant}){
    assert.deepEqual(rows.map(x=>[x.slug,x.cash_irr]),[['own-4','2450000']]);
    const removed=(await admin.query("SELECT to_regclass('commerce.benchmark_ordered_prices') IS NULL AS gone")).rows[0];
    assert.equal(removed.gone,true);
-   console.log(JSON.stringify({projectionRemoved:true,referenceUnchanged:true,regularSkuWriteStillWorks:true}));
+   assert.equal((await admin.query(`SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE
+    rolname='commerce_benchmark_snapshot_writer') AS gone`)).rows[0].gone,true);
+   assert.deepEqual(await sourceBoundary(),beforeBoundary);
+   console.log(JSON.stringify({projectionRemoved:true,temporaryRoleRemoved:true,sourcePrivilegesRestored:true,referenceUnchanged:true,regularSkuWriteStillWorks:true}));
   }
 
   console.log(JSON.stringify({concurrentSkuChanges:true,rolledBackUncommittedDeactivation:true,offerPublication:true,
