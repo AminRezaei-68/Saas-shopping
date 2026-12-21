@@ -5,7 +5,7 @@
 - **ادمین محلی:** [ورود مستقل اپراتور](http://127.0.0.1:8781/admin) روی همان کامپیوتر: صف، فیلتر وضعیت، جزئیات و صفحه‌بندی؛ تأیید، درخواست اصلاح یا رد با دلیل و کنترل تأیید نهایی. نتیجهٔ مثبت فقط پیش‌نویس می‌سازد. حساب فروشنده نقش ادمین ندارد. برای راه‌اندازی دوباره و ورود حساب نمونه، [راهنما](docs/LOCAL_OPERATOR_PREVIEW.md) را ببینید.
 - **فروشنده:** کارهای اصلی در نمای اول هستند و فرم راه‌اندازی برای فروشگاه موجود بسته است. درخواست و اصلاح برای حساب بدون فروشگاه باقی است. **مشتری:** فیلترهای اضافی جمع می‌شوند، شهر فقط پس از انتخاب ارسال می‌آید، جمع سفارش و تنها یک «پرداخت» در پایین موبایل دیده می‌شوند و ثبت سفارش صریحاً «آزمایشی» است. ورود حساب مشتری و پیگیری بین دستگاه‌ها انجام نشده؛ خرید مهمان مسیر فعلی است.
 - **آزمون این برش:** ادمین روی خود پیش‌نمایش، ورود، نمایش صف، فیلتر، خروج و منع دسترسی بعد از خروج را در موبایل و دسکتاپ گذراند. در PostgreSQL دورریختنی، ورود فروشنده به ادمین رد شد، صفحه‌بندی درست بود، Origin بیگانه رد شد، نشست منقضی شد، دو تصمیم هم‌زمان فقط یک سابقه و یک فروشگاه پیش‌نویس ساختند و «نیاز به اصلاح» در مرورگر ثبت شد. روی پیش‌نمایش فروشگاه نیز ۱۰ مسیر، ۲۴ چیدمان و سفر موبایل، از جمله میانبر اول صفحه، جمع‌شدن فیلتر و دکمهٔ پرداخت قابل‌دیدن گذشت. هیچ تصمیمی روی دادهٔ پیش‌نمایش، پرداخت واقعی یا درخواست بیرونی اجرا نشد.
-- **بازآزمون‌ها پس از اصلاح:** برچسب سفارش آزمایشی پس از بازنشانی سبد هم حفظ می‌شود. در اجراهای متمرکز، سبد و تحویل ۹/۹، تحویل حضوری و گونه‌ها ۲/۲، و کارتابل ادمین ۱/۱ گذشتند؛ دو آزمون مرورگری جست‌وجو و کاتالوگ نیز در بازآزمایی گذشتند. اجرای یکپارچهٔ نهایی با Chromium و بازیابی جداگانه پیگیری می‌شود؛ شواهد ۷۱ آزمون پیوست الف برای برش قبلی است.
+- **بازآزمون‌ها پس از اصلاح:** برچسب سفارش آزمایشی پس از بازنشانی سبد هم حفظ می‌شود. در اجراهای متمرکز، سبد و تحویل ۹/۹، تحویل حضوری و گونه‌ها ۲/۲، و کارتابل ادمین ۱/۱ گذشتند؛ دو آزمون مرورگری جست‌وجو و کاتالوگ نیز در بازآزمایی گذشتند. رگرسیون یکپارچهٔ نهایی: **۷۲/۷۲ موفق، صفر شکست و صفر آزمون ردشده**؛ Chromium و بازیابی جداگانه گذشت. ریز اجرای نهایی در پیوست ت آمده؛ ۷۱ آزمون پیوست الف مربوط به برش پیشین‌اند.
 - **موارد باز:** این کارتابل ادمین برای کار محلی محدود است؛ دسترسی عمومی، حساب‌های فردی/MFA، مشتریِ دارای حساب، PSP رسمی و گیت عملکرد/امنیت عرضه همچنان بازند. [بازبینی سه نقش و پیشنهادها](docs/THREE_ROLE_BROWSER_REVIEW.md).
 
 ## نتیجهٔ قابل استفاده
@@ -625,3 +625,87 @@ PASS حساب فروشنده بدون ورود: 401
 - `p9-upper-only-zero-bound.log`
 - `pilot-71-postgres-browser-restore.log`
 - `pilot-preview-acceptance.log`
+
+## پیوست ت: رگرسیون نهایی پس از کارتابل ادمین و اصلاح مسیر خرید
+۷۲/۷۲ آزمون با مرورگر و بازیابی مستقل گذشتند؛ نسخهٔ عمومی یا درگاه واقعی فعال نشد.
+
+~~~text
+✔ route hints coalesce requests and separate store and ceiling (8.046313ms)
+✔ overload and failed probes use the ordinary route and do not cache failures (0.861043ms)
+▶ atomic store-scoped cart reservations preserve stock, totals and retries
+  ▶ local order registration is guest scoped, idempotent and unpaid
+    ✔ one stable tracking code is visible only after simulated shipping and to authorized viewers (68.632725ms)
+    ✔ return receipt requires prior approval, stays private and never restocks or refunds (18.736249ms)
+    ✔ return report separates simulated stages for managers without leaking counts to other roles (57.955478ms)
+  ✔ local order registration is guest scoped, idempotent and unpaid (2259.192239ms)
+  ✔ cancelling an active two-line order releases stock only once (755.863987ms)
+  ✔ delivery choice and price are checked before stock changes (46.662785ms)
+  ✔ weighted delivery quotes are read-only and mismatches roll reservations back (81.226339ms)
+  ✔ delivery ETA is optional, verified before stock and frozen on order (33.768439ms)
+✔ atomic store-scoped cart reservations preserve stock, totals and retries (13488.673448ms)
+✔ listing queue has a FIFO bound and releases disconnected, expired and completed slots (113.241063ms)
+✔ catalog export serializes line breaks and keeps spreadsheet-like text literal (1.782301ms)
+✔ a cheaper older public offer defeats the narrow price head; hidden prices never enter results (279.152126ms)
+✔ a disconnected listing retains its exclusive client until cancellation replies (3.330321ms)
+✔ a query waiting for a client never starts if its listing has already disconnected (3.194806ms)
+✔ abandoning a listing cancels only its database read, then checkout succeeds (374.44844ms)
+✔ two abandoned pages do not cancel the retained read on a shared pool (2.121918ms)
+✔ after acknowledged cancellation, successful synchronization permits reuse (2.938152ms)
+✔ recent next links continue from their public anchor and preserve numbered fallback (64694.347182ms)
+✔ public price filters and pagination show only published shop offers (3084.502265ms)
+✔ Persian search and exact Toman formatting (2.38844ms)
+✔ catalog writes are tenant-scoped and public reader exposes only moderated products (10965.352952ms)
+✔ CSV parser handles BOM, quotes, Persian UTF-8, and newlines (4.291073ms)
+✔ CSV preview detects row validation and duplicates before any write (1.235278ms)
+✔ category CSV accepts seven columns and preserves physical line numbers (0.485163ms)
+✔ optional barcode CSV keeps zeroes and detects normalized duplicates (0.702252ms)
+✔ XLSX barcode template preserves text and rejects numeric coercion (192.142218ms)
+✔ exact installment rounding conserves rial receipts and supports an explicit Toman quantum (5.981183ms)
+✔ Jalali dates stay anchored at month boundaries and use the local day of approval (1.321573ms)
+✔ partial receipts allocate oldest first, and overpayments fail closed (0.604471ms)
+✔ hypothetical balance conserves money and distinguishes due day from overdue at Tehran midnight (1.953514ms)
+✔ compare physical stock without treating reserved or missing stock as zero (3.79902ms)
+✔ reject other stores, unknown version, and fields that may expose customer data (0.842432ms)
+✔ reject duplicates, coerced numbers, invalid arithmetic and oversized exchanges (5.405525ms)
+✔ product media checks raster signature, output format and dimension bounds (16.166653ms)
+✔ concurrent media dedup preserves references across two shops and public moderation (3244.559672ms)
+✔ seller accepts versioned agreement and a separate operator approves exactly once (4026.13533ms)
+✔ local operator web login isolates sellers, pages the queue and records one decision (5416.598496ms)
+✔ P5 local journey keeps the buyer order unpaid across a seller exercise and releases the hold on cancellation (6888.914842ms)
+✔ P6 local preview takes one plan from manager draft to owner review without changing the buyer storefront (8221.151619ms)
+✔ seller preview fixtures cannot turn unknown or unrecognized results into successful payment (2.355824ms)
+✔ offline payment exercise preserves exact rial/toman and retries one attempt (5.560485ms)
+✔ attempt ID is not a credential and neither shop nor amount can be mixed (4.104701ms)
+✔ timeout, unknown and late verification fail closed and do not start a second payment (21.530112ms)
+✔ reconciliation can recheck authoritative fixtures but never treats decline as payment (1.21587ms)
+▶ seller payment readiness is store scoped, read-only and never reports live capability
+  ✔ installment schedule is just an exact store-scoped preview, not a financial record (60.045384ms)
+  ✔ installment drafts freeze the catalog price and are never public (171.990132ms)
+  ✔ draft condition checklist distinguishes unspecified from sample-ready without publishing (22.180193ms)
+  ✔ internal review accepts only the latest valid draft and cannot publish it (260.548512ms)
+  ✔ only the store owner records one internal decision and it never publishes the draft (228.098881ms)
+  ✔ historical installment versions keep their price and due dates after catalog changes (53.825843ms)
+✔ seller payment readiness is store scoped, read-only and never reports live capability (6585.765159ms)
+✔ pickup uses its own preparation and handover instead of simulated shipment (4648.154267ms)
+▶ runtime RLS and authenticated HTTP isolate two sellers and two stores
+  ✔ runtime role is nonowner and reads no seller data with no scope (22.169245ms)
+  ✔ transaction scopes, pool reuse and rollback are isolated (43.392371ms)
+  ✔ database integrity and write privileges (21.318815ms)
+  ✔ HTTP readiness, unauthenticated denial, origin and login (720.10762ms)
+  ✔ HTTP listing, changing stores, scoped role and audit (115.550205ms)
+  ✔ disabling an account revokes active sessions permanently without affecting other users (1029.128294ms)
+  ✔ logout revokes old cookie (18.078607ms)
+✔ runtime RLS and authenticated HTTP isolate two sellers and two stores (2339.102537ms)
+✔ password verification stays one-way and rejects invalid stored encodings (1897.132449ms)
+✔ bounded login window expires, caps keys, and fails closed (0.763615ms)
+✔ session tokens are distinct and format constrained (0.49931ms)
+✔ shipment port is disabled by default and exposes only the local simulation (68.845039ms)
+▶ payment exercises persist across DB connections and reconcile independently of orders and money
+  ✔ only authorized sellers can read payment exercise history, which never presents revenue (3331.380341ms)
+  ✔ preview-only run completes one exercise and never charges or dispatches (2898.561588ms)
+✔ payment exercises persist across DB connections and reconcile independently of orders and money (6849.470522ms)
+✔ versioned subscription, expiry, cancellation and scoped seller HTTP (5083.681461ms)
+✔ seller preview, publishing, concurrent theme edits and restoration stay within store scope (3911.488774ms)
+✔ staff activates a draft variant and the guest reserves only the chosen SKUs (8914.02116ms)
+PASS: local restore preserved tenant/offer/draft/review/movement/subscription/theme/cart/order/fulfillment/return counts (30:847:35:6:10:4:5:24:16:12:2), active public theme and RLS denial
+~~~
