@@ -23,7 +23,8 @@
     "start:operator-preview": "node tools/start-operator-preview.mjs",
     "check:operator-preview": "node tools/check-operator-preview.mjs",
     "check:pilot": "npm run check:docs && npm run check:preview-acceptance && npm run check:operator-preview",
-    "test:payment-sandbox-fixture": "node --test test/payment-sandbox-fixture.test.mjs"
+    "test:payment-sandbox-fixture": "node --test test/payment-sandbox-fixture.test.mjs",
+    "check:pilot-gateway": "node tools/check-pilot-gateway-preflight.mjs"
   },
   "dependencies": {
     "pg": "8.16.3",
