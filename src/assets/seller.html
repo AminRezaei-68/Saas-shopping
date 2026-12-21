@@ -4,13 +4,13 @@
 <title>پیشخوان فروشنده | فروشگاه‌ساز</title>
 <link href="/assets/store.css" rel="stylesheet"><link href="/assets/seller.css" rel="stylesheet">
 <script type="module" src="/assets/seller.js"></script>
-<body><header><a href="/seller">پیشخوان فروشنده</a><small>پیش‌نمایش محلی</small></header>
-<main>
-<section class="intro" id="sellerIntro"><h1>فروشگاه خودت</h1><p>درخواست راه‌اندازی، ساخت کالا و موجودی فروشگاه را از همین‌جا مدیریت کن.</p></section>
+<body class="seller-panel"><a class="skip-link" href="#seller-main">رفتن به محتوای اصلی</a><header><a href="/seller">پیشخوان فروشنده</a><small>پیش‌نمایش محلی</small></header>
+<main id="seller-main" tabindex="-1">
+<section class="intro" id="sellerIntro"><h1>فروشگاه شما</h1><p>درخواست راه‌اندازی، کالاها و موجودی فروشگاه را مدیریت کنید.</p></section>
 <p id="status" role="status" aria-live="polite"></p>
 <section id="sign-in"><h2>ورود به حساب فروشنده</h2><form id="login">
-<label for="email">ایمیل</label><input id="email" name="email" type="email" autocomplete="username" required>
-<label for="password">رمز عبور</label><input id="password" name="password" type="password" autocomplete="current-password" required>
+<label for="email">ایمیل</label><input id="email" name="email" type="email" dir="ltr" autocomplete="username" required>
+<label for="password">رمز عبور</label><input id="password" name="password" type="password" dir="ltr" autocomplete="current-password" required>
 <button>ورود</button></form></section>
 <section id="workspace" hidden>
 <button type="button" class="secondary" id="logout">خروج از حساب</button>
@@ -24,6 +24,15 @@
 <a class="catalog-shortcut" id="ordersShortcut" href="#local-orders-title" hidden>سفارش‌ها</a>
 <a class="catalog-shortcut" id="dashboardShortcut" href="#dashboard-title" hidden>گزارش‌ها</a>
 <button id="importShortcut" type="button" class="catalog-shortcut" hidden>ثبت گروهی کالا</button>
+</nav>
+<nav id="sellerSectionNav" aria-label="بخش‌های مدیریت" hidden>
+<a href="#billing" data-section="billing" hidden>اشتراک</a>
+<a href="#paymentReadiness" data-section="paymentReadiness" hidden>درگاه پرداخت</a>
+<a href="#shippingBox" data-section="shippingBox" hidden>روش‌های تحویل</a>
+<a href="#returnsQueue" data-section="returnsQueue" hidden>مرجوعی‌ها</a>
+<a href="#supportQueue" data-section="supportQueue" hidden>پشتیبانی</a>
+<a href="#themeBox" data-section="themeBox" hidden>قالب فروشگاه</a>
+<a href="#installmentDraftBox" data-section="installmentDraftBox" hidden>طرح‌های اقساط</a>
 </nav>
 <p id="catalogNextStep" role="status" hidden></p>
 <details id="onboardingPanel" open><summary>درخواست راه‌اندازی فروشگاه</summary><p id="applicationHint" role="status"></p><ul id="applications"></ul><button type="button" id="reviseApplication" hidden>اصلاح و ارسال دوباره</button><div id="noAgreement" hidden>توافق‌نامهٔ فعال در دسترس نیست.</div>
@@ -42,7 +51,7 @@
 <section id="dashboard" hidden aria-labelledby="dashboard-title">
 <h3 id="dashboard-title">وضعیت فروشگاه</h3><div id="metrics" class="metric-grid"></div>
 <details id="stockAlerts" hidden><summary>کالاهای کم‌موجود و ناموجود</summary>
-<p>گونه‌های فعالِ دارای حداکثر ۳ واحد موجودی آزاد. موجودی آزاد برابر موجودی فیزیکی منهای رزرو است.</p>
+<p>مدل‌های فعال کالا با حداکثر ۳ عدد قابل فروش. موجودی قابل فروش برابر موجودی فیزیکی منهای تعداد رزروشده است.</p>
 <label for="stockAlertsFilter">وضعیت موجودی آزاد</label>
 <select id="stockAlertsFilter"><option value="all">کم‌موجود و ناموجود</option><option value="empty">ناموجود</option><option value="low">کم‌موجود</option></select>
 <p id="stockAlertsStatus" role="status"></p><ul id="stockAlertsRows" aria-label="گونه‌های کم‌موجود و ناموجود"></ul>
@@ -141,21 +150,21 @@
 <h3 id="support-title">درخواست‌های پشتیبانی آزمایشی</h3>
 <p>«بررسی شد» به معنی مرجوعی، بازپرداخت یا پاسخ به مشتری نیست.</p><ul id="supportRows"></ul><p id="supportStatus" role="status"></p></section>
 <details id="themeBox" hidden><summary>قالب ویترین</summary>
-<p>پیش‌نمایش، ویترین فعلی را تغییر نمی‌دهد. برای اعمال، دکمهٔ «اعمال روی ویترین» را بزن.</p>
+<p>پیش‌نمایش، ویترین فعلی را تغییر نمی‌دهد. برای انتشار، دکمهٔ «انتشار تغییرات فروشگاه» را بزنید.</p>
 <form id="themeForm">
 <label for="themePreset">قالب</label><select name="preset" id="themePreset" required></select>
 <label for="themeHeadline">متن معرفی ویترین</label><input name="headline" id="themeHeadline" maxlength="100">
 <div id="themeSample" class="theme-general" aria-label="نمونهٔ ظاهر قالب">
 <div class="intro"><strong id="themeSampleLabel"></strong><p id="themeSampleHeadline"></p></div>
 <article><strong>کالای نمونه</strong><p class="price">۱٬۲۵۰٬۰۰۰ تومان</p></article></div>
-<button>اعمال روی ویترین</button>
+<button>انتشار تغییرات فروشگاه</button>
 </form>
 <label for="themeHistory">نسخه‌های پیشین</label><select id="themeHistory"></select>
 <button type="button" class="secondary" id="themeRestore" disabled>بازگشت به نسخهٔ انتخاب‌شده</button>
 <p id="themeMessage" role="status"></p></details>
 <form id="newOffer" hidden aria-labelledby="newOfferTitle">
 <h3 id="newOfferTitle" tabindex="-1">افزودن کالا</h3>
-<p>کالا تا زمان انتشار در ویترین نیست. با تغییر فروشگاه، اطلاعات ذخیره‌نشدهٔ این فرم پاک می‌شود.</p>
+<p>کالا تا زمان انتشار در ویترین نیست. پیش از تعویض فروشگاه، اطلاعات این فرم را ذخیره کنید؛ در صورت داشتن تغییرات، تأیید شما خواسته می‌شود.</p>
 <label for="offerCategory">دستهٔ کالا (اختیاری)</label><select id="offerCategory" name="categorySlug"><option value="">بدون دسته</option></select>
 <label for="title">نام کالا</label><input id="title" name="title" maxlength="160" required>
 
@@ -168,14 +177,14 @@
 <label for="price">قیمت نقدی (تومان)</label><input id="price" name="toman" inputmode="numeric" required aria-describedby="price-help"><small id="price-help">رقم فارسی یا انگلیسی قابل قبول است.</small>
 <details id="offerWebAddress"><summary>نشانی دلخواه کالا (اختیاری)</summary>
 <label for="offerSlug">نشانی کالا</label><input id="offerSlug" name="slug" dir="ltr" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" maxlength="63" aria-describedby="offerAddressHelp">
-<small id="offerAddressHelp">اگر خالی بماند، نشانی خودکار ساخته می‌شود. برای نشانی دلخواه از حروف کوچک انگلیسی، عدد و خط تیره استفاده کن.</small></details>
+<small id="offerAddressHelp">اگر خالی بماند، نشانی خودکار ساخته می‌شود. برای نشانی دلخواه از حروف کوچک انگلیسی، عدد و خط تیره استفاده کنید.</small></details>
 <button>ذخیرهٔ پیش‌نویس</button></form>
 <h3 id="catalogListTitle" tabindex="-1" hidden>فهرست کالاها</h3>
 <p id="catalogEmpty" hidden>هنوز کالایی در این فروشگاه ثبت نشده است.</p><ul id="offers"></ul>
 <details id="importBox" hidden><summary>ثبت گروهی کالا با Excel یا CSV</summary>
 <p><a href="/assets/catalog-template.xlsx" download>دانلود نمونهٔ Excel (XLSX)</a></p>
 <p><a href="/assets/catalog-template.csv" download>دانلود نمونهٔ CSV قابل بازکردن در Excel</a></p>
-<p>ردیف نمونه را جایگزین کن. کد کالا و بارکد را متن نگه دار تا صفرهای اول حفظ شوند. category_slug و barcode اختیاری‌اند و قالب‌های قبلی هم پذیرفته می‌شوند.</p>
+<p>ردیف نمونه را جایگزین کنید. کد کالا و بارکد را متن نگه دارید تا صفرهای اول حفظ شوند. category_slug و barcode اختیاری‌اند و قالب‌های قبلی هم پذیرفته می‌شوند.</p>
 <form id="importForm"><label for="importFile">فایل Excel یا CSV تکمیل‌شده</label><input id="importFile" type="file" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required><button>پیش‌نمایش فایل</button></form>
 <p id="importResult" role="status"></p><ul id="importRows"></ul>
 <button id="applyImport" type="button" hidden>تأیید و ساخت پیش‌نویس‌ها</button></details>

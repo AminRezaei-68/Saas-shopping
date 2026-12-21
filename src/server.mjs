@@ -1,3 +1,4 @@
+import { fontFaceCss,serveUiFont } from './ui-assets.mjs';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -46,7 +47,7 @@ function publicNotFound(res,shop,child,product){
  const href=child?'/shop/'+encodeURIComponent(shop):'/';
  const link=child?'بازگشت به فروشگاه':'بازگشت به صفحهٔ اصلی';
  res.writeHead(404,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
-  'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy':"default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options':'nosniff'});
  return res.end('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'+
   '<meta name="viewport" content="width=device-width,initial-scale=1"><title>'+heading+'</title>'+
@@ -95,7 +96,7 @@ function scopedPath(path){
 }
 function retryPublic(res){
  res.writeHead(503,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Retry-After':'15',
-  'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy':"default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options':'nosniff'});
  return res.end(publicUnavailable);
 }
@@ -125,13 +126,14 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(publicHome);
    }
+   if(req.method==='GET' && serveUiFont(res,path))return;
    if(req.method==='GET' && sellerAssets.has(path)){
     const [type,raw]=sellerAssets.get(path);
-    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
+    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(raw);
    }
    if(req.method==='GET' && path==='/assets/store.css'){
-    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(css+themeCss+catalogCss+receiptCss+shoppingCss);
+    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(fontFaceCss()+css+themeCss+catalogCss+receiptCss+shoppingCss);
    }
    const picture=/^\/shop\/([^/]+)\/products\/([^/]+)\/media\/([^/]+)$/.exec(path);
    if(req.method==='GET' && picture && mediaRoot){
@@ -166,7 +168,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     }
     if(res.destroyed)return;
     if(!page)return publicNotFound(res,shop[1],Boolean(shop[2]||shop[3]),Boolean(shop[2]));
-    res.writeHead(filters?.validationError?422:200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
+    res.writeHead(filters?.validationError?422:200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(page);
    }
    if(req.method==='GET' && path==='/health/live')return reply(res,200,{status:'ok'});
@@ -509,7 +511,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
      return res.end(file);
     }
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
-     'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'"});
+     'Content-Security-Policy':"default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"});
     return res.end(operationsHtml(snapshot));
    }
    const packageWeight=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/skus\/([^/]+)\/package-weight$/.exec(path);

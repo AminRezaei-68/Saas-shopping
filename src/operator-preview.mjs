@@ -1,3 +1,4 @@
+import { fontFaceCss,fontFamily,serveUiFont } from './ui-assets.mjs';
 import {createServer} from 'node:http';
 import {digest,email,LoginBudget,token,tokenFormat,uuid,verifyPassword} from './security.mjs';
 import {OnboardingError,review} from './onboarding.mjs';
@@ -18,13 +19,15 @@ function queueSource(params){
 }
 const sourceQuery=source=>source?'?fromState='+source.state+'&fromPage='+source.page:'';
 
-const style='*{box-sizing:border-box}body{margin:0;font:16px/1.75 Vazirmatn,"Noto Sans Arabic",Tahoma,system-ui,sans-serif;background:#f7f3eb;color:#21312a}header{background:#213b32;color:white;padding:.9rem max(1rem,calc((100vw - 56rem)/2));display:flex;justify-content:space-between;align-items:center;gap:.8rem}header a{color:white;font-weight:700;text-decoration:none}header form{margin:0}main{max-width:56rem;margin:auto;padding:1.2rem 1rem 2rem}h1{line-height:1.25;margin:.6rem 0}article,.card{background:#fffdf9;border:1px solid #d5ccbf;border-radius:.9rem;padding:1.05rem;margin:.9rem 0}article h2{margin:.25rem 0;font-size:1.2rem}nav{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}nav a,.button,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:.32rem .8rem;border:1px solid #756b5e;border-radius:.55rem;text-decoration:none;background:white;color:#23372e;font:inherit;cursor:pointer}nav a[aria-current],.primary{background:#843c25;color:#fff;border-color:#843c25}a{color:#78351f}small,dt{color:#42554a}dd{margin:0 0 .45rem;overflow-wrap:anywhere}label{display:block;font-weight:650;margin-top:.85rem}input:not([type=checkbox]),select,textarea{width:100%;min-height:44px;border:1px solid #74695e;border-radius:.5rem;font:inherit;padding:.45rem;background:white}textarea{min-height:6rem}fieldset{margin:1rem 0;border:1px solid #ccbeaf;border-radius:.5rem}fieldset label{margin:.45rem 0}button.primary{margin-top:1rem}.login{max-width:29rem;margin:1rem auto}.notice{padding:.75rem;border-radius:.55rem;background:#e4eee6}.error{background:#fae3db;color:#682712}.skip{position:absolute;inset-block-start:.5rem;inset-inline-start:1rem;z-index:2;background:white;padding:.35rem .7rem;border-radius:.4rem}.skip:not(:focus){clip-path:inset(50%);width:1px;height:1px;overflow:hidden;padding:0}a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #224e75;outline-offset:3px}@media (max-width:425px){header small{display:none}}';
+const style=fontFaceCss('/admin/assets/')+`*{box-sizing:border-box}body{margin:0;font:16px/1.75 ${fontFamily};background:#f7f3eb;color:#21312a}header{background:#213b32;color:white;padding:.9rem max(1rem,calc((100vw - 56rem)/2));display:flex;justify-content:space-between;align-items:center;gap:.8rem}header a{color:white;font-weight:700;text-decoration:none}header form{margin:0}main{max-width:56rem;margin:auto;padding:1.2rem 1rem 2rem}h1{line-height:1.25;margin:.6rem 0}article,.card{background:#fffdf9;border:1px solid #d5ccbf;border-radius:.9rem;padding:1.05rem;margin:.9rem 0}article h2{margin:.25rem 0;font-size:1.2rem}nav{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}nav a,.button,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:.32rem .8rem;border:1px solid #756b5e;border-radius:.55rem;text-decoration:none;background:white;color:#23372e;font:inherit;cursor:pointer}nav a[aria-current],.primary{background:#843c25;color:#fff;border-color:#843c25}a{color:#78351f}small,dt{color:#42554a}dd{margin:0 0 .45rem;overflow-wrap:anywhere}label{display:block;font-weight:650;margin-top:.85rem}input:not([type=checkbox]),select,textarea{width:100%;min-height:44px;border:1px solid #74695e;border-radius:.5rem;font:inherit;padding:.45rem;background:white}textarea{min-height:6rem}fieldset{margin:1rem 0;border:1px solid #ccbeaf;border-radius:.5rem}fieldset label{margin:.45rem 0}button.primary{margin-top:1rem}.login{max-width:29rem;margin:1rem auto}.notice{padding:.75rem;border-radius:.55rem;background:#e4eee6}.error{background:#fae3db;color:#682712}.skip{position:absolute;inset-block-start:.5rem;inset-inline-start:1rem;z-index:2;background:white;padding:.35rem .7rem;border-radius:.4rem}.skip:not(:focus){clip-path:inset(50%);width:1px;height:1px;overflow:hidden;padding:0}a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #224e75;outline-offset:3px}@media (max-width:425px){header small{display:none}}
+body{background:#f4f6f5;color:#1f3028}header{background:#1e4035}article,.card{background:#fff;border-color:#c6d3cb;box-shadow:0 2px 8px #18342a0b}nav a[aria-current],.primary{background:#1e4035;color:white;border-color:#1e4035}button{font-weight:700;white-space:normal}a{color:#1e4035;text-underline-offset:.2em}input[type=checkbox]{accent-color:#1e4035;inline-size:1.2rem;block-size:1.2rem;vertical-align:middle}fieldset label{display:flex;gap:.6rem;align-items:center;min-height:44px}fieldset{min-width:0}textarea{resize:vertical}[aria-invalid=true]{border:2px solid #b42318!important}dl{display:grid;grid-template-columns:minmax(0,10rem) minmax(0,1fr);gap:.5rem}dd{margin:0}h1{overflow-wrap:anywhere}@media(max-width:500px){dl{grid-template-columns:1fr;gap:.25rem}dd{margin-bottom:.55rem}.primary{width:100%}}
+`;
 function layout(title,content,signed=false){
- return '<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+h(title)+' | مدیریت فروشگاه‌ساز</title><style>'+style+'</style><a class="skip" href="#operator-main">رفتن به محتوای اصلی</a><header><a href="/admin">پنل مدیریت</a><small>پیش‌نمایش خصوصی</small>'+
+ return '<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+h(title)+' | مدیریت فروشگاه‌ساز</title><link rel="stylesheet" href="/admin/assets/operator.css"><a class="skip" href="#operator-main">رفتن به محتوای اصلی</a><header><a href="/admin">پنل مدیریت</a><small>پیش‌نمایش خصوصی</small>'+
   (signed?'<form action="/admin/logout" method="post"><button>خروج</button></form>':'')+'</header><main id="operator-main" tabindex="-1">'+content+'</main></html>';
 }
 function note(message,error=false){
- return message?'<p role="'+(error?'alert':'status')+'" class="notice'+(error?' error':'')+'">'+h(message)+'</p>':'';
+ return message?'<p role="'+(error?'alert':'status')+'" class="notice'+(error?' error':'')+'"'+(error?' id="review-error"':'')+'>'+h(message)+'</p>':'';
 }
 function signin(message=''){
  return layout('ورود ادمین','<section class="card login"><h1>ورود ادمین</h1><p>این حساب با حساب فروشنده فرق دارد. فقط برای آزمون محلی است.</p>'+note(message,true)+
@@ -43,17 +46,18 @@ function queue(data){
   (data.items.map(row=>linkDetail(row,data)).join('')||'<p class="notice">در این صفحه درخواستی نیست.</p>')+
   (pages?'<nav aria-label="صفحه‌بندی">'+pages+'</nav>':''),true);
 }
-function details(row,{message='',error=false,source=null,draft=null}={}){
+function details(row,{message='',error=false,source=null,draft=null,errorField=null}={}){
  const matchingSource=source?.state===row.state?source:null;
  const back=path(row.state,matchingSource?.page??1);
+ const invalid=field=>error&&errorField===field?' aria-invalid="true" aria-describedby="review-error"':'';
  const reviewForm=row.state==='submitted'?'<form method="post" action="/admin/reviews/'+h(row.id)+h(sourceQuery(matchingSource))+'">'+
-  '<label for="decision">تصمیم</label><select id="decision" name="decision" required><option value="">انتخاب تصمیم</option>'+
+  '<label for="decision">تصمیم</label><select id="decision" name="decision" required'+invalid('decision')+'><option value="">انتخاب تصمیم</option>'+
   Object.entries(actions).map(([v,label])=>{
    const disabled=v==='approved'&&!row.current_agreement;
    return '<option value="'+v+'"'+(disabled?' disabled':draft?.decision===v?' selected':'')+'>'+label+'</option>';
   }).join('')+
-  '</select><label for="reason">دلیل تصمیم</label><textarea id="reason" name="reason" maxlength="500" required>'+h(draft?.reason)+'</textarea>'+
-  '<fieldset><legend>تأیید نهایی</legend><p>تصمیم ثبت‌شده از این صفحه قابل تغییر نیست. تأیید، انتشار یا اتصال درگاه انجام نمی‌دهد.</p><label><input type="checkbox" name="confirm" value="yes" required> تصمیم و دلیل را بررسی کردم.</label></fieldset>'+
+  '</select><label for="reason">دلیل تصمیم</label><textarea id="reason" name="reason" maxlength="500" required'+invalid('reason')+'>'+h(draft?.reason)+'</textarea>'+
+  '<fieldset><legend>تأیید نهایی</legend><p>تصمیم ثبت‌شده از این صفحه قابل تغییر نیست. تأیید، انتشار یا اتصال درگاه انجام نمی‌دهد.</p><label><input type="checkbox" name="confirm" value="yes" required'+invalid('confirm')+'> تصمیم و دلیل را بررسی کردم.</label></fieldset>'+
   '<button class="primary">ثبت تصمیم</button></form>':'';
  return layout('جزئیات درخواست','<p><a href="'+h(back)+'">بازگشت به فهرست '+labels[row.state]+'</a></p><article><h1>'+h(row.business_name)+'</h1>'+
   note(message,error)+'<dl><dt>وضعیت</dt><dd>'+labels[row.state]+'</dd><dt>نشانی پیشنهادی</dt><dd><bdi>'+h(row.store_slug)+'</bdi></dd>'+
@@ -82,12 +86,12 @@ export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,w
  if(!email(username)||!/^[a-f0-9]{32}\.[a-f0-9]{128}$/.test(passwordHash??''))throw new Error('Invalid local operator fixture');
  const sessions=new Map(),budget=new LoginBudget({limit:8,cap:1});
  return createServer({requestTimeout:12_000,headersTimeout:6_000},async(req,res)=>{
-  res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Frame-Options','DENY');
   const html=(status,value)=>{res.writeHead(status,{'Content-Type':'text/html; charset=utf-8'});res.end(value);};
   const move=(target)=>{res.writeHead(303,{Location:target});res.end();};
-  let url,detailId,draft,problem,signed=false;
+  let url,detailId,draft,problem,errorField,signed=false;
   try{
    const expected='127.0.0.1:'+req.socket.localPort;
    if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==expected||req.headers['sec-fetch-site']==='cross-site')fail(403,'origin');
@@ -95,6 +99,10 @@ export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,w
    if(req.method!=='GET'&&(req.method!=='POST'||req.headers.origin!==origin))fail(403,'origin');
    url=new URL(req.url,origin);
    if(url.origin!==origin||!url.pathname.startsWith(root))fail(404,'missing');
+   if(req.method==='GET'&&serveUiFont(res,url.pathname,'/admin/assets/'))return;
+   if(req.method==='GET'&&url.pathname==='/admin/assets/operator.css'){
+    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8'});return res.end(style);
+   }
    const now=clock(),sid=readCookie(req);
    for(const [key,until] of sessions)if(until<=now)sessions.delete(key);
    signed=Boolean(sid&&sessions.has(sid));
@@ -128,9 +136,9 @@ export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,w
     const {decision,reason,confirm}=await form(req,['decision','reason'],['confirm']);
     const validDecision=Object.hasOwn(actions,decision);
     draft={decision:validDecision?decision:'',reason:reason.length<=500?reason:''};
-    if(!validDecision)problem='یک تصمیم انتخاب کنید.';
-    else if(!reason.trim()||[...reason.trim()].length>500)problem='دلیل تصمیم را در حداکثر ۵۰۰ نویسه بنویسید.';
-    else if(confirm!=='yes')problem='برای ثبت، تأیید نهایی را علامت بزنید.';
+    if(!validDecision){errorField='decision';problem='یک تصمیم انتخاب کنید.';}
+    else if(!reason.trim()||[...reason.trim()].length>500){errorField='reason';problem='دلیل تصمیم را در حداکثر ۵۰۰ نویسه بنویسید.';}
+    else if(confirm!=='yes'){errorField='confirm';problem='برای ثبت، تأیید نهایی را علامت بزنید.';}
     if(problem)fail(422,'invalid');
     await review(pool,detailId,decision,reason);
     return move(root+'/reviews/'+detailId+'?saved=1');
@@ -143,7 +151,7 @@ export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,w
    const message=e.status===409?'درخواست یا نسخهٔ توافق تغییر کرده است. وضعیت فعلی را دوباره بررسی کنید.':
     e.status===422?(problem??'فیلدهای فرم و تأیید نهایی را بررسی کنید.'):'این درخواست در دسترس نیست.';
    if(signed&&detailId&&[409,422].includes(e.status)){
-    try{const row=await operatorApplication(pool,detailId);if(row)return html(e.status,details(row,{message,error:true,source:queueSource(url.searchParams),draft:e.status===422?draft:null}));}catch{warn('operator_preview_unavailable');}
+    try{const row=await operatorApplication(pool,detailId);if(row)return html(e.status,details(row,{message,error:true,source:queueSource(url.searchParams),draft:e.status===422?draft:null,errorField}));}catch{warn('operator_preview_unavailable');}
    }
    return html(e.status,layout('درخواست انجام نشد',note(message,true)+(signed?'<p><a href="/admin/reviews">بازگشت به کارتابل</a></p>':''),signed));
   }
