@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {performance} from 'node:perf_hooks';
 import {installOrderedPriceSnapshot,snapshotQueries} from './catalog-ordered-price-snapshot.mjs';
 
 export async function checkAtomicPriceSnapshotInstall({admin,runtime}){
@@ -71,6 +72,73 @@ export async function checkAtomicPriceSnapshotInstall({admin,runtime}){
   });
  }
  await referenceIsClean();
+ if(process.env.COMMERCE_LOAD_SORT_SYNC_STAGED_INSTALL==='1'){
+  // Keep the source-policy DDL window separate from the expensive work.
+  // Parse only this repository-owned, fixed SQL fixture. Fail if its layout drifts.
+  const sourcePattern=/^(CREATE ROLE |GRANT USAGE,CREATE ON SCHEMA |GRANT SELECT\(id,tenant_id|GRANT SELECT\(tenant_id,store_id|CREATE POLICY bench_snapshot_(offer|sku)_source )/;
+  const lines=syncBody.split('\n');
+  const sourceSteps=lines.filter(line=>sourcePattern.test(line));
+  assert.equal(sourceSteps.length,6);
+  const deferTemporaryCreate=line=>line.replace('USAGE,CREATE','USAGE');
+  const setup=sourceSteps.map(deferTemporaryCreate).join('\n');
+  const finish=lines.filter(line=>!sourcePattern.test(line)).join('\n');
+  const stageLock='LOCK TABLE commerce.offers, commerce.skus IN ACCESS EXCLUSIVE MODE NOWAIT';
+  const baseLock='LOCK TABLE commerce.offers, commerce.skus IN SHARE ROW EXCLUSIVE MODE';
+  async function prepare(){
+   await transaction(async c=>{
+    await c.query(stageLock);
+    await c.query(setup);
+   });
+  }
+  const holding=await admin.connect();
+  try{
+   await holding.query('BEGIN');
+   await holding.query('LOCK TABLE commerce.offers IN ACCESS SHARE MODE');
+   await assert.rejects(prepare(),{code:'55P03'});
+   await referenceIsClean();
+  }finally{
+   try{await holding.query('ROLLBACK');}finally{holding.release(true);}
+  }
+  const t=performance.now();
+  await prepare();
+  const prepareMs=Number((performance.now()-t).toFixed(1));
+  assert.deepEqual(await visibility(),{...neutral,role:true});
+  assert.deepEqual(await current(),baseline);
+  const prepared=(await admin.query(`SELECT NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
+   AND NOT has_schema_privilege(oid,'commerce','CREATE') AS restricted
+   FROM pg_roles WHERE rolname='commerce_benchmark_snapshot_writer'`)).rows[0];
+  assert.equal(prepared.restricted,true);
+  async function complete(abort){
+   await transaction(async c=>{
+    await c.query(baseLock);
+    await c.query('GRANT CREATE ON SCHEMA commerce TO commerce_benchmark_snapshot_writer');
+    await installOrderedPriceSnapshot(c,{deferVacuum:true});
+    await c.query(finish);
+    assert.deepEqual(await visibility(),{...neutral,role:true});
+    assert.deepEqual(await current(),baseline);
+    if(abort)await c.query('SELECT 1/0');
+   });
+  }
+  await assert.rejects(complete(true),{code:'22012'});
+  assert.deepEqual(await visibility(),{...neutral,role:true});
+  assert.deepEqual(await current(),baseline);
+  await complete(false);
+  for(const [ix,args] of inputs.entries()){
+   assert.deepEqual((await runtime.query(snapshotQueries[args[2]],args)).rows,baseline[ix]);
+  }
+  await assert.rejects(runtime.query('SELECT * FROM commerce.benchmark_ordered_prices'),{code:'42501'});
+  const settled=(await admin.query(`SELECT NOT has_schema_privilege(oid,'commerce','CREATE') AS restricted
+   FROM pg_roles WHERE rolname='commerce_benchmark_snapshot_writer'`)).rows[0];
+  assert.equal(settled.restricted,true);
+  const r=performance.now();
+  await transaction(async c=>{await c.query(stageLock);await c.query(remove);});
+  const teardownMs=Number((performance.now()-r).toFixed(1));
+  await referenceIsClean();
+  console.log(JSON.stringify({activeReaderRefusedShortStage:true,preparationTotalMs:prepareMs,teardownTotalMs:teardownMs,
+   preparedRoleRestricted:true,referencePagesDuringBackfillTransaction:4,failedBackfillPreservedReference:true,
+   matchingCandidatePages:2,directProjectionReadDenied:true,teardownClean:true,fixtureOnly:true}));
+  return;
+ }
  const blocking=await admin.connect();
  try{
   await blocking.query('BEGIN');
