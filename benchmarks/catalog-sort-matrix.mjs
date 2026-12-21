@@ -96,6 +96,12 @@ export async function measureCatalogSortMatrix({admin,runtime,tenant}){
   WHERE o.id=k.offer_id AND o.tenant_id=k.tenant_id AND o.store_id=k.store_id
    AND k.tenant_id=$1 AND k.active`,[tenant]);
  await admin.query('ANALYZE commerce.skus');
+ if(process.env.COMMERCE_LOAD_SORT_SYNC_SNAPSHOT_WRITE_COST==='1'){
+  assert.ok(!compareSnapshot&&!checkSnapshotSync&&!compareVisibility&&!compareHigh&&!compareLean&&!maintenanceTrial);
+  const {measureSnapshotWrites}=await import('./catalog-ordered-price-write-cost.mjs');
+  await measureSnapshotWrites({admin,runtime,tenant});
+  return;
+ }
  if(checkSnapshotSync){
   assert.ok(!compareSnapshot&&!compareVisibility&&!compareHigh&&!compareLean&&!maintenanceTrial);
   const {checkOrderedPriceSync}=await import('./catalog-ordered-price-sync.mjs');
