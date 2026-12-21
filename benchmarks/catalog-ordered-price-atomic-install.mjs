@@ -122,6 +122,17 @@ export async function checkAtomicPriceSnapshotInstall({admin,runtime}){
   await assert.rejects(complete(true),{code:'22012'});
   assert.deepEqual(await visibility(),{...neutral,role:true});
   assert.deepEqual(await current(),baseline);
+  // Cancel cleanly even if backfill never committed. Only the exact
+  // source-side inverse is valid here: no projection objects exist to drop.
+  const sourceCleanup=remove.split('\n').filter(line=>
+   /^(DROP POLICY bench_snapshot_(offer|sku)_source |REVOKE SELECT\(id,tenant_id|REVOKE SELECT\(tenant_id,store_id|REVOKE USAGE ON SCHEMA |DROP ROLE commerce_benchmark_snapshot_writer;)/.test(line));
+  assert.equal(sourceCleanup.length,6);
+  await transaction(async c=>{
+   await c.query(stageLock);
+   await c.query(sourceCleanup.join('\n'));
+  });
+  await referenceIsClean();
+  await prepare();
   await complete(false);
   for(const [ix,args] of inputs.entries()){
    assert.deepEqual((await runtime.query(snapshotQueries[args[2]],args)).rows,baseline[ix]);
@@ -135,7 +146,7 @@ export async function checkAtomicPriceSnapshotInstall({admin,runtime}){
   const teardownMs=Number((performance.now()-r).toFixed(1));
   await referenceIsClean();
   console.log(JSON.stringify({activeReaderRefusedShortStage:true,preparationTotalMs:prepareMs,teardownTotalMs:teardownMs,
-   preparedRoleRestricted:true,referencePagesDuringBackfillTransaction:4,failedBackfillPreservedReference:true,
+   preparedRoleRestricted:true,referencePagesDuringBackfillTransaction:4,failedBackfillPreservedReference:true,preparedOnlyCancellationClean:true,reprepareWorked:true,
    matchingCandidatePages:2,directProjectionReadDenied:true,teardownClean:true,fixtureOnly:true}));
   return;
  }
