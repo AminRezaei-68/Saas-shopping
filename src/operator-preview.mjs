@@ -10,10 +10,18 @@ const fmt=new Intl.NumberFormat('fa-IR');
 const date=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'medium',timeStyle:'short'});
 const h=x=>String(x??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[x]);
 const path=(state='submitted',page=1)=>root+'/reviews?state='+state+'&page='+page;
-const style='*{box-sizing:border-box}body{margin:0;font:16px/1.75 Vazirmatn,"Noto Sans Arabic",Tahoma,system-ui,sans-serif;background:#f7f3eb;color:#21312a}header{background:#213b32;color:white;padding:.9rem max(1rem,calc((100vw - 56rem)/2));display:flex;justify-content:space-between;align-items:center;gap:.8rem}header a{color:white;font-weight:700;text-decoration:none}header form{margin:0}main{max-width:56rem;margin:auto;padding:1.2rem 1rem 2rem}h1{line-height:1.25;margin:.6rem 0}article,.card{background:#fffdf9;border:1px solid #d5ccbf;border-radius:.9rem;padding:1.05rem;margin:.9rem 0}article h2{margin:.25rem 0;font-size:1.2rem}nav{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}nav a,.button,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:.32rem .8rem;border:1px solid #756b5e;border-radius:.55rem;text-decoration:none;background:white;color:#23372e;font:inherit;cursor:pointer}nav a[aria-current],.primary{background:#843c25;color:#fff;border-color:#843c25}a{color:#78351f}small,dt{color:#42554a}dd{margin:0 0 .45rem;overflow-wrap:anywhere}label{display:block;font-weight:650;margin-top:.85rem}input:not([type=checkbox]),select,textarea{width:100%;min-height:44px;border:1px solid #74695e;border-radius:.5rem;font:inherit;padding:.45rem;background:white}textarea{min-height:6rem}fieldset{margin:1rem 0;border:1px solid #ccbeaf;border-radius:.5rem}fieldset label{margin:.45rem 0}button.primary{margin-top:1rem}.login{max-width:29rem;margin:1rem auto}.notice{padding:.75rem;border-radius:.55rem;background:#e4eee6}.error{background:#fae3db;color:#682712}a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #224e75;outline-offset:3px}@media (max-width:425px){header small{display:none}}';
+const pagePattern=/^([1-9][0-9]?|100)$/;
+function queueSource(params){
+ const state=params.get('fromState'),page=params.get('fromPage');
+ return params.getAll('fromState').length===1&&params.getAll('fromPage').length===1&&
+  reviewStates.includes(state)&&pagePattern.test(page)?{state,page:Number(page)}:null;
+}
+const sourceQuery=source=>source?'?fromState='+source.state+'&fromPage='+source.page:'';
+
+const style='*{box-sizing:border-box}body{margin:0;font:16px/1.75 Vazirmatn,"Noto Sans Arabic",Tahoma,system-ui,sans-serif;background:#f7f3eb;color:#21312a}header{background:#213b32;color:white;padding:.9rem max(1rem,calc((100vw - 56rem)/2));display:flex;justify-content:space-between;align-items:center;gap:.8rem}header a{color:white;font-weight:700;text-decoration:none}header form{margin:0}main{max-width:56rem;margin:auto;padding:1.2rem 1rem 2rem}h1{line-height:1.25;margin:.6rem 0}article,.card{background:#fffdf9;border:1px solid #d5ccbf;border-radius:.9rem;padding:1.05rem;margin:.9rem 0}article h2{margin:.25rem 0;font-size:1.2rem}nav{display:flex;flex-wrap:wrap;gap:.45rem;margin:1rem 0}nav a,.button,button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:.32rem .8rem;border:1px solid #756b5e;border-radius:.55rem;text-decoration:none;background:white;color:#23372e;font:inherit;cursor:pointer}nav a[aria-current],.primary{background:#843c25;color:#fff;border-color:#843c25}a{color:#78351f}small,dt{color:#42554a}dd{margin:0 0 .45rem;overflow-wrap:anywhere}label{display:block;font-weight:650;margin-top:.85rem}input:not([type=checkbox]),select,textarea{width:100%;min-height:44px;border:1px solid #74695e;border-radius:.5rem;font:inherit;padding:.45rem;background:white}textarea{min-height:6rem}fieldset{margin:1rem 0;border:1px solid #ccbeaf;border-radius:.5rem}fieldset label{margin:.45rem 0}button.primary{margin-top:1rem}.login{max-width:29rem;margin:1rem auto}.notice{padding:.75rem;border-radius:.55rem;background:#e4eee6}.error{background:#fae3db;color:#682712}.skip{position:absolute;inset-block-start:.5rem;inset-inline-start:1rem;z-index:2;background:white;padding:.35rem .7rem;border-radius:.4rem}.skip:not(:focus){clip-path:inset(50%);width:1px;height:1px;overflow:hidden;padding:0}a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #224e75;outline-offset:3px}@media (max-width:425px){header small{display:none}}';
 function layout(title,content,signed=false){
- return '<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+h(title)+' | مدیریت فروشگاه‌ساز</title><style>'+style+'</style><header><a href="/admin">پنل مدیریت</a><small>پیش‌نمایش خصوصی</small>'+
-  (signed?'<form action="/admin/logout" method="post"><button>خروج</button></form>':'')+'</header><main>'+content+'</main></html>';
+ return '<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+h(title)+' | مدیریت فروشگاه‌ساز</title><style>'+style+'</style><a class="skip" href="#operator-main">رفتن به محتوای اصلی</a><header><a href="/admin">پنل مدیریت</a><small>پیش‌نمایش خصوصی</small>'+
+  (signed?'<form action="/admin/logout" method="post"><button>خروج</button></form>':'')+'</header><main id="operator-main" tabindex="-1">'+content+'</main></html>';
 }
 function note(message,error=false){
  return message?'<p role="'+(error?'alert':'status')+'" class="notice'+(error?' error':'')+'">'+h(message)+'</p>':'';
@@ -22,9 +30,9 @@ function signin(message=''){
  return layout('ورود ادمین','<section class="card login"><h1>ورود ادمین</h1><p>این حساب با حساب فروشنده فرق دارد. فقط برای آزمون محلی است.</p>'+note(message,true)+
   '<form action="/admin/login" method="post"><label for="username">ایمیل ادمین</label><input id="username" name="username" type="email" autocomplete="username" maxlength="254" required dir="ltr"><label for="password">رمز عبور</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required dir="ltr"><button class="primary">ورود</button></form></section>');
 }
-function linkDetail(row){
+function linkDetail(row,source){
  return '<article><h2>'+h(row.business_name)+'</h2><p>نشانی پیشنهادی: <bdi>'+h(row.store_slug)+'</bdi> · '+h(date.format(row.submitted_at))+'</p>'+
- '<a class="button" href="/admin/reviews/'+h(row.id)+'" aria-label="بررسی درخواست '+h(row.business_name)+'">مشاهدهٔ درخواست</a></article>';
+ '<a class="button" href="/admin/reviews/'+h(row.id)+h(sourceQuery(source))+'" aria-label="بررسی درخواست '+h(row.business_name)+'">مشاهدهٔ درخواست</a></article>';
 }
 function queue(data){
  const tabs=reviewStates.map(state=>'<a '+(data.state===state?'aria-current="page" ':'')+'href="'+path(state)+'">'+labels[state]+'</a>').join('');
@@ -32,17 +40,19 @@ function queue(data){
   data.more&&data.page<100?'<a rel="next" href="'+path(data.state,data.page+1)+'">صفحهٔ بعد</a>':''].join('');
  return layout('درخواست فروشندگان','<h1>درخواست فروشندگان</h1><p>صف درخواست‌ها را بررسی کنید. تأیید فقط یک فروشگاه پیش‌نویس می‌سازد.</p>'+
   '<nav aria-label="وضعیت درخواست">'+tabs+'</nav><h2>'+labels[data.state]+'</h2><p>صفحهٔ '+fmt.format(data.page)+'</p>'+
-  (data.items.map(linkDetail).join('')||'<p class="notice">در این صفحه درخواستی نیست.</p>')+
+  (data.items.map(row=>linkDetail(row,data)).join('')||'<p class="notice">در این صفحه درخواستی نیست.</p>')+
   (pages?'<nav aria-label="صفحه‌بندی">'+pages+'</nav>':''),true);
 }
-function details(row,{message='',error=false}={}){
- const reviewForm=row.state==='submitted'?'<form method="post" action="/admin/reviews/'+h(row.id)+'">'+
+function details(row,{message='',error=false,source=null}={}){
+ const matchingSource=source?.state===row.state?source:null;
+ const back=path(row.state,matchingSource?.page??1);
+ const reviewForm=row.state==='submitted'?'<form method="post" action="/admin/reviews/'+h(row.id)+h(sourceQuery(matchingSource))+'">'+
   '<label for="decision">تصمیم</label><select id="decision" name="decision" required><option value="">انتخاب تصمیم</option>'+
   Object.entries(actions).map(([v,label])=>'<option value="'+v+'"'+(v==='approved'&&!row.current_agreement?' disabled':'')+'>'+label+'</option>').join('')+
   '</select><label for="reason">دلیل تصمیم</label><textarea id="reason" name="reason" maxlength="500" required></textarea>'+
   '<fieldset><legend>تأیید نهایی</legend><p>تصمیم ثبت‌شده از این صفحه قابل تغییر نیست. تأیید، انتشار یا اتصال درگاه انجام نمی‌دهد.</p><label><input type="checkbox" name="confirm" value="yes" required> تصمیم و دلیل را بررسی کردم.</label></fieldset>'+
   '<button class="primary">ثبت تصمیم</button></form>':'';
- return layout('جزئیات درخواست','<p><a href="'+path(row.state)+'">بازگشت به فهرست '+labels[row.state]+'</a></p><article><h1>'+h(row.business_name)+'</h1>'+
+ return layout('جزئیات درخواست','<p><a href="'+h(back)+'">بازگشت به فهرست '+labels[row.state]+'</a></p><article><h1>'+h(row.business_name)+'</h1>'+
   note(message,error)+'<dl><dt>وضعیت</dt><dd>'+labels[row.state]+'</dd><dt>نشانی پیشنهادی</dt><dd><bdi>'+h(row.store_slug)+'</bdi></dd>'+
   '<dt>زمان ارسال</dt><dd>'+h(date.format(row.submitted_at))+'</dd><dt>توافق‌نامه</dt><dd>'+h(row.agreement_version??'ثبت نشده')+' · '+(row.current_agreement?'نسخهٔ معتبر':'برای تأیید معتبر نیست')+'</dd>'+
   (row.review_note?'<dt>دلیل ثبت‌شده</dt><dd>'+h(row.review_note)+'</dd>':'')+'</dl>'+reviewForm+'</article>',true);
@@ -104,7 +114,7 @@ export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,w
    if(req.method==='GET'&&url.pathname===root+'/reviews'){
     const state=url.searchParams.get('state')??'submitted',page=url.searchParams.get('page')??'1';
     if([...url.searchParams].some(([k])=>!['state','page'].includes(k))||
-       ['state','page'].some(k=>url.searchParams.getAll(k).length>1)||!reviewStates.includes(state)||!/^([1-9][0-9]?|100)$/.test(page))fail(422,'invalid');
+       ['state','page'].some(k=>url.searchParams.getAll(k).length>1)||!reviewStates.includes(state)||!pagePattern.test(page))fail(422,'invalid');
     return html(200,queue(await operatorQueue(pool,state,Number(page))));
    }
    const match=/^\/admin\/reviews\/([^/]+)$/.exec(url.pathname);
@@ -118,13 +128,13 @@ export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,w
    }
    const row=await operatorApplication(pool,detailId);
    if(!row)fail(404,'missing');
-   return html(200,details(row,{message:url.searchParams.get('saved')==='1'&&row.state!=='submitted'?'تصمیم ثبت شد.':''}));
+   return html(200,details(row,{source:queueSource(url.searchParams),message:url.searchParams.get('saved')==='1'&&row.state!=='submitted'?'تصمیم ثبت شد.':''}));
   }catch(e){
    if(!(e instanceof OnboardingError)){warn('operator_preview_unavailable');return html(503,layout('دسترسی موقتاً قطع است',note('کارتابل موقتاً در دسترس نیست. دوباره تلاش کنید.',true),signed));}
    const message=e.status===409?'درخواست یا نسخهٔ توافق تغییر کرده است. وضعیت فعلی را دوباره بررسی کنید.':
     e.status===422?'فیلدهای فرم و تأیید نهایی را بررسی کنید.':'این درخواست در دسترس نیست.';
    if(signed&&detailId&&[409,422].includes(e.status)){
-    try{const row=await operatorApplication(pool,detailId);if(row)return html(e.status,details(row,{message,error:true}));}catch{warn('operator_preview_unavailable');}
+    try{const row=await operatorApplication(pool,detailId);if(row)return html(e.status,details(row,{message,error:true,source:queueSource(url.searchParams)}));}catch{warn('operator_preview_unavailable');}
    }
    return html(e.status,layout('درخواست انجام نشد',note(message,true)+(signed?'<p><a href="/admin/reviews">بازگشت به کارتابل</a></p>':''),signed));
   }

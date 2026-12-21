@@ -16,7 +16,7 @@ test('local operator web login isolates sellers, pages the queue and records one
  const username='admin@preview.test',password='local operator fixture 0339';
  const passwordHash=await hashPassword(password),sellerPassword='different seller fixture 7712', sellerHash=await hashPassword(sellerPassword);
  const actions=[];
- for(let ix=0;ix<26;ix++){
+ for(let ix=0;ix<28;ix++){
   const id=randomUUID();
   await admin.query('INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,$2,$3)',[id,'op-fixture-'+ix+'@example.test',sellerHash]);
   actions.push(await apply(seller,id,{storeSlug:'operator-web-'+ix,businessName:'درخواست نمونه '+ix,agreementVersion:version,accepted:true}));
@@ -47,7 +47,12 @@ test('local operator web login isolates sellers, pages the queue and records one
  const following=await request('/admin/reviews?state=submitted&page=2',undefined,auth);
  assert.match(await following.text(),/صفحهٔ قبل/);
  assert.equal((await request('/admin/reviews?state=unknown',undefined,auth)).status,422);
- assert.equal((await request(first,{decision:'approved',reason:'تأیید ساختگی',confirm:'no'},auth)).status,422);
+ const fromPage=first+'?fromState=submitted&fromPage=2';
+ const invalid=await request(fromPage,{decision:'approved',reason:'تأیید ساختگی',confirm:'no'},auth);
+ assert.equal(invalid.status,422);
+ assert.match(await invalid.text(),/href="\/admin\/reviews\?state=submitted&amp;page=2"/);
+ const badContext=await request(first+'?fromState=submitted&fromPage=999',undefined,auth);
+ assert.match(await badContext.text(),/href="\/admin\/reviews\?state=submitted&amp;page=1"/);
  const final=await Promise.all([request(first,{decision:'approved',reason:'تأیید ساختگی',confirm:'yes'},auth),
   request(first,{decision:'approved',reason:'تأیید تکراری',confirm:'yes'},auth)]);
  assert.deepEqual(final.map(r=>r.status).sort(),[303,409]);
@@ -75,6 +80,18 @@ test('local operator web login isolates sellers, pages the queue and records one
     assert.equal(response.status(),303,'browser sign-in: '+(await p.locator('main').innerText()).slice(0,200));
     await p.getByRole('heading',{name:'درخواست فروشندگان',exact:true}).waitFor({timeout:10_000});
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    await p.keyboard.press('Tab');
+    assert.equal(await p.evaluate(()=>document.activeElement.textContent),'رفتن به محتوای اصلی');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.evaluate(()=>document.activeElement.id),'operator-main');
+    await p.keyboard.press('Tab');
+    assert.equal(await p.evaluate(()=>document.activeElement.textContent),'در انتظار بررسی');
+    await p.getByRole('link',{name:'صفحهٔ بعد',exact:true}).click();
+    assert.equal(new URL(p.url()).searchParams.get('page'),'2');
+    await p.getByRole('link',{name:/بررسی درخواست/}).first().click();
+    await p.getByRole('link',{name:'بازگشت به فهرست در انتظار بررسی',exact:true}).click();
+    assert.equal(new URL(p.url()).searchParams.get('page'),'2');
+    await p.getByRole('link',{name:'صفحهٔ قبل',exact:true}).click();
     await p.getByRole('link',{name:'بررسی درخواست درخواست نمونه '+(width===390?'1':'2'),exact:true}).click();
     await p.getByLabel('تصمیم',{exact:true}).selectOption('needs_changes');
     await p.getByLabel('دلیل تصمیم',{exact:true}).fill('نشانی نمونه را روشن کنید.');
