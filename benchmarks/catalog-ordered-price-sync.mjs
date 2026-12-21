@@ -62,6 +62,38 @@ export async function checkOrderedPriceSync({admin,runtime,tenant}){
   const found=(await runtime.query(snapshotQueries.high,renamed)).rows;
   assert.deepEqual(found,(await runtime.query('SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)',renamed)).rows);
   assert.deepEqual(found.map(x=>x.slug),['own-4']);
+  if(process.env.COMMERCE_LOAD_SORT_SYNC_SNAPSHOT_READER_FENCE==='1'){
+   const observer=await runtime.connect();
+   const precise=async(c,args)=>{
+    const source=(await c.query('SELECT * FROM commerce.public_catalog_bounded_price($1,$2,$3,$4,$5,$6,$7)',args)).rows;
+    assert.deepEqual((await c.query(snapshotQueries[args[2]],args)).rows,source);
+    return source;
+   };
+   const after=['benchmark-shop','عنوان همزمان نمونه','high','800000','3500000',1,null];
+   try{
+    await observer.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    assert.deepEqual((await precise(observer,renamed)).map(x=>[x.slug,x.cash_irr]),[['own-4','2500000']]);
+    await first.query('BEGIN');
+    await first.query("UPDATE commerce.skus SET cash_irr=2350000 WHERE tenant_id=$1 AND store_id=$2 AND code='own-4'",[tenant,home]);
+    await first.query("UPDATE commerce.offers SET search_title='کتری عنوان همزمان نمونه' WHERE id=$1",[focus.id]);
+    assert.deepEqual((await precise(observer,renamed)).map(x=>[x.slug,x.cash_irr]),[['own-4','2500000']]);
+    assert.deepEqual(await precise(observer,after),[]);
+    await first.query('COMMIT');
+    // An already open read remains consistent; a fresh request sees both edits together.
+    assert.deepEqual((await precise(observer,renamed)).map(x=>[x.slug,x.cash_irr]),[['own-4','2500000']]);
+    assert.deepEqual(await precise(observer,after),[]);
+    await observer.query('COMMIT');
+    assert.deepEqual(await precise(observer,renamed),[]);
+    assert.deepEqual((await precise(observer,after)).map(x=>[x.slug,x.cash_irr]),[['own-4','2350000']]);
+    await first.query('BEGIN');
+    await first.query("UPDATE commerce.skus SET cash_irr=2500000 WHERE tenant_id=$1 AND store_id=$2 AND code='own-4'",[tenant,home]);
+    await first.query("UPDATE commerce.offers SET search_title='کتری عنوان تازه آزمایش' WHERE id=$1",[focus.id]);
+    await first.query('COMMIT');
+    console.log(JSON.stringify({readerSnapshotConsistent:true,freshReaderObservedPriceAndTitleTogether:true}));
+   }finally{
+    try{await observer.query('ROLLBACK');}finally{observer.release();}
+   }
+  }
   await admin.query('UPDATE commerce.stores SET published=false WHERE id=$1',[home]);
   assert.deepEqual((await runtime.query(snapshotQueries.high,renamed)).rows,[]);
   assert.equal((await pair(admin)).recorded,'2500000');
