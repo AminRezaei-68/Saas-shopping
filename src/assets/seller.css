@@ -49,3 +49,21 @@ section:not(.intro){margin:1rem 0}#workspace>section,#sign-in{border:1px solid #
 @media(max-width:540px){#sellerSectionNav a{flex:1 1 43%;justify-content:center;text-align:center}#workspace #sellerHome>section,#workspace #sellerHome>details,#newOffer{padding:.7rem}.seller-panel form{max-width:100%}.seller-panel form button{max-width:100%}}
 .seller-panel #status:empty{min-height:0;margin:0}
 #sign-in form button{width:100%;justify-self:stretch}
+
+#orderActivity{background:#f8faf9;border:1px solid #c4d6ca;border-radius:.7rem;white-space:normal;margin-block:1rem}
+#orderActivity summary{color:#1e4035;font-weight:700;min-block-size:44px;line-height:1.75;padding-block:.5rem}
+#orderActivity .period-controls{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+#orderActivity select{width:auto;max-width:100%;min-height:44px}
+#activityMetrics strong{display:block;color:#1e4035;font-size:1.45rem;font-variant-numeric:tabular-nums}
+#orderTrend,#activityProducts{list-style:none;padding-inline-start:0}
+#orderTrend{max-height:17rem;overflow:auto}
+#orderTrend li,#activityProducts li{display:flex;align-items:center;justify-content:space-between;gap:.75rem}
+#orderTrend meter{inline-size:60%;min-inline-size:0;accent-color:#1e4035}
+#activityProducts li{padding-block:.5rem;border-block-end:1px solid #d5dfd9}
+#activityProducts bdi{overflow-wrap:anywhere}
+#activityProducts strong{white-space:nowrap;color:#1e4035}
+@media(max-width:540px){#orderActivity .period-controls>*,#orderActivity select{width:100%}#orderTrend meter{inline-size:42%}}
+#activityMetrics>span,#orderTrend li{overflow-wrap:anywhere;min-inline-size:0}
+#orderTrend:focus-visible,#orderActivity summary:focus-visible{outline:3px solid #185d92;outline-offset:3px}
+#activityMetrics strong{margin-block-start:.25rem}
+#activityProducts strong{margin-inline-start:.5rem}

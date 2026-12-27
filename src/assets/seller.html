@@ -50,6 +50,28 @@
 <p>دریافت وجه و اعمال سقف‌های پلن هنوز فعال نیست.</p></section>
 <section id="dashboard" hidden aria-labelledby="dashboard-title">
 <h3 id="dashboard-title">وضعیت فروشگاه</h3><div id="metrics" class="metric-grid"></div>
+<details id="orderActivity" hidden>
+<summary>روند سفارش‌ها و عملکرد کالاها</summary>
+<p>فقط سفارش‌های آزمایشی همین فروشگاه، بر اساس زمان ثبت در تهران. این اعداد فروش یا درآمد واقعی نیستند.</p>
+<div class="period-controls">
+<label for="activityDays">بازهٔ گزارش</label>
+<select id="activityDays"><option value="1">امروز</option><option value="7" selected>۷ روز اخیر</option><option value="30">۳۰ روز اخیر</option></select>
+<button type="button" class="secondary" id="activityRefresh">به‌روزرسانی گزارش</button>
+</div>
+<p role="status" id="activityStatus"></p>
+<div id="activityResult" hidden>
+<div id="activityMetrics" class="metric-grid"></div>
+<p>سفارش‌های لغوشده از تعداد سفارش و کالا کنار گذاشته می‌شوند. انقضای رزرو، سابقهٔ ثبت را حذف نمی‌کند.</p>
+<h4>تعداد سفارش‌های لغونشده در هر روز</h4>
+<ol id="orderTrend" aria-label="سفارش‌های آزمایشی به تفکیک روز" tabindex="0"></ol>
+<h4>رتبه‌بندی کالاهای منتشرشده</h4>
+<p>فقط کالاهای منتشرشده با مدل فعال در رتبه‌بندی می‌آیند؛ هر فهرست حداکثر ۵ کالا دارد. کالاهای بدون سفارش جداگانه شمرده می‌شوند.</p>
+<label for="activityRank">مرتب‌سازی کالاها</label>
+<select id="activityRank"><option value="most">بیشترین تعداد واحد کالا</option><option value="least">کمترین تعداد واحد کالا</option></select>
+<ol id="activityProducts"></ol>
+<p id="activityEmpty" hidden>در این بازه برای کالاهای منتشرشدهٔ فعلی سفارشی ثبت نشده است.</p>
+</div>
+</details>
 <details id="stockAlerts" hidden><summary>کالاهای کم‌موجود و ناموجود</summary>
 <p>مدل‌های فعال کالا با حداکثر ۳ عدد قابل فروش. موجودی قابل فروش برابر موجودی فیزیکی منهای تعداد رزروشده است.</p>
 <label for="stockAlertsFilter">وضعیت موجودی آزاد</label>

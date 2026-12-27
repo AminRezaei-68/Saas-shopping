@@ -205,10 +205,47 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   const reportPath='/api/tenants/'+a+'/stores/'+store+'/overview';
   const getReport=(suffix,cookie)=>fetch(addr+reportPath+suffix,{headers:{Cookie:cookie}});
   const report=await (await getReport('',ownerCookie)).json();
+  const missingStore=reportPath.replace(store,randomUUID());
+  for(const path of [missingStore,missingStore+'.html',missingStore+'.csv',missingStore.replace('/overview','/order-activity')]){
+   assert.equal((await fetch(addr+path,{headers:{Cookie:ownerCookie}})).status,404);
+  }
   assert.equal(report.operations.simulation.delivered,'1');
   assert.equal(report.operations.orders.open,'1');
   assert.equal(report.operations.levels.empty,'1');
   assert.equal(report.sales.collectedIrr,null);
+  await orderTest.test('store order activity counts unpaid registrations, not holds or revenue, and checks store roles',async()=>{
+   const path=addr+reportPath.replace('/overview','/order-activity');
+   const get=(cookie,suffix='')=>fetch(path+suffix,{headers:{Cookie:cookie}});
+   assert.equal((await fetch(path)).status,401);
+   for(const denied of [outsiderCookie,salesCookie])assert.equal((await get(denied)).status,404);
+   for(const invalid of ['?days=0','?days=300','?days=1&days=7','?days=','?days=7.0'])assert.equal((await get(ownerCookie,invalid)).status,422);
+   const response=await get(ownerCookie);
+   assert.equal(response.status,200);
+   assert.equal(response.headers.get('cache-control'),'no-store');
+   const activity=await response.json();
+   assert.equal(activity.days,7);assert.equal(activity.timezone,'Asia/Tehran');
+   assert.equal(activity.daily.length,7);
+   assert.equal(activity.orders,'1');assert.equal(activity.cancelled,'0');assert.equal(activity.units,'2');
+   assert.equal(activity.daily.reduce((sum,x)=>sum+BigInt(x.orders),0n),1n);
+   assert.deepEqual(activity.most.map(x=>[x.title,x.units]),[['محصول اول','1'],['محصول دوم','1']]);
+   assert.deepEqual(activity.most,activity.least);assert.equal(activity.withoutOrders,'0');
+   assert.doesNotMatch(JSON.stringify(activity),/محصول بیرونی|guest_hash|cart_id|cashIrr|[0-9a-f]{8}-[0-9a-f]{4}-/);
+  });
+  await orderTest.test('overview and stock alerts ignore inactive models and archived products, not physical stock',async()=>{
+   const archived=randomUUID(),inactive=randomUUID(),archivedSku=randomUUID();
+   await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state)
+    VALUES($1,$2,$3,'cart-archived','بایگانی','بایگانی','archived')`,[archived,a,store]);
+   await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr,active)
+    VALUES($1,$2,$3,$4,'CART-OFF','غیرفعال',9000,false),($5,$2,$3,$6,'CART-OLD','قدیمی',9000,true)`,[inactive,a,store,offerA,archivedSku,archived]);
+   await admin.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand) VALUES($1,$2,$3,0),($1,$2,$4,2)',[a,store,inactive,archivedSku]);
+   const snapshot=await (await getReport('',ownerCookie)).json();
+   assert.deepEqual(snapshot.operations.levels,report.operations.levels);
+   assert.equal(BigInt(snapshot.inventory.on_hand),BigInt(report.inventory.on_hand)+2n);
+   for(const filter of ['empty','low']){
+    const alerts=await (await fetch(addr+reportPath.replace('/overview','/stock-alerts?filter='+filter),{headers:{Cookie:ownerCookie}})).json();
+    assert.equal(alerts.total,snapshot.operations.levels[filter]);
+   }
+  });
   await orderTest.test('return report separates simulated stages for managers without leaking counts to other roles',async()=>{
    assert.deepEqual(report.operations.returns,{awaiting_decision:'0',awaiting_receipt:'0',
     received_simulated:saved.decision==='approved'?'1':'0',declined:saved.decision==='declined'?'1':'0'});

@@ -109,6 +109,20 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
   await seller.locator('#email').fill(email);
   await seller.locator('#password').fill(password);
   await seller.locator('#login button').click();
+  const activity=seller.locator('#orderActivity');
+  await activity.locator('summary').click();
+  await activity.locator('#activityResult').waitFor();
+  assert.match(await activity.locator('#activityMetrics').textContent(),/سفارش لغونشده۱/);
+  assert.match(await activity.locator('#activityProducts').textContent(),/کتری نمونه۱ عدد/);
+  await activity.locator('#activityRank').selectOption('least');
+  assert.equal(await activity.locator('#activityProducts li').count(),1);
+  for(const period of ['1','30']){
+   await activity.locator('#activityDays').selectOption(period);
+   await activity.locator('#activityResult').waitFor();
+   assert.equal(await activity.locator('#orderTrend li').count(),Number(period));
+  }
+  assert.equal(await activity.evaluate(el=>el.scrollWidth>el.clientWidth),false);
+  await activity.locator('summary').click();
   const alerts=seller.locator('#stockAlerts');
   await alerts.waitFor();
   const alertUrl=addr+'/api/tenants/'+tenant+'/stores/'+store+'/stock-alerts';
@@ -187,6 +201,10 @@ test('P5 local journey keeps the buyer order unpaid across a seller exercise and
     (SELECT count(*)::int FROM commerce.local_fulfillment_events WHERE order_id=o.id) AS shipment_steps,
     (SELECT state FROM commerce.local_payment_exercise_attempts WHERE order_id=o.id) AS exercise_state
    FROM commerce.local_orders o WHERE o.id=$1`,[orderId])).rows[0];
+  await activity.locator('summary').click();
+  await activity.locator('#activityEmpty').waitFor();
+  assert.match(await activity.locator('#activityMetrics').textContent(),/سفارش لغونشده۰.*سفارش لغوشده۱/);
+  assert.equal(await activity.locator('#activityProducts li').count(),0);
   assert.equal(final.payment_state,'disabled');assert.ok(final.cancelled_at);
   assert.equal(final.shipment_steps,0);assert.equal(final.exercise_state,'needs_reconciliation');
 

@@ -285,6 +285,8 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    assert.equal(await scoped.getByRole('link',{name:'افزودن کالا',exact:true}).isVisible(),false);
    assert.equal(await scoped.getByRole('button',{name:'ثبت گروهی کالا',exact:true}).isVisible(),false);
    assert.equal(await scoped.locator('#newOffer').isVisible(),false);
+   await scoped.locator('#dashboard').waitFor();
+   assert.equal(await scoped.locator('#orderActivity').isHidden(),true);
    await scoped.locator('#stores').selectOption(contentShop);
    await scoped.getByText('هنوز کالایی در این فروشگاه ثبت نشده است.',{exact:true}).waitFor();
    await scoped.getByRole('link',{name:'افزودن کالا',exact:true}).click();

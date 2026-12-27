@@ -132,6 +132,64 @@ function showInstallmentCard(x,title,toman,money){
 by('closeInstallmentCard').addEventListener('click',()=>by('installmentCard').close());
 by('installmentCard').addEventListener('close',()=>by('installmentCardBody').replaceChildren());
 
+function setupOrderActivity(prefix,view){
+ const box=by('orderActivity'),days=by('activityDays'),rank=by('activityRank'),status=by('activityStatus');
+ const result=by('activityResult'),metrics=by('activityMetrics'),products=by('activityProducts');
+ const fa=new Intl.NumberFormat('fa-IR');
+ const current=()=>view===viewCounter&&!by('workspace').hidden&&box.open;
+ let revision=0,data=null;
+ const renderRank=()=>{
+  const items=rank.value==='least'?data.least:data.most;
+  products.replaceChildren();
+  by('activityEmpty').hidden=items.length>0;
+  for(const item of items){
+   const li=document.createElement('li'),title=document.createElement('bdi'),count=document.createElement('strong');
+   title.textContent=item.title;count.textContent=fa.format(BigInt(item.units))+' عدد';
+   li.append(title,count);products.append(li);
+  }
+ };
+ const load=async()=>{
+  if(!current())return;
+  const sent=++revision;
+  data=null;result.hidden=true;status.textContent='در حال دریافت گزارش…';
+  try{
+   const next=await request(prefix+'/order-activity?days='+days.value);
+   if(!current()||sent!==revision)return;
+   data=next;
+   metrics.replaceChildren();
+   for(const [name,value] of [['سفارش لغونشده',data.orders],['واحد کالا',data.units],['سفارش لغوشده',data.cancelled],['کالای منتشرشده بدون سفارش',data.withoutOrders]]){
+    const cell=document.createElement('span'),count=document.createElement('strong');
+    count.textContent=fa.format(BigInt(value));cell.append(name,count);metrics.append(cell);
+   }
+   renderTrend('orderTrend',data.daily,'orders');
+   renderRank();
+   result.hidden=false;
+   status.textContent='گزارش '+days.selectedOptions[0].textContent+' آماده است.';
+  }catch(error){
+   if(current()&&sent===revision){
+    data=null;result.hidden=true;
+    status.textContent='گزارش دریافت نشد. «به‌روزرسانی گزارش» را بزنید.';
+   }
+  }
+ };
+ box.hidden=false;days.value='7';rank.value='most';
+ box.ontoggle=()=>{if(box.open)void load();else revision++;};
+ days.onchange=load;by('activityRefresh').onclick=load;
+ rank.onchange=()=>{if(current()&&data)renderRank();};
+}
+
+function renderTrend(id,series,key){
+ const fa=new Intl.NumberFormat('fa-IR');
+ const max=Math.max(1,...series.map(x=>Number(x[key])));
+ const localDay=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',month:'short',day:'numeric'});
+ by(id).replaceChildren();
+ for(const x of series){
+  const li=document.createElement('li'),m=document.createElement('meter'),title=document.createElement('span');
+  title.textContent=localDay.format(new Date(x.day+'T12:00:00Z'))+': '+fa.format(BigInt(x[key]));
+  m.min=0;m.max=max;m.value=Number(x[key]);m.setAttribute('aria-label',title.textContent);li.append(title,m);by(id).append(li);
+ }
+}
+
 function setupStockAlerts(prefix,view){
  const box=by('stockAlerts'),filter=by('stockAlertsFilter'),rows=by('stockAlertsRows'),status=by('stockAlertsStatus');
  const prev=by('stockAlertsPrev'),next=by('stockAlertsNext'),refresh=by('stockAlertsRefresh'),csv=by('stockAlertsCsv');
@@ -551,6 +609,10 @@ async function loadOffers(){
  by('paymentRunnerScenario').value='approve';by('paymentRunnerScenario').disabled=false;
  by('paymentRunnerOrder').disabled=false;by('paymentRunnerForm').querySelector('button').disabled=false;
  by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('ordersShortcut').hidden=true;by('dashboardShortcut').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
+ by('dashboard').hidden=true;
+ by('orderActivity').hidden=true;by('orderActivity').ontoggle=null;by('orderActivity').open=false;
+ by('activityResult').hidden=true;by('activityStatus').textContent='';
+ for(const id of ['activityMetrics','activityProducts','orderTrend'])by(id).replaceChildren();
  by('stockAlerts').hidden=true;by('stockAlerts').open=false;by('stockAlerts').ontoggle=null;
  by('returnMetrics').hidden=true;by('returnMetricCells').replaceChildren();
  by('opsReportCsv').hidden=true;by('opsReportCsv').removeAttribute('href');
@@ -593,6 +655,7 @@ async function loadOffers(){
   by('catalogExport').href=prefix+'/catalog-export.csv';
   by('opsReportCsv').href=prefix+'/overview.csv';by('opsReportCsv').hidden=false;
   setupStockAlerts(prefix,view);
+  setupOrderActivity(prefix,view);
  }
  const fa=new Intl.NumberFormat('fa-IR');
  const raw=BigInt(stats.inventory.catalog_valuation_irr), rem=raw%10n;
@@ -602,14 +665,7 @@ async function loadOffers(){
   const cell=document.createElement('span');cell.textContent=name+': '+value;by('metrics').append(cell);
  }
  if(returnRevision===returnMetricsRevision)renderReturnMetrics(stats.operations.returns);
- const max=Math.max(1,...stats.daily.map(x=>Number(x.reservations)));
- const localDay=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',month:'short',day:'numeric'});
- by('draftTrend').replaceChildren();
- for(const x of stats.daily){
-  const li=document.createElement('li'),m=document.createElement('meter'),title=document.createElement('span');
-  title.textContent=localDay.format(new Date(x.day+'T12:00:00Z'))+': '+fa.format(BigInt(x.reservations));
-  m.min=0;m.max=max;m.value=Number(x.reservations);m.setAttribute('aria-label',title.textContent);li.append(title,m);by('draftTrend').append(li);
- }
+ renderTrend('draftTrend',stats.daily,'reservations');
 }
 async function loadCategories(view){
  const field=by('offerCategory');field.selectedIndex=0;

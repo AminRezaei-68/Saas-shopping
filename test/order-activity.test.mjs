@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { orderActivity } from '../src/reporting.mjs';
+
+test('seller activity uses Tehran calendar boundaries and isolates stores with identical product slugs',
+ {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
+ const admin=new pg.Pool(),pool=new pg.Pool({user:'commerce_runtime'});
+ t.after(async()=>{await pool.end();await admin.end();});
+ const [actor,tenant,store,second]=Array.from({length:4},()=>randomUUID());
+ await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Order activity','active')",[tenant]);
+ await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label,published) VALUES($1,$2,'test-activity-a','الف',true),($3,$2,'test-activity-b','ب',true)",[store,tenant,second]);
+ await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'activity-manager@example.test','fixture')",[actor]);
+ await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'manager')",[randomUUID(),actor,tenant,store]);
+ const read=(id,days)=>orderActivity(pool,{actor,tenant,store:id},days);
+ await assert.rejects(read(second,'7'),{status:404});
+ const empty=await read(store,'1');
+ assert.deepEqual(empty.most,[]);assert.deepEqual(empty.least,[]);assert.equal(empty.orders,'0');
+ for(let i=0;i<7;i++){
+  const offer=randomUUID(),slug='activity-'+i;
+  await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state)
+   VALUES($1,$2,$3,$4,$4,$4,'published')`,[offer,tenant,store,slug]);
+  await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr)
+   VALUES($1,$2,$3,$4,$5,'نمونه',5000)`,[randomUUID(),tenant,store,offer,slug]);
+ }
+ const place=async(id,offset,lines)=>{
+  const cart=randomUUID();
+  await admin.query(`INSERT INTO commerce.local_cart_receipts(id,tenant_id,store_id,guest_hash,request_id,payload,receipt,expires_at)
+   VALUES($1,$2,$3,repeat('1',64),$4,'{}','{"lines":[]}',now()+interval '10 minutes')`,[cart,tenant,id,randomUUID()]);
+  await admin.query(`INSERT INTO commerce.local_orders(id,tenant_id,store_id,cart_id,item_snapshot,goods_subtotal_irr,hold_expires_at,created_at)
+   VALUES($1,$2,$3,$4,$5,5000,now()+interval '10 minutes',
+    (((now() AT TIME ZONE 'Asia/Tehran')::date-6)::timestamp AT TIME ZONE 'Asia/Tehran')+$6::interval)`,
+   [randomUUID(),tenant,id,cart,JSON.stringify(lines),offset]);
+ };
+ const item=(n,quantity)=>({product:'activity-'+n,quantity});
+ await place(store,'0 seconds',[item(1,1),item(1,2),item(2,2),item(3,4),item(4,5),item(5,6),item(6,7)]);
+ await place(store,'-1 millisecond',[item(2,9)]);
+ await place(second,'0 seconds',[item(1,10)]);
+ const week=await read(store,'7');
+ assert.equal(week.orders,'1');assert.equal(week.units,'27');assert.equal(week.withoutOrders,'1');
+ assert.deepEqual(week.most.map(x=>x.units),['7','6','5','4','3']);
+ assert.deepEqual(week.least.map(x=>x.units),['2','3','4','5','6']);
+ assert.deepEqual(week.daily.map(x=>x.orders),['1','0','0','0','0','0','0']);
+ const month=await read(store,'30');
+ assert.equal(month.orders,'2');assert.equal(month.units,'36');
+ assert.equal(month.most[0].slug,'activity-2');
+ assert.equal((await read(store,'1')).units,'0');
+});

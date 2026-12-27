@@ -3,8 +3,13 @@ import { csvCell } from './catalog-export.mjs';
 export class ReportError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 export async function overview(pool,{actor,tenant,store}){
  return transaction(pool,{actor,tenant,store},async(c)=>{
-  const {allowed,can_export_catalog}=(await c.query("SELECT commerce.can_access($1,$2,ARRAY['owner','manager','sales','finance']) AS allowed,commerce.can_access($1,$2,ARRAY['owner','manager']) AS can_export_catalog",[tenant,store])).rows[0];
-  if(!allowed)throw new ReportError(404,'missing');
+  const {rows:[access]}=await c.query(`
+   SELECT commerce.can_access(tenant_id,id,ARRAY['owner','manager']) AS can_export_catalog
+   FROM commerce.stores WHERE tenant_id=$1 AND id=$2
+     AND commerce.can_access(tenant_id,id,ARRAY['owner','manager','sales','finance'])
+  `,[tenant,store]);
+  if(!access)throw new ReportError(404,'missing');
+  const {can_export_catalog}=access;
   const inventory=(await c.query(`
    SELECT count(*)::text sku_count,COALESCE(sum(b.on_hand),0)::text on_hand,COALESCE(sum(b.reserved),0)::text reserved,
           COALESCE(sum(b.on_hand-b.reserved),0)::text available,
@@ -42,9 +47,9 @@ export async function overview(pool,{actor,tenant,store}){
     (count(*) FILTER(WHERE step=2 AND fulfillment_method='pickup'))::text pickup_ready,
     (count(*) FILTER(WHERE step=3 AND fulfillment_method='pickup'))::text picked_up FROM steps`,[tenant,store])).rows[0];
   const levels=(await c.query(`
-   SELECT (count(*) FILTER(WHERE on_hand-reserved=0))::text empty,
-    (count(*) FILTER(WHERE on_hand-reserved BETWEEN 1 AND 3))::text low
-   FROM commerce.stock_balances WHERE tenant_id=$1 AND store_id=$2`,[tenant,store])).rows[0];
+   SELECT (count(*) FILTER(WHERE b.on_hand-b.reserved=0))::text empty,
+    (count(*) FILTER(WHERE b.on_hand-b.reserved>0))::text low
+   ${alertSource}`,[tenant,store])).rows[0];
   // The return queue is visible to the same owner/manager roles as catalog export.
   // Never infer zero from rows hidden by RLS for a sales or finance user.
   const returns=can_export_catalog?(await c.query(`
@@ -59,22 +64,82 @@ export async function overview(pool,{actor,tenant,store}){
  });
 }
 
+// Summary, printable report, alert list and export share the same eligibility rule.
+// Do not filter the warehouse totals: archived products can still have physical stock.
+const alertSource=`
+    FROM commerce.stock_balances b
+    JOIN commerce.skus k ON k.tenant_id=b.tenant_id AND k.store_id=b.store_id AND k.id=b.sku_id
+    JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
+    WHERE b.tenant_id=$1 AND b.store_id=$2 AND k.active AND o.state<>'archived'
+      AND b.on_hand-b.reserved BETWEEN 0 AND 3`;
+
+async function requireManager(c,args){
+ const {rows:[store]}=await c.query(`SELECT 1 FROM commerce.stores WHERE tenant_id=$1 AND id=$2
+  AND commerce.can_access(tenant_id,id,ARRAY['owner','manager'])`,args);
+ if(!store)throw new ReportError(404,'missing');
+}
+
+// One statement = one snapshot. A cart hold is not an order and an order is not a payment.
+// Count past registrations even if the hold subsequently expired; remove cancelled orders.
+export async function orderActivity(pool,scope,days){
+ return transaction(pool,scope,async(c)=>{
+  const args=[scope.tenant,scope.store];
+  await requireManager(c,args);
+  if(!['1','7','30'].includes(days))throw new ReportError(422,'invalid');
+  const {rows:[result]}=await c.query(`
+   WITH period AS (
+    SELECT (now() AT TIME ZONE 'Asia/Tehran')::date AS today,now() AS as_of
+   ), placed AS MATERIALIZED (
+    SELECT (o.created_at AT TIME ZONE 'Asia/Tehran')::date AS day,o.item_snapshot,o.cancelled_at
+    FROM commerce.local_orders o CROSS JOIN period p
+    WHERE o.tenant_id=$1 AND o.store_id=$2
+     AND o.created_at>=((p.today-($3::int-1))::timestamp AT TIME ZONE 'Asia/Tehran')
+     AND o.created_at<p.as_of
+   ), counts AS (
+    SELECT day,count(*) FILTER(WHERE cancelled_at IS NULL) AS orders FROM placed GROUP BY day
+   ), calendar AS (
+    SELECT today-n AS day FROM period CROSS JOIN generate_series(0,$3::int-1) n
+   ), demand AS (
+    SELECT line->>'product' AS slug,sum((line->>'quantity')::int) AS units
+    FROM placed CROSS JOIN LATERAL jsonb_array_elements(item_snapshot) AS items(line)
+    WHERE cancelled_at IS NULL GROUP BY 1
+   ), products AS (
+    SELECT o.title,o.slug,COALESCE(d.units,0) AS units
+    FROM commerce.offers o LEFT JOIN demand d ON d.slug=o.slug
+    WHERE o.tenant_id=$1 AND o.store_id=$2 AND o.state='published'
+     AND EXISTS (SELECT 1 FROM commerce.skus k WHERE k.tenant_id=o.tenant_id AND k.store_id=o.store_id
+      AND k.offer_id=o.id AND k.active)
+   ), leaders AS (
+    SELECT title,slug,units FROM products WHERE units>0 ORDER BY units DESC,slug LIMIT 5
+   ), quiet AS (
+    SELECT title,slug,units FROM products WHERE units>0 ORDER BY units,slug LIMIT 5
+   )
+   SELECT (SELECT count(*)::text FROM placed WHERE cancelled_at IS NULL) AS orders,
+    (SELECT count(*)::text FROM placed WHERE cancelled_at IS NOT NULL) AS cancelled,
+    (SELECT COALESCE(sum(units),0)::text FROM demand) AS units,
+    (SELECT count(*)::text FROM products WHERE units=0) AS "withoutOrders",
+    (SELECT jsonb_agg(jsonb_build_object('day',to_char(day,'YYYY-MM-DD'),'orders',COALESCE(orders,0)::text)
+      ORDER BY day) FROM calendar LEFT JOIN counts USING(day)) AS daily,
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('title',title,'slug',slug,'units',units::text)
+      ORDER BY units DESC,slug) FROM leaders),'[]'::jsonb) AS most,
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('title',title,'slug',slug,'units',units::text)
+      ORDER BY units,slug) FROM quiet),'[]'::jsonb) AS least
+  `,[...args,Number(days)]);
+  return {days:Number(days),timezone:'Asia/Tehran',source:'local_unpaid_orders',...result};
+ });
+}
+
 export async function stockAlerts(pool,scope,filter,page,exportCsv=false){
  return transaction(pool,scope,async(c)=>{
   const args=[scope.tenant,scope.store];
-  const {rows:[access]}=await c.query("SELECT EXISTS(SELECT 1 FROM commerce.stores WHERE tenant_id=$1 AND id=$2 AND commerce.can_access(tenant_id,id,ARRAY['owner','manager'])) AS allowed",args);
-  if(!access.allowed)throw new ReportError(404,'missing');
+  await requireManager(c,args);
   if(!['all','empty','low'].includes(filter)||!/^[1-9][0-9]{0,4}$/.test(page))throw new ReportError(422,'invalid');
   const size=exportCsv?2001:25;
   const {rows:[result]}=await c.query(`
    WITH stock AS MATERIALIZED (
     SELECT o.title,k.label,k.code,b.on_hand::text AS stock,b.reserved::text AS "reservedStock",
      (b.on_hand-b.reserved)::text AS "availableStock",b.on_hand-b.reserved AS free,k.id
-    FROM commerce.stock_balances b
-    JOIN commerce.skus k ON k.tenant_id=b.tenant_id AND k.store_id=b.store_id AND k.id=b.sku_id
-    JOIN commerce.offers o ON o.tenant_id=k.tenant_id AND o.store_id=k.store_id AND o.id=k.offer_id
-    WHERE b.tenant_id=$1 AND b.store_id=$2 AND k.active AND o.state<>'archived'
-      AND b.on_hand-b.reserved BETWEEN 0 AND 3
+    ${alertSource}
    ), matches AS (
     SELECT * FROM stock WHERE CASE $3 WHEN 'empty' THEN free=0 WHEN 'low' THEN free>0 ELSE true END
    ), shown AS (

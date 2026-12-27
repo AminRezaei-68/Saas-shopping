@@ -17,7 +17,7 @@ import { adjust, stockHistory, InventoryError } from './inventory.mjs';
 
 import { makeDraft, makeCart, previewCart, expirationWorker, CheckoutError } from './checkout.mjs';
 
-import { overview,operationsHtml,operationsCsv,ReportError,stockAlerts } from './reporting.mjs';
+import { overview,operationsHtml,operationsCsv,ReportError,stockAlerts,orderActivity } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
 import { paymentReadiness } from './payment-readiness.mjs';
 import { sellerInstallmentPreview } from './installment-preview.mjs';
@@ -481,6 +481,16 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
     if(!actor)stop(401,'required');
     return reply(res,200,await listLocalOrders(pool,{actor,tenant:orders[1],store:orders[2]}));
+   }
+   const activity=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/order-activity$/.exec(path);
+   if(req.method==='GET'&&activity){
+    if(!activity.slice(1).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const periods=url.searchParams.getAll('days');
+    const days=periods.length>1?'':periods[0]??'7';
+    return reply(res,200,await orderActivity(pool,{actor,tenant:activity[1],store:activity[2]},days));
    }
    const alerts=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/stock-alerts(\.csv)?$/.exec(path);
    if(req.method==='GET'&&alerts){
