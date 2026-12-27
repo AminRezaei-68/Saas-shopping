@@ -8,7 +8,7 @@ const stockIntents=new Map();
 const label={draft:'پیش‌نویس',published:'منتشرشده',archived:'بایگانی',submitted:'در صف بازبینی',needs_changes:'نیاز به اصلاح',approved:'تأییدشده',rejected:'ردشده'};
 async function request(path,method='GET',value,headers={}){
  const r=await fetch(path,{method,headers:{...(value?{'Content-Type':'application/json'}:{}),...headers},body:value?JSON.stringify(value):undefined});
- const x=await r.json();if(!r.ok)throw Object.assign(new Error(x.message??'درخواست انجام نشد.'),{status:r.status});return x;
+ const x=await r.json();if(!r.ok)throw Object.assign(new Error(x.message??'درخواست انجام نشد.'),{status:r.status,code:x.code});return x;
 }
 function list(el,items,render){
  el.replaceChildren();
@@ -1324,7 +1324,18 @@ function onForm(id,fn){
  });
 }
 onForm('login',async(form,x)=>{
- try{await request('/api/session','POST',x);}finally{by('password').value='';}
+ const otp=by('sellerOtp');
+ otp.removeAttribute('aria-invalid');
+ if(!x.otp)delete x.otp;
+ try{await request('/api/session','POST',x);}
+ catch(error){
+  if(error.code==='factor'||error.code==='factor_needed'){
+   by('sellerSecond').open=true;
+   if(error.code==='factor')otp.setAttribute('aria-invalid','true');
+   by('password').focus();
+  }
+  throw error;
+ }finally{by('password').value='';otp.value='';}
  await load();show('وارد حساب شدی.');
 });
 onForm('apply',async(form,x)=>{

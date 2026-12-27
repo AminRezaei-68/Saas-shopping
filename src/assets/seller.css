@@ -67,3 +67,9 @@ section:not(.intro){margin:1rem 0}#workspace>section,#sign-in{border:1px solid #
 #orderTrend:focus-visible,#orderActivity summary:focus-visible{outline:3px solid #185d92;outline-offset:3px}
 #activityMetrics strong{margin-block-start:.25rem}
 #activityProducts strong{margin-inline-start:.5rem}
+#login{min-width:0}
+#sellerSecond{min-width:0;padding:.25rem .75rem;white-space:normal;margin:0}
+#sellerSecond summary{padding:.25rem 0;min-height:44px;display:list-item;cursor:pointer;color:#21473d;font-weight:bold}
+#sellerSecond label,#otpHelp{display:block;margin-block:.3rem}
+#sellerOtp{max-width:15rem;min-height:44px;letter-spacing:.28em;font-size:1.12rem;text-align:center}
+#sellerOtp[aria-invalid=true]{border:2px solid #942b1c}

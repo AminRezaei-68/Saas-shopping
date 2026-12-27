@@ -62,11 +62,14 @@ export function enrollOperator(file){
  persist(file,key,-1,true);
  return enrollmentKey(key);
 }
-export function openOperatorFactor(file){
+export function readPrivateFactor(file){
  const {key,last}=JSON.parse(privateFile(file));
  if(typeof key!=='string'||!/^[a-f0-9]{40}$/.test(key)||!Number.isSafeInteger(last))
   throw new Error('Invalid operator enrollment');
- const secret=Buffer.from(key,'hex');
+ return {secret:Buffer.from(key,'hex'),last};
+}
+export function openOperatorFactor(file){
+ const {secret,last}=readPrivateFactor(file);
  return operatorFactor(secret,last,step=>persist(file,secret,step,false));
 }
 

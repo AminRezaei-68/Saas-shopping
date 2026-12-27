@@ -73,6 +73,12 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.decide_seller_application(uuid,text,text)'::regprocedure" commerce_restore)" == commerce_onboarding_decider ]]
  [[ "$(psql -XAtqc "SELECT has_function_privilege('commerce_runtime','commerce.decide_seller_application(uuid,text,text)','EXECUTE') OR has_table_privilege('commerce_onboarding_operator','commerce.seller_review_log','INSERT')" commerce_restore)" == f ]]
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.public_store(text)'::regprocedure" commerce_restore)" == commerce_public_reader ]]
+ seller_gate_snapshot="SELECT jsonb_build_array((SELECT jsonb_agg(tenant_id ORDER BY tenant_id) FROM commerce.seller_factor_tenants),(SELECT jsonb_agg(to_jsonb(f) ORDER BY actor_id) FROM commerce.seller_factors f),(SELECT jsonb_agg(to_jsonb(w) ORDER BY actor_id) FROM commerce.seller_login_windows w),(SELECT count(*) FROM commerce.sessions WHERE seller_factor IS NOT NULL))"
+ [[ "$(psql -XAtqc "$seller_gate_snapshot" commerce)" == "$(psql -XAtqc "$seller_gate_snapshot" commerce_restore)" ]]
+ [[ "$(psql -XAtqc "SELECT has_table_privilege('commerce_runtime','commerce.seller_factors','SELECT') OR has_table_privilege('commerce_runtime','commerce.seller_factor_tenants','INSERT') OR has_table_privilege('commerce_runtime','commerce.seller_login_windows','UPDATE')" commerce_restore)" == f ]]
+ if [[ -z "${1:-}" ]]; then
+  [[ "$(psql -XAtqc 'SELECT count(*)>=3 FROM commerce.seller_factors' commerce_restore)" == t ]]
+ fi
  reviewer_snapshot="SELECT coalesce(jsonb_agg(jsonb_build_array(l.id,l.operator_user,l.reviewer_id,r.db_login,r.revision) ORDER BY l.id)::text,'[]') FROM commerce.seller_review_log l LEFT JOIN commerce.onboarding_reviewers r ON r.id=l.reviewer_id"
  [[ "$(psql -XAtqc "$reviewer_snapshot" commerce)" == "$(psql -XAtqc "$reviewer_snapshot" commerce_restore)" ]]
  [[ "$(psql -XAtqc "SELECT has_table_privilege('commerce_onboarding_operator','commerce.onboarding_reviewers','UPDATE') OR has_function_privilege('commerce_runtime','commerce.active_reviewer()','EXECUTE')" commerce_restore)" == f ]]
