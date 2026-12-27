@@ -11,6 +11,7 @@
     "test": "node --test",
     "test:postgres": "bash tools/test-postgres.sh",
     "test:catalog-load": "bash tools/test-postgres.sh catalog-load",
+    "test:seller-activity": "bash tools/test-postgres.sh seller-activity",
     "test:checkout-load": "bash tools/test-postgres.sh checkout-load",
     "test:postgres-recovery": "bash tools/test-postgres.sh postgres-recovery",
     "test:app-rollback": "bash tools/test-postgres.sh app-rollback",

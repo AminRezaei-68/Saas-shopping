@@ -19,6 +19,8 @@ const searchPressure=process.env.COMMERCE_CHECKOUT_SEARCH_PRESSURE==='1';
 const snapshotTrial=process.env.COMMERCE_CHECKOUT_PRICE_SNAPSHOT??'';
 assert.ok(['','existing','synchronized','synchronized-set-store','synchronized-bundled','synchronized-full-bundled','synchronized-projected-categories'].includes(snapshotTrial)&&(!snapshotTrial||searchPressure));
 const snapshotEnabled=snapshotTrial.startsWith('synchronized');
+const verifyRefresh=process.env.COMMERCE_CHECKOUT_VERIFY_REFRESH==='1';
+assert.ok(!verifyRefresh||snapshotEnabled,'Refresh checks need a synchronized benchmark');
 const variedPrices=process.env.COMMERCE_CHECKOUT_VARIED_PRICE==='1';
 assert.ok(!variedPrices||snapshotTrial,'Varied prices require a pinned price-sort fixture');
 const snapshotSort=process.env.COMMERCE_CHECKOUT_SNAPSHOT_SORT??'high';
@@ -163,6 +165,72 @@ if(distributed){
   offer:randomUUID(),sku:randomUUID(),shopKey:i<2?'checkout-benchmark':'checkout-benchmark-other',
   product:i%2===0?'benchmark-kettle':'benchmark-other-kettle',stock:3,cash:String(180005+i*100)});
 }
+// Run before measuring: the public reader must not see an uncommitted price or
+// keep a stale minimum after a variant or its store disappears. Fixture only.
+async function verifyPriceRefresh(admin,runtime,store,args,source){
+ const check=async price=>{
+  const reference=(await runtime.query(source,args)).rows;
+  assert.equal(reference.find(row=>row.slug==='pressure-kettle-41')?.cash_irr,price);
+  assert.deepEqual((await runtime.query(snapshotQueries.high,args)).rows,reference);
+ };
+ const writer=await admin.connect();
+ try{
+  const change=async(sql,params)=>{
+   const {rowCount}=await writer.query(sql,[store,...params]);
+   assert.equal(rowCount,1);
+  };
+  const price=value=>change("UPDATE commerce.skus SET cash_irr=$2 WHERE store_id=$1 AND code='pressure-kettle-41-blue'",[value]);
+  const active=(variant,value)=>change('UPDATE commerce.skus SET active=$3 WHERE store_id=$1 AND code=$2',['pressure-kettle-41-'+variant,value]);
+  const publish=value=>change('UPDATE commerce.stores SET published=$2 WHERE id=$1',[value]);
+  await writer.query('BEGIN');
+  await price(2900000);
+  await check('2400000');
+  await writer.query('ROLLBACK');
+  await check('2400000');
+  // Two writers change distinct variants. Confirm real overlap on the same
+  // offer instead of relying on timer ordering, then compare the final minimum.
+  const other=await admin.connect();
+  try{
+   await writer.query('BEGIN');
+   await price(2900000);
+   await other.query("SET lock_timeout='5s'");
+   const pending=other.query("UPDATE commerce.skus SET cash_irr=2800000 WHERE store_id=$1 AND code='pressure-kettle-41-navy'",[store])
+    .then(result=>({result}),error=>({error}));
+   const deadline=performance.now()+3000;
+   for(;;){
+    const {rows:[{blocked}]}=await admin.query('SELECT $1::int=ANY(pg_blocking_pids($2::int)) AS blocked',[writer.processID,other.processID]);
+    if(blocked)break;
+    assert.ok(performance.now()<deadline,'Expected overlapping refreshes of one offer');
+    await sleep(10);
+   }
+   await check('2400000');
+   await writer.query('COMMIT');
+   const {result,error}=await pending;
+   if(error)throw error;
+   assert.equal(result.rowCount,1);
+   await check('2800000');
+  }finally{other.release(true);}
+  await writer.query('BEGIN');
+  await change("UPDATE commerce.skus SET cash_irr=2400000 WHERE store_id=$1 AND code='pressure-kettle-41-navy'",[]);
+  await active('navy',false);
+  await check('2800000');
+  await writer.query('COMMIT');
+  await check('2900000');
+  await active('blue',false);
+  await check(undefined);
+  await active('navy',true);
+  await check('2400000');
+  await publish(false);
+  await check(undefined);
+  assert.deepEqual((await runtime.query('SELECT * FROM commerce.benchmark_snapshot_categories($1)',[args[0]])).rows,[]);
+  await publish(true);
+  await writer.query('BEGIN');
+  await price(2700000);
+  await active('blue',true);
+  await writer.query('COMMIT');
+  await check('2400000');
+ }finally{writer.release(true);}
+}
 const balance=async id=> (await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE sku_id=$1',[id])).rows[0];
 try{
  const seen=new Set();
@@ -221,6 +289,7 @@ try{
     referenceDisplay={ids:page.map(x=>Number(x.slug.split('-').at(-1))),prices:page.map(x=>toman(x.cash_irr))};
    }
    if(snapshotEnabled)assert.deepEqual((await runtime.query(snapshotQueries.high,args)).rows,expected);
+   if(verifyRefresh)await verifyPriceRefresh(admin,runtime,readerStore,args,source);
    if(snapshotBundle){
     const {rows:[result]}=await runtime.query(bundleSql,bundleArgs);
     assert.deepEqual(result.products,(await runtime.query(source,bundleArgs)).rows);
@@ -415,7 +484,7 @@ try{
   return {wave,requests:selected.length,reserved:selected.filter(x=>x.status===201).length,
    activeSearchAtSubmit:Math.min(...selected.map(x=>x.cooperativeReads)),maxMs:percentile(selected.map(x=>x.ms),1)};
  });
- console.log(JSON.stringify({snapshotTrial:snapshotTrial||null,snapshotSort:snapshotTrial?snapshotSort:null,snapshotPage:snapshotTrial?snapshotPage:null,variedPrices,snapshotReads,bundleReads,fullBundleReads,projectedCats,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
+ console.log(JSON.stringify({verifyRefresh,snapshotTrial:snapshotTrial||null,snapshotSort:snapshotTrial?snapshotSort:null,snapshotPage:snapshotTrial?snapshotPage:null,variedPrices,snapshotReads,bundleReads,fullBundleReads,projectedCats,concurrency:writeCount,searchOnly,stock,reserved:successes.length,soldOut:denials.length,unexpected:0,replayed:!searchOnly,
   orders:0,paymentEnabled:false,searchPressure,broadPricePreview,broadReads,narrowPricePreview,narrowReads,skus:targets.length,stores:new Set(targets.map(x=>x.store)).size,
   reserveQueueP95Ms:instrument?percentile(reserveStats.map(x=>x.queue),.95):null,
   reserveSqlRoundTripP95Ms:instrument?percentile(reserveStats.map(x=>x.roundTrip),.95):null,connections:split?{reserveAndReady:runtimeLimit,search:readLimit}:{shared:5},listingLimit,listingWaiting,

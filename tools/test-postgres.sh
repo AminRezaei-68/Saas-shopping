@@ -33,6 +33,8 @@ if [[ "${1:-}" == catalog-load ]]; then
   export COMMERCE_LOAD_BASELINE="$base/app-before/src/server.mjs"
  fi
  node benchmarks/catalog-search.mjs
+elif [[ "${1:-}" == seller-activity ]]; then
+ node benchmarks/seller-activity.mjs
 elif [[ "${1:-}" == checkout-load ]]; then
  node benchmarks/checkout.mjs
 elif [[ "${1:-}" == postgres-recovery ]]; then

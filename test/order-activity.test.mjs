@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { transaction } from '../src/db.mjs';
 import { orderActivity } from '../src/reporting.mjs';
 
 test('seller activity uses Tehran calendar boundaries and isolates stores with identical product slugs',
  {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
- const admin=new pg.Pool(),pool=new pg.Pool({user:'commerce_runtime'});
+ const admin=new pg.Pool(),pool=new pg.Pool({user:'commerce_runtime',max:1});
  t.after(async()=>{await pool.end();await admin.end();});
  const [actor,tenant,store,second]=Array.from({length:4},()=>randomUUID());
  await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Order activity','active')",[tenant]);
@@ -37,6 +38,11 @@ test('seller activity uses Tehran calendar boundaries and isolates stores with i
  await place(store,'0 seconds',[item(1,1),item(1,2),item(2,2),item(3,4),item(4,5),item(5,6),item(6,7)]);
  await place(store,'-1 millisecond',[item(2,9)]);
  await place(second,'0 seconds',[item(1,10)]);
+ const otherOffer=randomUUID();
+ await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state)
+  VALUES($1,$2,$3,'activity-1','دیگر','دیگر','published')`,[otherOffer,tenant,second]);
+ await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr)
+  VALUES($1,$2,$3,$4,'activity-1','نمونه',5000)`,[randomUUID(),tenant,second,otherOffer]);
  const week=await read(store,'7');
  assert.equal(week.orders,'1');assert.equal(week.units,'27');assert.equal(week.withoutOrders,'1');
  assert.deepEqual(week.most.map(x=>x.units),['7','6','5','4','3']);
@@ -46,4 +52,38 @@ test('seller activity uses Tehran calendar boundaries and isolates stores with i
  assert.equal(month.orders,'2');assert.equal(month.units,'36');
  assert.equal(month.most[0].slug,'activity-2');
  assert.equal((await read(store,'1')).units,'0');
+
+ await t.test('staff reads respect role, store, tenant and revocation on a reused connection',async()=>{
+  // Deliberately omit WHERE: filtering must come from the runtime RLS policies.
+  const check=async(scope,products,orders)=>transaction(pool,scope,async c=>{
+   for(const table of ['offers','skus','local_orders']){
+    const {rows}=await c.query(`SELECT store_id FROM commerce.${table}`);
+    const expected=table==='local_orders'?orders:products;
+    assert.deepEqual(rows.map(row=>row.store_id).sort(),[...expected].sort(),table);
+   }
+  });
+  const first=Array(7).fill(store),both=[...first,second],allOrders=[store,store,second];
+  await check({actor,tenant},first,[store,store]);
+  await check({actor,tenant,store:second},[],[]);
+  await check({actor,tenant:randomUUID(),store},[],[]);
+  await check(null,[],[]);
+  const membership=randomUUID();
+  await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'inventory')",
+   [membership,actor,tenant,second]);
+  for(const role of ['inventory','support','content','sales','finance']){
+   await admin.query("UPDATE commerce.memberships SET role=$1 WHERE id=$2",[role,membership]);
+   const allowed=['sales','finance'].includes(role);
+   await check({actor,tenant},both,allowed?allOrders:[store,store]);
+   await check({actor,tenant,store:second},[second],allowed?[second]:[]);
+   await assert.rejects(read(second,'7'),{status:404});
+  }
+  await admin.query("UPDATE commerce.memberships SET role='owner',store_id=NULL WHERE id=$1",[membership]);
+  await check({actor,tenant},both,allOrders);
+  await check({actor,tenant,store:second},[second],[second]);
+  assert.equal((await read(second,'7')).units,'10');
+  await admin.query('UPDATE commerce.memberships SET active=false WHERE id=$1',[membership]);
+  await check({actor,tenant},first,[store,store]);
+  await assert.rejects(read(second,'7'),{status:404});
+  await check(null,[],[]);
+ });
 });
