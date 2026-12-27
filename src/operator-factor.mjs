@@ -1,5 +1,6 @@
-// Single, loopback-only preview operator. No credential material in cookie or log.
+// Named loopback-only preview operators. No credential material in cookie or log.
 import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
+import {uuid} from './security.mjs';
 import {constants,closeSync,fstatSync,fsyncSync,openSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 
 const digits='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -67,4 +68,15 @@ export function openOperatorFactor(file){
   throw new Error('Invalid operator enrollment');
  const secret=Buffer.from(key,'hex');
  return operatorFactor(secret,last,step=>persist(file,secret,step,false));
+}
+
+// Resolve the active version from the freshly verified DB identity on each use.
+// No fallback to a previous key if the selected file is missing or damaged.
+export function versionedFactorPath(file,version){
+ if(version===null)return file;
+ if(!uuid(version))throw Error('Unexpected factor version');
+ return file+'.'+version;
+}
+export function liveOperatorFactor(file){
+ return (code,now,actor)=>openOperatorFactor(versionedFactorPath(file,actor.factorVersion))(code,now);
 }

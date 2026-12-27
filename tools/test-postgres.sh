@@ -80,6 +80,12 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  if [[ -z "${1:-}" ]]; then
   [[ "$(psql -XAtqc 'SELECT count(DISTINCT reviewer_id)>=2 FROM commerce.seller_review_log' commerce_restore)" == t ]]
  fi
+ recovery_snapshot="SELECT jsonb_build_array((SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY id),'[]') FROM commerce.reviewer_recoveries q),(SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY ticket,stage),'[]') FROM commerce.reviewer_recovery_events e),(SELECT coalesce(jsonb_agg(jsonb_build_array(id,factor_version,recovery_hold,revision,can_witness) ORDER BY id),'[]') FROM commerce.onboarding_reviewers))::text"
+ [[ "$(psql -XAtqc "$recovery_snapshot" commerce)" == "$(psql -XAtqc "$recovery_snapshot" commerce_restore)" ]]
+ [[ "$(psql -XAtqc "SELECT has_table_privilege('commerce_onboarding_operator','commerce.reviewer_recovery_events','INSERT') OR has_function_privilege('commerce_runtime','commerce.approve_recovery(uuid,uuid)','EXECUTE')" commerce_restore)" == f ]]
+ if [[ -z "${1:-}" ]]; then
+  [[ "$(psql -XAtqc "SELECT EXISTS(SELECT FROM commerce.reviewer_recovery_events WHERE stage='completed')" commerce_restore)" == t ]]
+ fi
  if PGUSER=commerce_runtime psql -XAtqc 'SELECT guest_hash FROM commerce.checkout_drafts LIMIT 1' commerce_restore >/dev/null 2>&1; then
   echo 'Restore widened checkout token visibility' >&2; exit 1
  fi

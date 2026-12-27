@@ -1,4 +1,5 @@
 import { fontFaceCss,fontFamily,serveUiFont } from './ui-assets.mjs';
+import {pendingRecoveries,approveRecovery} from './operator-recovery.mjs';
 import {createServer} from 'node:http';
 import {digest,email,LoginBudget,token,tokenFormat,uuid,verifyPassword} from './security.mjs';
 import {OnboardingError,review,requireOnboardingOperator} from './onboarding.mjs';
@@ -29,6 +30,18 @@ function layout(title,content,signed=false){
 function note(message,error=false){
  return message?'<p role="'+(error?'alert':'status')+'" class="notice'+(error?' error':'')+'"'+(error?' id="review-error"':'')+'>'+h(message)+'</p>':'';
 }
+function recoveryPage(items,username,message='',error=false){
+ const cards=items.map(({ticket,login,expires_at})=>
+  '<article><h2 class="identity"><bdi dir="ltr">'+h(login.slice('commerce_reviewer_'.length))+'@preview.test</bdi></h2>'+
+  '<p>مهلت تأیید به وقت تهران: '+h(date.format(expires_at))+'</p><p class="identity">شناسه: <bdi dir="ltr">'+h(ticket)+'</bdi></p>'+
+  '<form method="post" action="/admin/recovery/'+h(ticket)+'"><label for="code-'+h(ticket)+'">کد تازهٔ رمزساز خودتان</label>'+
+  '<input id="code-'+h(ticket)+'" dir="ltr" name="otp" autocomplete="one-time-code" inputmode="numeric" type="text" pattern="[0-9۰-۹٠-٩]{6}" maxlength="6" required>'+
+  '<label><input type="checkbox" name="confirm" value="yes" required> هویت این فرد و شناسهٔ درخواست را از مسیر دیگری بررسی کردم.</label>'+
+  '<button class="primary">تأیید بازیابی رمزساز</button></form></article>').join('');
+ return layout('بازیابی رمزساز','<a href="/admin/reviews">بازگشت به درخواست‌های فروشندگان</a><h1>تأیید بازیابی رمزساز</h1>'+
+  '<p class="identity">شاهد: <bdi dir="ltr">'+h(username)+'</bdi></p>'+note(message,error)+'<p>فقط درخواست‌های ارجاع‌شده به شما نمایش داده می‌شوند. قبل از تأیید، با خود فرد از راهی که قبلاً می‌شناختید تماس بگیرید. هرگز کلید او را نخواهید. کدی متفاوت از کد ورودتان لازم است.</p>'+
+  (cards||'<p class="notice">درخواست فعالی برای تأیید شما وجود ندارد.</p>'),true);
+}
 function signin(message=''){
  return layout('ورود ادمین','<section class="card login"><h1>ورود ادمین</h1><p>این حساب با حساب فروشنده فرق دارد. فقط برای آزمون محلی است.</p>'+note(message,true)+
   '<form action="/admin/login" method="post"><label for="username">ایمیل ادمین</label><input id="username" name="username" type="email" autocomplete="username" maxlength="254" required dir="ltr"><label for="password">رمز عبور</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required dir="ltr">'+
@@ -39,12 +52,12 @@ function linkDetail(row,source){
  return '<article><h2>'+h(row.business_name)+'</h2><p>نشانی پیشنهادی: <bdi>'+h(row.store_slug)+'</bdi> · '+h(date.format(row.submitted_at))+'</p>'+
  '<a class="button" href="/admin/reviews/'+h(row.id)+h(sourceQuery(source))+'" aria-label="بررسی درخواست '+h(row.business_name)+'">مشاهدهٔ درخواست</a></article>';
 }
-function queue(data,username){
+function queue(data,username,canWitness){
  const tabs=reviewStates.map(state=>'<a '+(data.state===state?'aria-current="page" ':'')+'href="'+path(state)+'">'+labels[state]+'</a>').join('');
  const pages=[data.page>1?'<a rel="prev" href="'+path(data.state,data.page-1)+'">صفحهٔ قبل</a>':'',
   data.more&&data.page<100?'<a rel="next" href="'+path(data.state,data.page+1)+'">صفحهٔ بعد</a>':''].join('');
  return layout('درخواست فروشندگان','<h1>درخواست فروشندگان</h1><p class="identity">بررسی‌کننده: <bdi dir="ltr">'+h(username)+'</bdi></p><p>صف درخواست‌ها را بررسی کنید. تأیید فقط یک فروشگاه پیش‌نویس می‌سازد.</p>'+
-  '<nav aria-label="وضعیت درخواست">'+tabs+'</nav><h2>'+labels[data.state]+'</h2><p>صفحهٔ '+fmt.format(data.page)+'</p>'+
+  (canWitness?'<a href="/admin/recovery">تأیید بازیابی رمزساز</a>':'')+'<nav aria-label="وضعیت درخواست">'+tabs+'</nav><h2>'+labels[data.state]+'</h2><p>صفحهٔ '+fmt.format(data.page)+'</p>'+
   (data.items.map(row=>linkDetail(row,data)).join('')||'<p class="notice">در این صفحه درخواستی نیست.</p>')+
   (pages?'<nav aria-label="صفحه‌بندی">'+pages+'</nav>':''),true);
 }
@@ -102,7 +115,7 @@ export function localOperatorServer(accounts,{clock=Date.now,warn=()=>{},audit=(
   res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Frame-Options','DENY');
   const html=(status,value)=>{res.writeHead(status,{'Content-Type':'text/html; charset=utf-8'});res.end(value);};
   const move=(target)=>{res.writeHead(303,{Location:target});res.end();};
-  let url,detailId,draft,problem,errorField,sid,session,pool,username,signed=false;
+  let url,detailId,draft,problem,errorField,sid,session,pool,username,recovery=false,signed=false;
   try{
    const expected='127.0.0.1:'+req.socket.localPort;
    if(req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!==expected||req.headers['sec-fetch-site']==='cross-site')fail(403,'origin');
@@ -146,7 +159,7 @@ export function localOperatorServer(accounts,{clock=Date.now,warn=()=>{},audit=(
     catch(e){if(e instanceof OnboardingError)return denied();throw e;}
     if(actor.login!==account.login)return denied();
     const verifiedAt=clock();
-    if(account.consumeCode(fields.otp,verifiedAt)!==true)return denied();
+    if(account.consumeCode(fields.otp,verifiedAt,actor)!==true)return denied();
     // Rotate only this person's session. Never accept an identity from a decision form.
     for(const [key,entry] of sessions)if(entry.id===actor.id||key===sid)sessions.delete(key);
     const raw=token(),key=digest(raw),until=verifiedAt+ttl*1000;
@@ -159,11 +172,30 @@ export function localOperatorServer(accounts,{clock=Date.now,warn=()=>{},audit=(
    if(req.method==='POST'&&url.pathname===root+'/logout'){
     await form(req,[]);sessions.delete(sid);record('operator_logout');setCookie(res,'',0);return move(root);
    }
+   if(!session.canWitness&&url.pathname.startsWith(root+'/recovery'))fail(404,'missing');
+   if(req.method==='GET'&&url.pathname===root+'/recovery'){
+    recovery=true;
+    const rows=await pendingRecoveries(pool,session);
+    const success=session.approved;session.approved=false;
+    return html(200,recoveryPage(rows,username,success?'تأیید شما ثبت شد. برای ثبت رمزساز تازه، مسئول راه‌اندازی باید مرحلهٔ آخر را انجام دهد.':''));
+   }
+   const recoveryPath=/^\/admin\/recovery\/([^/]+)$/.exec(url.pathname);
+   if(req.method==='POST'&&recoveryPath&&uuid(recoveryPath[1])){
+    recovery=true;
+    const fields=await form(req,['otp'],['confirm']);
+    if(!session.live())fail(401,'reviewer_inactive');
+    if(fields.confirm!=='yes'){problem='ابتدا هویت فرد و شناسهٔ درخواست را بررسی و تأیید کنید.';fail(422,'invalid');}
+    if(!globalBudget.take('loopback',now)||!budget.take(username,now)){
+     problem='تعداد تلاش‌ها زیاد است. ۱۵ دقیقه دیگر دوباره امتحان کنید.';fail(429,'limited');
+    }
+    await approveRecovery(pool,session,recoveryPath[1],actor=>session.account.consumeCode(fields.otp,clock(),actor));
+    session.approved=true;return move(root+'/recovery');
+   }
    if(req.method==='GET'&&url.pathname===root+'/reviews'){
     const state=url.searchParams.get('state')??'submitted',page=url.searchParams.get('page')??'1';
     if([...url.searchParams].some(([k])=>!['state','page'].includes(k))||
        ['state','page'].some(k=>url.searchParams.getAll(k).length>1)||!reviewStates.includes(state)||!pagePattern.test(page))fail(422,'invalid');
-    return html(200,queue(await operatorQueue(pool,state,Number(page),session),username));
+    return html(200,queue(await operatorQueue(pool,state,Number(page),session),username,session.canWitness));
    }
    const match=/^\/admin\/reviews\/([^/]+)$/.exec(url.pathname);
    if(!match||!uuid(match[1]))fail(404,'missing');
@@ -190,6 +222,13 @@ export function localOperatorServer(accounts,{clock=Date.now,warn=()=>{},audit=(
     return html(401,signin('نشست یا دسترسی بررسی پایان یافته است. دوباره وارد شوید یا با مسئول پنل تماس بگیرید.'));
    }
    if(!(e instanceof OnboardingError)){warn('operator_preview_unavailable');return html(503,layout('دسترسی موقتاً قطع است',note('کارتابل موقتاً در دسترس نیست. دوباره تلاش کنید.',true),signed));}
+   if(recovery&&signed&&[409,422,429].includes(e.status)){
+    const hint=problem??(e.code==='recovery_code'?'کد پذیرفته نشد. کد تازهٔ برنامهٔ رمزساز خودتان را وارد کنید.':
+     'درخواست معتبر نیست یا مهلتش تمام شده است. فهرست را دوباره بررسی کنید.');
+    // Never echo a submitted code, or leave a confirmation ticked after an error.
+    try{return html(e.status,recoveryPage(await pendingRecoveries(pool,session),username,hint,true));}
+    catch{return html(401,signin('نشست معتبر نیست. دوباره وارد شوید.'));}
+   }
    const message=e.status===409?'درخواست یا نسخهٔ توافق تغییر کرده است. وضعیت فعلی را دوباره بررسی کنید.':
     e.status===422?(problem??'فیلدهای فرم و تأیید نهایی را بررسی کنید.'):'این درخواست در دسترس نیست.';
    if(signed&&detailId&&[409,422].includes(e.status)){

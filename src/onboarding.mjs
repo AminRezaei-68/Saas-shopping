@@ -32,11 +32,11 @@ export async function apply(pool,actor,input){
 export async function requireOnboardingOperator(c,session){
  const {rows:[role]}=await c.query("SELECT session_user AS login, current_user=session_user AND pg_has_role(session_user,'commerce_onboarding_operator','USAGE') AS authorized");
  if(role.authorized!==true)stop(404,'missing');
- const {rows:[actor]}=await c.query('SELECT reviewer_id,revision FROM commerce.active_reviewer()');
+ const {rows:[actor]}=await c.query('SELECT reviewer_id,revision,factor_version,can_witness FROM commerce.active_reviewer() CROSS JOIN commerce.reviewer_factor_context()');
  if(!actor&&!session)stop(404,'missing');
  if(!actor||session&&(session.id!==actor.reviewer_id||session.revision!==actor.revision||!session.live()))
   stop(401,'reviewer_inactive');
- return {login:role.login,id:actor.reviewer_id,revision:actor.revision};
+ return {login:role.login,id:actor.reviewer_id,revision:actor.revision,factorVersion:actor.factor_version,canWitness:actor.can_witness===true};
 }
 export async function review(pool,id,decision,reason,session){
  if(!uuid(id)||!['approved','rejected','needs_changes'].includes(decision)||
