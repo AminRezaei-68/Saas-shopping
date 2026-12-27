@@ -28,17 +28,26 @@ export async function apply(pool,actor,input){
   return {id,state:'submitted'};
  });
 }
-// Listing and decisions both require the dedicated login role, not SET ROLE or the web runtime.
-export async function requireOnboardingOperator(c){
- const {rows:[role]}=await c.query("SELECT session_user='commerce_onboarding_operator' AND current_user=session_user AS authorized");
+// Bind the session to a named database login. The runtime and SET ROLE are not identities.
+export async function requireOnboardingOperator(c,session){
+ const {rows:[role]}=await c.query("SELECT session_user AS login, current_user=session_user AND pg_has_role(session_user,'commerce_onboarding_operator','USAGE') AS authorized");
  if(role.authorized!==true)stop(404,'missing');
+ const {rows:[actor]}=await c.query('SELECT reviewer_id,revision FROM commerce.active_reviewer()');
+ if(!actor&&!session)stop(404,'missing');
+ if(!actor||session&&(session.id!==actor.reviewer_id||session.revision!==actor.revision||!session.live()))
+  stop(401,'reviewer_inactive');
+ return {login:role.login,id:actor.reviewer_id,revision:actor.revision};
 }
-export async function review(pool,id,decision,reason){
+export async function review(pool,id,decision,reason,session){
  if(!uuid(id)||!['approved','rejected','needs_changes'].includes(decision)||
    typeof reason!=='string'||!reason.trim()||[...reason.trim()].length>500)stop(422,'invalid');
  return transaction(pool,null,async(c)=>{
-  await requireOnboardingOperator(c);
+  // Serialize before revalidating the web session, including while a competing decision holds the lock.
+  if(session)await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text,0))',[id]);
+  await requireOnboardingOperator(c,session);
   const {rows:[entry]}=await c.query('SELECT * FROM commerce.decide_seller_application($1,$2,$3)',[id,decision,reason.trim()]);
+  // Discard the entire decision if access changed while the database was waiting.
+  if(session)await requireOnboardingOperator(c,session);
   if(entry.result!=='ok')stop(entry.result==='invalid'?422:entry.result==='missing'?404:409,entry.result);
   return {id,state:decision,tenant:entry.tenant,store:entry.store};
  });

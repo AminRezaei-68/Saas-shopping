@@ -12,17 +12,17 @@ const reviewRow='SELECT a.id,a.store_slug,a.business_name,a.state,a.submitted_at
  'LEFT JOIN commerce.seller_agreement_acceptances k ON k.application_id=a.id AND k.actor_id=a.actor_id '+
  'LEFT JOIN commerce.agreement_versions v ON v.version=k.agreement_version';
 
-export async function operatorApplication(pool,id){
+export async function operatorApplication(pool,id,session){
  return transaction(pool,null,async(c)=>{
-  await requireOnboardingOperator(c);
+  await requireOnboardingOperator(c,session);
   return (await c.query(reviewRow+' WHERE a.id=$1',[id])).rows[0]??null;
  });
 }
 
-export function operatorQueue(pool,state='submitted',page=1){
+export function operatorQueue(pool,state='submitted',page=1,session){
  if(!reviewStates.includes(state)||!Number.isInteger(page)||page<1||page>100)throw new OnboardingError(422,'invalid');
  return transaction(pool,null,async(c)=>{
-  await requireOnboardingOperator(c);
+  await requireOnboardingOperator(c,session);
   const result=await c.query(reviewRow+' WHERE a.state=$1 ORDER BY a.submitted_at ASC,a.id ASC LIMIT 26 OFFSET $2',[state,(page-1)*25]);
   return {state,page,more:result.rowCount>25,items:result.rows.slice(0,25)};
  });

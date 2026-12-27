@@ -51,11 +51,12 @@ test('private enrollment is explicit, exclusive and preserves consumption after 
 });
 
 test('operator login requires both factors, rotates the session and never logs credentials',async t=>{
- const username='operator@example.test',password='test-only operator pass';
+ const username='operator@preview.test',password='test-only operator pass';
  const passwordHash=await hashPassword(password),events=[];
  let now=a;
  assert.throws(()=>localOperatorServer(null,{username,passwordHash}));
- const server=localOperatorServer(null,{username,passwordHash,consumeCode:operatorFactor(key),
+ const pool={query:async sql=>({rows:[sql.includes('active_reviewer')?{reviewer_id:'operator-id',revision:'v1'}:{login:'commerce_reviewer_operator',authorized:true}]})};
+ const server=localOperatorServer([{pool,username,passwordHash,consumeCode:operatorFactor(key)}],{
   clock:()=>now,audit:event=>events.push(event)});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  t.after(()=>new Promise(resolve=>server.close(resolve)));

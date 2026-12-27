@@ -10,7 +10,7 @@ const usage=()=>{
  console.error('  node tools/review-seller.mjs ID approved|rejected|needs_changes REASON');
  process.exit(2);
 };
-if(process.env.PGUSER!=='commerce_onboarding_operator')usage();
+if(!/^commerce_reviewer_[a-z][a-z0-9_]{2,29}$/.test(process.env.PGUSER??''))usage();
 const [id,decision,reason,out]=args;
 if(id==='list'?(args.length!==4||!/^[1-9][0-9]{0,2}$/.test(reason??'')||!out):args.length!==3)usage();
 const pool=poolFromEnv();

@@ -32,7 +32,7 @@ test('public card render loads covers once for only visible offers, escapes labe
 test('both local surfaces serve bundled Persian fonts with strict same-origin styling',async t=>{
  const pool={query:async()=>{throw new Error('asset route must not query data');}};
  const store=application(pool);
- const operator=localOperatorServer(pool,{username:'ui@example.test',consumeCode:()=>false,passwordHash:await hashPassword('fixture password only')});
+ const operator=localOperatorServer([{pool,username:'fixture@preview.test',consumeCode:()=>false,passwordHash:await hashPassword('fixture password only')}]);
  const servers=[store,operator];
  t.after(()=>Promise.all(servers.map(s=>new Promise(resolve=>s.close(resolve)))));
  for(const server of servers){server.listen(0,'127.0.0.1');await once(server,'listening');}
