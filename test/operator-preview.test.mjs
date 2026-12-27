@@ -3,6 +3,7 @@ import test from 'node:test';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import {operatorFactor} from '../src/operator-factor.mjs';
 import {hashPassword} from '../src/security.mjs';
 import {apply} from '../src/onboarding.mjs';
 import {localOperatorServer} from '../src/operator-preview.mjs';
@@ -21,9 +22,11 @@ test('local operator web login isolates sellers, pages the queue and records one
   await admin.query('INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,$2,$3)',[id,'op-fixture-'+ix+'@example.test',sellerHash]);
   actions.push(await apply(seller,id,{storeSlug:'operator-web-'+ix,businessName:'درخواست نمونه '+ix,agreementVersion:version,accepted:true}));
  }
- const now=Date.now();
+ // Public RFC 6238 test key, last six digits of Appendix B, SHA-1.
+ const key=Buffer.from('12345678901234567890');
+ const now=59000;
  let instant=now;
- const server=localOperatorServer(operator,{username,passwordHash,clock:()=>instant});
+ const server=localOperatorServer(operator,{username,passwordHash,consumeCode:operatorFactor(key),clock:()=>instant});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const addr='http://127.0.0.1:'+server.address().port;
@@ -36,7 +39,8 @@ test('local operator web login isolates sellers, pages the queue and records one
  assert.equal((await request(first,{decision:'approved',reason:'تأیید ساختگی',confirm:'yes'})).status,401);
  assert.equal((await request('/admin/login',{username,password},{Origin:'https://example.invalid'})).status,403);
  assert.equal((await request('/admin/login',{username:'op-fixture-0@example.test',password:sellerPassword})).status,401);
- const login=await request('/admin/login',{username,password});
+ assert.equal((await request('/admin/login',{username,password})).status,401);
+ const login=await request('/admin/login',{username,password,otp:'۲۸۷۰۸۲'});
  assert.equal(login.status,303);
  const cookie=login.headers.get('set-cookie');
  assert.match(cookie,/Path=\/admin; HttpOnly; SameSite=Strict; Max-Age=1800/);
@@ -73,8 +77,10 @@ test('local operator web login isolates sellers, pages the queue and records one
  assert.deepEqual((await admin.query("SELECT published FROM commerce.stores WHERE slug='operator-web-0'")).rows,[{published:false}]);
  assert.equal((await request('/admin/logout',{},auth)).status,303);
  assert.equal((await request(first,undefined,auth)).status,303);
- const timed=await request('/admin/login',{username,password});
- instant=now+1800001;
+ instant=1111111109000;
+ const timed=await request('/admin/login',{username,password,otp:'081804'});
+ assert.equal(timed.status,303);
+ instant+=1800001;
  assert.equal((await request(first,undefined,{Cookie:timed.headers.get('set-cookie').split(';')[0]})).status,303);
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
   const {chromium}=await import('playwright-core');
@@ -86,6 +92,9 @@ test('local operator web login isolates sellers, pages the queue and records one
     await ctx.route('**/*',r=>{if(r.request().url().startsWith(addr+'/'))return r.continue();outward.push(r.request().url());return r.abort();});
     const p=await ctx.newPage();
     await p.goto(addr+'/admin');await p.getByLabel('ایمیل ادمین').fill(username);await p.getByLabel('رمز عبور').fill(password);
+    instant=width===390?1111111111000:1234567890000;
+    await p.getByLabel('کد یک‌بارمصرف').fill(width===390?'۰۵۰۴۷۱':'005924');
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     const attempt=p.waitForResponse(r=>r.url()===addr+'/admin/login',{timeout:10_000});
     await p.getByRole('button',{name:'ورود',exact:true}).click();
     const response=await attempt;

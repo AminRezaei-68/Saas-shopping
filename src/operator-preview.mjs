@@ -31,7 +31,9 @@ function note(message,error=false){
 }
 function signin(message=''){
  return layout('ورود ادمین','<section class="card login"><h1>ورود ادمین</h1><p>این حساب با حساب فروشنده فرق دارد. فقط برای آزمون محلی است.</p>'+note(message,true)+
-  '<form action="/admin/login" method="post"><label for="username">ایمیل ادمین</label><input id="username" name="username" type="email" autocomplete="username" maxlength="254" required dir="ltr"><label for="password">رمز عبور</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required dir="ltr"><button class="primary">ورود</button></form></section>');
+  '<form action="/admin/login" method="post"><label for="username">ایمیل ادمین</label><input id="username" name="username" type="email" autocomplete="username" maxlength="254" required dir="ltr"><label for="password">رمز عبور</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required dir="ltr">'+
+  '<label for="otp">کد یک‌بارمصرف</label><input id="otp" name="otp" type="text" dir="ltr" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9۰-۹٠-٩]{6}" aria-describedby="otp-hint" required>'+
+  '<p id="otp-hint">کد ۶ رقمی برنامهٔ رمزساز را وارد کنید. برای ورود دوباره منتظر کد تازه بمانید.</p><button class="primary">ورود</button></form></section>');
 }
 function linkDetail(row,source){
  return '<article><h2>'+h(row.business_name)+'</h2><p>نشانی پیشنهادی: <bdi>'+h(row.store_slug)+'</bdi> · '+h(date.format(row.submitted_at))+'</p>'+
@@ -82,8 +84,9 @@ function readCookie(req){
 function setCookie(res,raw,max){
  res.setHeader('Set-Cookie',cookie+'='+raw+'; Path=/admin; HttpOnly; SameSite=Strict; Max-Age='+max);
 }
-export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,warn=()=>{}}={}){
- if(!email(username)||!/^[a-f0-9]{32}\.[a-f0-9]{128}$/.test(passwordHash??''))throw new Error('Invalid local operator fixture');
+export function localOperatorServer(pool,{username,passwordHash,consumeCode,clock=Date.now,warn=()=>{},audit=()=>{}}={}){
+ if(typeof consumeCode!=='function'||!email(username)||!/^[a-f0-9]{32}\.[a-f0-9]{128}$/.test(passwordHash??''))throw new Error('Invalid local operator fixture');
+ const record=event=>audit({event,at:clock()});
  const sessions=new Map(),budget=new LoginBudget({limit:8,cap:1});
  return createServer({requestTimeout:12_000,headersTimeout:6_000},async(req,res)=>{
   res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
@@ -104,24 +107,34 @@ export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,w
     res.writeHead(200,{'Content-Type':'text/css; charset=utf-8'});return res.end(style);
    }
    const now=clock(),sid=readCookie(req);
-   for(const [key,until] of sessions)if(until<=now)sessions.delete(key);
+   for(const [key,until] of sessions)if(until<=now){sessions.delete(key);record('operator_session_expired');}
    signed=Boolean(sid&&sessions.has(sid));
    if(req.method==='GET'&&(url.pathname===root||url.pathname===root+'/')){
     return signed?move(path()):html(200,signin());
    }
    if(req.method==='POST'&&url.pathname===root+'/login'){
-    if(!budget.take('loopback',now))return html(429,signin('تعداد تلاش‌ها زیاد است. بعداً دوباره امتحان کنید.'));
-    const fields=await form(req,['username','password']);
+    if(!budget.take('loopback',now)){
+     record('operator_login_limited');
+     return html(429,signin('تعداد تلاش‌ها زیاد است. ۱۵ دقیقه دیگر دوباره امتحان کنید.'));
+    }
+    const fields=await form(req,['username','password'],['otp']);
     const correct=await verifyPassword(fields.password,passwordHash);
-    if(!correct||fields.username.trim().toLowerCase()!==username.toLowerCase())
-     return html(401,signin('ایمیل یا رمز درست نیست.'));
-    if(sessions.size>=16&&!signed)return html(429,signin('نشست‌های زیادی باز است. پس از خروج از نشست دیگر دوباره تلاش کنید.'));
-    if(sid)sessions.delete(sid);
-    const raw=token();sessions.set(digest(raw),now+ttl*1000);setCookie(res,raw,ttl);return move(path());
+    const denied=()=>{
+     record('operator_login_denied');
+     return html(401,signin('ایمیل، رمز عبور یا کد یک‌بارمصرف درست نیست. اگر دوباره وارد می‌شوید، از کد تازه استفاده کنید.'));
+    };
+    if(!correct||fields.username.trim().toLowerCase()!==username.toLowerCase())return denied();
+    const verifiedAt=clock();
+    if(consumeCode(fields.otp,verifiedAt)!==true)return denied();
+    // The preview represents a single operator. A new login closes older sessions.
+    sessions.clear();
+    const raw=token();sessions.set(digest(raw),verifiedAt+ttl*1000);
+    record('operator_login_accepted');
+    setCookie(res,raw,ttl);return move(path());
    }
    if(!signed)return req.method==='GET'?move(root):html(401,signin('ابتدا وارد حساب ادمین شوید.'));
    if(req.method==='POST'&&url.pathname===root+'/logout'){
-    await form(req,[]);sessions.delete(sid);setCookie(res,'',0);return move(root);
+    await form(req,[]);sessions.delete(sid);record('operator_logout');setCookie(res,'',0);return move(root);
    }
    if(req.method==='GET'&&url.pathname===root+'/reviews'){
     const state=url.searchParams.get('state')??'submitted',page=url.searchParams.get('page')??'1';
@@ -134,6 +147,8 @@ export function localOperatorServer(pool,{username,passwordHash,clock=Date.now,w
    detailId=match[1];
    if(req.method==='POST'){
     const {decision,reason,confirm}=await form(req,['decision','reason'],['confirm']);
+    // A slow form body must not extend a logged-out or expired session.
+    if(!(sessions.get(sid)>clock()))return html(401,signin('نشست پایان یافت. دوباره وارد شوید.'));
     const validDecision=Object.hasOwn(actions,decision);
     draft={decision:validDecision?decision:'',reason:reason.length<=500?reason:''};
     if(!validDecision){errorField='decision';problem='یک تصمیم انتخاب کنید.';}
