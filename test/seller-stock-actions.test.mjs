@@ -108,7 +108,7 @@ if(process.env.COMMERCE_BROWSER_TEST==='1')test('RTL stock actions: keyboard, mo
    await page.addStyleTag({content:asset('css')});
    await page.addScriptTag({content:`
     const fetch=async path=>{
-     if(!path.includes('/stock-alerts?'))return {ok:false,status:401,json:async()=>({})};
+     if(!path.includes('/stock-alerts?'))return new Promise(()=>{}); // Do not mount a session over the fixture.
      const filter=new URL(path,'https://example.invalid').searchParams.get('filter');
      return {ok:true,json:async()=>({...${JSON.stringify(result('empty','نمونه'))},filter})};
     };

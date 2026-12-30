@@ -3,7 +3,7 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { transaction } from '../src/db.mjs';
-import { orderActivity } from '../src/reporting.mjs';
+import { orderActivity, overview, operationsCsv, stockAlerts } from '../src/reporting.mjs';
 
 test('seller activity uses Tehran calendar boundaries and isolates stores with identical product slugs',
  {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
@@ -67,12 +67,38 @@ test('seller activity uses Tehran calendar boundaries and isolates stores with i
   await check({actor,tenant,store:second},[],[]);
   await check({actor,tenant:randomUUID(),store},[],[]);
   await check(null,[],[]);
+  // The dashboard summary, SKU detail and both export paths have different access rules.
+  const checkReports=async(scope,mode)=>{
+   const denied={status:404,code:'missing'};
+   if(mode==='none')await assert.rejects(overview(pool,scope),denied);
+   else{
+    const stats=await overview(pool,scope);
+    assert.equal(stats.canExportCatalog,mode==='full');
+    assert.equal(stats.operations.orders.total,scope.store===store?'2':'1');
+    if(mode==='summary'){
+     assert.equal(stats.operations.returns,null);
+     assert.throws(()=>operationsCsv(stats),denied);
+    }
+    else assert.ok(operationsCsv(stats).length>0);
+   }
+   for(const file of [false,true]){
+    const report=stockAlerts(pool,scope,'empty','1',file);
+    if(mode!=='full')await assert.rejects(report,denied);
+    else if(file)assert.ok((await report).length>0);
+    else assert.equal((await report).filter,'empty');
+   }
+  };
+  const other={actor,tenant,store:second};
+  await checkReports(other,'none');
+  await checkReports({actor,tenant,store},'full');
+  await checkReports({actor,tenant:randomUUID(),store},'none');
   const membership=randomUUID();
   await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'inventory')",
    [membership,actor,tenant,second]);
   for(const role of ['inventory','support','content','sales','finance']){
    await admin.query("UPDATE commerce.memberships SET role=$1 WHERE id=$2",[role,membership]);
    const allowed=['sales','finance'].includes(role);
+   await checkReports(other,allowed?'summary':'none');
    await check({actor,tenant},both,allowed?allOrders:[store,store]);
    await check({actor,tenant,store:second},[second],allowed?[second]:[]);
    await assert.rejects(read(second,'7'),{status:404});
@@ -81,9 +107,11 @@ test('seller activity uses Tehran calendar boundaries and isolates stores with i
   await check({actor,tenant},both,allOrders);
   await check({actor,tenant,store:second},[second],[second]);
   assert.equal((await read(second,'7')).units,'10');
+  await checkReports(other,'full');
   await admin.query('UPDATE commerce.memberships SET active=false WHERE id=$1',[membership]);
   await check({actor,tenant},first,[store,store]);
   await assert.rejects(read(second,'7'),{status:404});
+  await checkReports(other,'none');
   await check(null,[],[]);
  });
 });
