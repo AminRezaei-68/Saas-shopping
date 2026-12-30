@@ -73,3 +73,13 @@ section:not(.intro){margin:1rem 0}#workspace>section,#sign-in{border:1px solid #
 #sellerSecond label,#otpHelp{display:block;margin-block:.3rem}
 #sellerOtp{max-width:15rem;min-height:44px;letter-spacing:.28em;font-size:1.12rem;text-align:center}
 #sellerOtp[aria-invalid=true]{border:2px solid #942b1c}
+
+#stockActions{display:flex;flex-wrap:wrap;gap:.65rem;margin-block:1rem}
+#stockActions button.secondary{display:flex;align-items:center;justify-content:center;flex:1 1 10rem;gap:.45rem;min-height:48px;min-width:0;white-space:normal;flex-wrap:wrap;border:1px solid #819c8e;border-radius:.7rem;padding:.55rem .8rem;font:inherit}
+#stockActions strong{font-size:1.25rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#stockActions button:is(:hover,:focus-visible){background:#eef7f0;border-color:#285640;text-decoration:underline}
+#stockActions button:focus-visible,#stockAlertsFilter:focus{outline:3px solid #185d92;outline-offset:3px}
+#stockAlerts{white-space:normal;scroll-margin-block-start:1rem}
+#stockAlerts summary{min-height:44px;cursor:pointer;font-weight:bold;padding-block:.4rem}
+#stockAlertsFilter{min-height:44px}
+#stockAlertsRows{overflow-wrap:anywhere}

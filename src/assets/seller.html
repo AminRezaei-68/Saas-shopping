@@ -54,6 +54,7 @@
 <p>دریافت وجه و اعمال سقف‌های پلن هنوز فعال نیست.</p></section>
 <section id="dashboard" hidden aria-labelledby="dashboard-title">
 <h3 id="dashboard-title">وضعیت فروشگاه</h3><div id="metrics" class="metric-grid"></div>
+<div id="stockActions" role="group" aria-label="بررسی موجودی آزاد" hidden></div>
 <details id="orderActivity" hidden>
 <summary>روند سفارش‌ها و عملکرد کالاها</summary>
 <p>فقط سفارش‌های آزمایشی همین فروشگاه، بر اساس زمان ثبت در تهران. این اعداد فروش یا درآمد واقعی نیستند.</p>
@@ -80,7 +81,7 @@
 <p>مدل‌های فعال کالا با حداکثر ۳ عدد قابل فروش. موجودی قابل فروش برابر موجودی فیزیکی منهای تعداد رزروشده است.</p>
 <label for="stockAlertsFilter">وضعیت موجودی آزاد</label>
 <select id="stockAlertsFilter"><option value="all">کم‌موجود و ناموجود</option><option value="empty">ناموجود</option><option value="low">کم‌موجود</option></select>
-<p id="stockAlertsStatus" role="status"></p><ul id="stockAlertsRows" aria-label="گونه‌های کم‌موجود و ناموجود"></ul>
+<p id="stockAlertsStatus" role="status" aria-live="polite"></p><ul id="stockAlertsRows" aria-label="گونه‌های کم‌موجود و ناموجود"></ul>
 <button type="button" class="secondary" id="stockAlertsPrev" hidden>صفحهٔ قبل</button>
 <button type="button" class="secondary" id="stockAlertsNext" hidden>صفحهٔ بعد</button>
 <button type="button" class="secondary" id="stockAlertsRefresh">به‌روزرسانی فهرست</button>

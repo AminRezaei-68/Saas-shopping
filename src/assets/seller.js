@@ -190,7 +190,22 @@ function renderTrend(id,series,key){
  }
 }
 
-function setupStockAlerts(prefix,view){
+function resetDashboard(){
+ by('dashboard').hidden=by('dashboardShortcut').hidden=true;
+ for(const id of ['metrics','draftTrend','activityMetrics','activityProducts','orderTrend','stockAlertsRows','returnMetricCells','stockActions'])by(id).replaceChildren();
+ for(const id of ['orderActivity','stockAlerts']){
+  const box=by(id);box.hidden=true;box.ontoggle=null;box.open=false;
+ }
+ for(const id of ['activityResult','returnMetrics','stockActions','stockAlertsPrev','stockAlertsNext'])by(id).hidden=true;
+ for(const id of ['activityStatus','stockAlertsStatus'])by(id).textContent='';
+ for(const id of ['opsReportCsv','catalogExport','stockAlertsCsv','opsReport']){
+  by(id).removeAttribute('href');by(id).hidden=true;
+ }
+ for(const id of ['stockAlertsPrev','stockAlertsNext','stockAlertsRefresh','activityRefresh'])by(id).onclick=null;
+ for(const id of ['stockAlertsFilter','activityDays','activityRank'])by(id).onchange=null;
+}
+
+function setupStockAlerts(prefix,view,levels){
  const box=by('stockAlerts'),filter=by('stockAlertsFilter'),rows=by('stockAlertsRows'),status=by('stockAlertsStatus');
  const prev=by('stockAlertsPrev'),next=by('stockAlertsNext'),refresh=by('stockAlertsRefresh'),csv=by('stockAlertsCsv');
  const fa=new Intl.NumberFormat('fa-IR');
@@ -201,23 +216,43 @@ function setupStockAlerts(prefix,view){
   if(!same()||!box.open)return;
   page=requested;
   const sent=++revision;
-  rows.replaceChildren();prev.hidden=next.hidden=csv.hidden=true;status.textContent='در حال بارگیری موجودی…';
+  rows.replaceChildren();prev.hidden=next.hidden=csv.hidden=true;csv.removeAttribute('href');status.textContent='در حال بارگیری موجودی…';
   try{
    const result=await request(prefix+'/stock-alerts?'+new URLSearchParams({filter:filter.value,page:String(requested)}));
    if(!same()||sent!==revision||!box.open)return;
    const total=BigInt(result.total);
+   if(counts.has(result.filter))counts.get(result.filter).textContent=fa.format(total);
    if(!result.items.length&&requested>1){void load(1);return;}
    status.textContent=total===0n?'گونه‌ای در این وضعیت نیست.':
     'صفحهٔ '+fa.format(requested)+' • '+fa.format(total)+' گونه';
    list(rows,result.items,x=>x.title+' • '+x.label+' • کد '+x.code+' • موجودی فیزیکی: '+fa.format(BigInt(x.stock))+
     ' • رزروشده: '+fa.format(BigInt(x.reservedStock))+' • آزاد: '+fa.format(BigInt(x.availableStock)));
    prev.hidden=requested===1;next.hidden=BigInt(requested*result.pageSize)>=total;
-   csv.href=prefix+'/stock-alerts.csv?'+new URLSearchParams({filter:result.filter});
+   if(total>0n&&total<=2000n)csv.href=prefix+'/stock-alerts.csv?'+new URLSearchParams({filter:result.filter});
    csv.hidden=total===0n||total>2000n;
    if(total>2000n)status.textContent+=' • برای دانلود، فیلتری با حداکثر ۲٬۰۰۰ گونه انتخاب کنید.';
 
   }catch(error){if(same()&&sent===revision&&box.open)status.textContent=error.message;}
  };
+ // Opening a closed panel triggers toggle; an already open panel needs an explicit reload.
+ const actions=by('stockActions'),counts=new Map();
+ for(const [value,title] of [['empty','ناموجود'],['low','کم‌موجود']]){
+  const button=document.createElement('button');
+  button.type='button';button.className='secondary';
+  button.setAttribute('aria-controls',box.id);
+  const count=document.createElement('strong');
+  counts.set(value,count);
+  count.textContent=fa.format(BigInt(levels[value]));
+  button.append(title+' ',count,' گونه');
+  button.onclick=()=>{
+   if(!same()||box.hidden)return;
+   filter.value=value;
+   if(box.open)void load(1);else box.open=true;
+   filter.focus();
+  };
+  actions.append(button);
+ }
+ actions.hidden=false;
  box.ontoggle=()=>{if(box.open)void load(1);else revision++;};
  filter.onchange=()=>void load(1);
  prev.onclick=()=>{if(!prev.hidden)void load(page-1);};
@@ -609,13 +644,7 @@ async function loadOffers(){
  by('paymentRunnerScenario').value='approve';by('paymentRunnerScenario').disabled=false;
  by('paymentRunnerOrder').disabled=false;by('paymentRunnerForm').querySelector('button').disabled=false;
  by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('ordersShortcut').hidden=true;by('dashboardShortcut').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
- by('dashboard').hidden=true;
- by('orderActivity').hidden=true;by('orderActivity').ontoggle=null;by('orderActivity').open=false;
- by('activityResult').hidden=true;by('activityStatus').textContent='';
- for(const id of ['activityMetrics','activityProducts','orderTrend'])by(id).replaceChildren();
- by('stockAlerts').hidden=true;by('stockAlerts').open=false;by('stockAlerts').ontoggle=null;
- by('returnMetrics').hidden=true;by('returnMetricCells').replaceChildren();
- by('opsReportCsv').hidden=true;by('opsReportCsv').removeAttribute('href');
+ resetDashboard();
  by('billing').hidden=true;by('billingLimits').hidden=true;by('billingLimitsRows').replaceChildren();for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();clearImport();
  const nextStep=by('catalogNextStep');nextStep.hidden=true;nextStep.textContent='';
@@ -647,20 +676,23 @@ async function loadOffers(){
   else if(hasPublished&&!chosen.published)nextStep.textContent='کالای تأییدشده در فهرست هست، اما ویترین این فروشگاه هنوز منتشر نشده است.';
   nextStep.hidden=!nextStep.textContent;
  }
+ renderDashboard(prefix,view,stats,returnRevision);
+}
+function renderDashboard(prefix,view,stats,returnRevision){
+ if(view!==viewCounter||by('workspace').hidden)return;
  by('dashboard').hidden=!stats;by('dashboardShortcut').hidden=!stats;
  if(!stats)return;
- by('opsReport').href=prefix+'/overview.html';
+ by('opsReport').href=prefix+'/overview.html';by('opsReport').hidden=false;
  by('catalogExport').hidden=!stats.canExportCatalog;
  if(stats.canExportCatalog){
   by('catalogExport').href=prefix+'/catalog-export.csv';
   by('opsReportCsv').href=prefix+'/overview.csv';by('opsReportCsv').hidden=false;
-  setupStockAlerts(prefix,view);
+  setupStockAlerts(prefix,view,stats.operations.levels);
   setupOrderActivity(prefix,view);
  }
  const fa=new Intl.NumberFormat('fa-IR');
  const raw=BigInt(stats.inventory.catalog_valuation_irr), rem=raw%10n;
  const worth=fa.format(raw/10n)+(rem?'٫'+fa.format(rem):'')+' تومان';
- by('metrics').replaceChildren();
  for(const [name,value] of [['موجودی فیزیکی',fa.format(BigInt(stats.inventory.on_hand))],['آزاد',fa.format(BigInt(stats.inventory.available))],['رزروشده',fa.format(BigInt(stats.inventory.reserved))],['ارزش موجودی به قیمت کاتالوگ',worth],['رزرو آزمایشی فعال',fa.format(BigInt(stats.drafts.open))]]){
   const cell=document.createElement('span');cell.textContent=name+': '+value;by('metrics').append(cell);
  }
@@ -1432,6 +1464,6 @@ by('stores').addEventListener('change',()=>{
  selected=next;resetCatalogForms();show('');loadOffers().catch(e=>show(e.message));
 });
 by('logout').addEventListener('click',async()=>{
- try{await request('/api/session','DELETE');stockIntents.clear();by('offers').replaceChildren();by('applications').replaceChildren();by('stores').replaceChildren();shops=[];selected=undefined;resetCatalogForms();clearImport();agreement=undefined;themeState=null;++viewCounter;openWorkspace(false);show('از حساب خارج شدی.');}catch(e){show(e.message);}
+ try{await request('/api/session','DELETE');stockIntents.clear();by('offers').replaceChildren();by('applications').replaceChildren();by('stores').replaceChildren();shops=[];selected=undefined;resetCatalogForms();clearImport();agreement=undefined;themeState=null;++viewCounter;resetDashboard();openWorkspace(false);show('از حساب خارج شدی.');}catch(e){show(e.message);}
 });
 load().catch(e=>{if(e.status===401)openWorkspace(false);else show(e.message);});
