@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
+import { expireLocalBatch } from '../src/checkout-expiry.mjs';
 import { makeCart } from '../src/checkout.mjs';
 import { registerLocalOrder,cancelLocalOrder } from '../src/local-orders.mjs';
 import { hashPassword,token } from '../src/security.mjs';
@@ -298,8 +299,19 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.lines[0].draftId]);
    await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.id]);
   };
-  const sweep=async()=>Number((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n);
+  const sweep=()=>expireLocalBatch(pool);
   await due(hold);
+  const scoped=await pool.connect();
+  try{
+   for(const name of ['commerce.actor','commerce.tenant','commerce.store']){
+    await scoped.query('BEGIN');
+    await scoped.query('SELECT set_config($1,$2,true)',[name,randomUUID()]);
+    await assert.rejects(expireLocalBatch(scoped),/invalid_expiry_context/);
+    await scoped.query('ROLLBACK');
+   }
+  }finally{scoped.release(true);}
+  await assert.rejects(expireLocalBatch(admin),/invalid_expiry_context/);
+  assert.deepEqual(await balances(),[1,0,1]);
   const releases=await Promise.all([sweep(),sweep()]);
   assert.deepEqual(releases.sort(),[0,1]);
   assert.deepEqual(await balances(),[0,0,1]);

@@ -42,7 +42,8 @@
 <details id="onboardingPanel" open><summary>درخواست راه‌اندازی فروشگاه</summary><p id="applicationHint" role="status"></p><ul id="applications"></ul><button type="button" id="reviseApplication" hidden>اصلاح و ارسال دوباره</button><div id="noAgreement" hidden>توافق‌نامهٔ فعال در دسترس نیست.</div>
 <form id="apply" hidden>
 <p>برای این درخواست مدرک هویتی لازم نیست. فقط اطلاعات کسب‌وکار را وارد کنید.</p>
-<label for="business">نام کسب‌وکار</label><input id="business" name="businessName" maxlength="120" required>
+<label for="business">نام کسب‌وکار</label><input id="business" name="businessName" maxlength="120" aria-describedby="businessPrivacy" required>
+<p id="businessPrivacy">فقط نام کسب‌وکار را بنویسید. کد ملی، شمارهٔ شناسنامه یا لینک مدارک را وارد نکنید.</p>
 <label for="slug">نشانی پیشنهادی فروشگاه</label><input id="slug" name="storeSlug" dir="ltr" pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" maxlength="63" required>
 <details><summary id="agreementTitle">متن توافق‌نامه</summary><p id="agreementContent"></p></details>
 <label class="check"><input name="accepted" type="checkbox" required> این نسخه را می‌پذیرم.</label>

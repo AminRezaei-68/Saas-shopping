@@ -98,6 +98,12 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  assert.equal((await review(operator,prior,'needs_changes','نام را روشن‌تر کن <نمونه>')).state,'needs_changes');
  const needs=await operatorQueue(operator,'needs_changes');
  assert.equal(needs.items[0].id,prior);
+ const redacted=join(tmp,'changes.html');
+ const listed=spawnSync(process.execPath,['tools/review-seller.mjs','list','needs_changes','1',redacted],{env:{...process.env,PGUSER:reviewLogin}});
+ assert.equal(listed.status,0,listed.stderr.toString());
+ const report=await readFile(redacted,'utf8');
+ assert.match(report,/نام پیشنهادی دوم &lt;نمونه&gt;/);
+ assert.doesNotMatch(report,/نام را روشن‌تر کن|neighbor@example.test|synthetic-document-not-to-store/);
  const source=queueHtml(needs);
  assert.match(source,/&lt;نمونه&gt;/);assert.doesNotMatch(source,/<نمونه>|neighbor@example.test/);
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
@@ -111,6 +117,8 @@ test('seller accepts versioned agreement and a separate operator approves exactl
    await page.getByText(/نیاز به اصلاح.*نام را روشن‌تر کن/).waitFor();
    await page.getByRole('button',{name:'اصلاح و ارسال دوباره',exact:true}).click();
    assert.equal(await page.getByText('برای این درخواست مدرک هویتی لازم نیست. فقط اطلاعات کسب‌وکار را وارد کنید.',{exact:true}).isVisible(),true);
+   assert.match(await page.getByLabel('نام کسب‌وکار',{exact:true}).getAttribute('aria-describedby'),/businessPrivacy/);
+   assert.equal(await page.locator('#businessPrivacy').isVisible(),true);
    assert.equal(await page.getByLabel('نام کسب‌وکار',{exact:true}).inputValue(),retryInput.businessName);
    assert.equal(await page.getByLabel('این نسخه را می‌پذیرم.',{exact:true}).isChecked(),false);
    await page.getByLabel('نام کسب‌وکار',{exact:true}).fill('نام اصلاح‌شده');

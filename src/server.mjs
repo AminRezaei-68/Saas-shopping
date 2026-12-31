@@ -710,5 +710,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
  server.requestTimeout=10000;
  server.headersTimeout=5000;
  server.listen(port,'127.0.0.1',()=>console.log('Listening on http://127.0.0.1:'+port));
- for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{stopWorker();server.close(()=>{void Promise.all([pool.end(),cancelPool?.end()]);});});
+ for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{
+  const drained=stopWorker();
+  server.close(async()=>{await drained;await Promise.all([pool.end(),cancelPool?.end()]);});
+ });
 }

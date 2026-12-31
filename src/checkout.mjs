@@ -58,14 +58,4 @@ export async function makeCart(pool,shop,guest,key,input){
  if(!['created','replayed'].includes(code))stop(422,'invalid');
  return {...receipt,replayed:code==='replayed'};
 }
-export function expirationWorker(pool,warn=console.error){
- let pending=false;
- const run=async()=>{
-  if(pending)return;pending=true;
-  try{await pool.query('SELECT commerce.expire_local_checkout(100)');}
-  catch{warn(JSON.stringify({event:'checkout_expiry_failed'}));}
-  finally{pending=false;}
- };
- const timer=setInterval(run,10_000);timer.unref();void run();
- return ()=>clearInterval(timer);
-}
+export { expirationWorker } from './checkout-expiry.mjs';
