@@ -667,7 +667,7 @@ async function loadOffers(){
  const report=request(prefix+'/overview').catch(e=>{if(e.status===404)return null;throw e;});
  const [offers,stats,choices]=await Promise.all([request(prefix+'/offers'),report,categories,billing,theme,localOrders,support,returns,shipping,payment]);
  if(view!==viewCounter||selected?.id!==chosen.id)return;
- renderOffers(offers,prefix,choices);
+ renderOffers(offers,prefix,choices,canManage);
  by('catalogEmpty').hidden=offers.length!==0;
  if(canManage){
   const hasPublished=offers.some(o=>o.state==='published'),hasDraft=offers.some(o=>o.state==='draft');
@@ -1002,7 +1002,7 @@ by('themeRestore').addEventListener('click',async e=>{
  button.disabled=true;
  try{await changeTheme({restoreFrom})}finally{button.disabled=by('themeHistory').disabled;}
 });
-function renderOffers(items,prefix,choices){
+function renderOffers(items,prefix,choices,canManage){
  const el=by('offers');el.replaceChildren();
  for(const x of items){
   const li=document.createElement('li'),details=document.createElement('details'),summary=document.createElement('summary');
@@ -1011,6 +1011,7 @@ function renderOffers(items,prefix,choices){
   details.append(summary);li.append(details);el.append(li);
   if(x.revision&&choices)addDraftEditor(details,prefix+'/offers/'+x.id,x,choices,setSummary);
   addVariantPanel(details,prefix+'/offers/'+x.id+'/variants',x,prefix);
+  if(!canManage)continue;
   const api=prefix+'/offers/'+x.id+'/media';
   const display=document.createElement('ul'),form=document.createElement('form'),file=document.createElement('input'),cap=document.createElement('input'),save=document.createElement('button');
   const labelFile=document.createElement('label'),labelCaption=document.createElement('label');
@@ -1022,9 +1023,9 @@ function renderOffers(items,prefix,choices){
    const rows=await request(api);display.replaceChildren();
    for(const a of rows){
     const row=document.createElement('li'), text=document.createTextNode(a.caption||'عکس بدون توضیح'), button=document.createElement('button');
-    button.type='button';button.className='secondary';button.textContent='حذف مرجع';
+    button.type='button';button.className='secondary';button.textContent='برداشتن عکس از کالا';
     button.addEventListener('click',async()=>{if(!window.confirm('این عکس از این کالا برداشته شود؟'))return;
-     try{await request(api+'/'+a.id,'DELETE');await refresh();show('مرجع عکس برداشته شد.');}catch(e){show(e.message);}});
+     try{await request(api+'/'+a.id,'DELETE');await refresh();show('عکس از این کالا برداشته شد.');}catch(e){show(e.message);}});
     row.append(text,' ',button);display.append(row);
    }
   }
