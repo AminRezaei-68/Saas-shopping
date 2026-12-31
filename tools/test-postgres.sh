@@ -78,6 +78,13 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.public_store(text)'::regprocedure" commerce_restore)" == commerce_public_reader ]]
  seller_gate_snapshot="SELECT jsonb_build_array((SELECT jsonb_agg(tenant_id ORDER BY tenant_id) FROM commerce.seller_factor_tenants),(SELECT jsonb_agg(to_jsonb(f) ORDER BY actor_id) FROM commerce.seller_factors f),(SELECT jsonb_agg(to_jsonb(w) ORDER BY actor_id) FROM commerce.seller_login_windows w),(SELECT count(*) FROM commerce.sessions WHERE seller_factor IS NOT NULL))"
  [[ "$(psql -XAtqc "$seller_gate_snapshot" commerce)" == "$(psql -XAtqc "$seller_gate_snapshot" commerce_restore)" ]]
+ # Compare the full redacted stream, not sequence gaps or timestamps alone.
+ access_snapshot="SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY event_id),'[]'::jsonb) FROM commerce_access.events e"
+ [[ "$(psql -XAtqc "$access_snapshot" commerce)" == "$(psql -XAtqc "$access_snapshot" commerce_restore)" ]]
+ [[ "$(psql -XAtqc "SELECT has_schema_privilege('commerce_runtime','commerce_access','USAGE') OR has_table_privilege('commerce_runtime','commerce_access.events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE') OR has_function_privilege('commerce_runtime','commerce_access.capture()','EXECUTE') OR pg_has_role('commerce_runtime','commerce_access_reader','MEMBER')" commerce_restore)" == f ]]
+ [[ "$(psql -XAtqc "SELECT has_table_privilege('commerce_access_reader','commerce_access.events','SELECT') AND NOT has_table_privilege('commerce_access_reader','commerce_access.events','INSERT,UPDATE,DELETE,TRUNCATE')" commerce_restore)" == t ]]
+ [[ "$(psql -XAtqc "SELECT count(*)=3 FROM pg_trigger WHERE tgname IN ('capture_seller_attempt','capture_seller_session','capture_seller_recovery') AND tgfoid='commerce_access.capture()'::regprocedure AND tgenabled='O'" commerce_restore)" == t ]]
+ echo "PASS: private access events, three triggers and isolated reader survived restore"
  [[ "$(psql -XAtqc "SELECT has_table_privilege('commerce_runtime','commerce.seller_factors','SELECT') OR has_table_privilege('commerce_runtime','commerce.seller_factor_tenants','INSERT') OR has_table_privilege('commerce_runtime','commerce.seller_login_windows','UPDATE')" commerce_restore)" == f ]]
  if [[ -z "${1:-}" ]]; then
   [[ "$(psql -XAtqc 'SELECT count(*)>=3 FROM commerce.seller_factors' commerce_restore)" == t ]]

@@ -26,7 +26,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   VALUES($1,$2,$3,5),($1,$2,$4,3),($5,$6,$7,3)`,[a,store,skuA,skuB,b,other,skuC]);
  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'order-owner@example.test',$3),($2,'order-outsider@example.test',$3)",[owner,outsider,await hashPassword(pw)]);
  await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,role) VALUES($1,$2,$3,'owner'),($4,$5,$6,'owner')",[randomUUID(),owner,a,randomUUID(),outsider,b]);
- const server=application(pool,{localCheckout:true,warn:e=>t.diagnostic(e)});
+ const server=application(pool,{localCheckout:true,paymentExerciseEnabled:true,installmentExerciseEnabled:true,warn:e=>t.diagnostic(e)});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const addr='http://127.0.0.1:'+server.address().port;
@@ -225,6 +225,58 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    [{payment_state:'disabled',cancelled_at:null}]);
   const reportPath='/api/tenants/'+a+'/stores/'+store+'/overview';
   const getReport=(suffix,cookie)=>fetch(addr+reportPath+suffix,{headers:{Cookie:cookie}});
+  await orderTest.test('financial scope: summary is not permission to manage payments, drafts or reviews',async()=>{
+   // Enable both offline exercises on the loopback fixture only, so a disabled
+   // route cannot masquerade as authorization. Never issue a provider request.
+   const root=reportPath.replace('/overview','/'),draft=randomUUID();
+   const resource='installment-drafts/'+draft+'/';
+   const getRoutes=['payment-readiness','payment-exercises','payment-exercise-runner','installment-drafts','installment-drafts?view=waiting'];
+   const quote={cashIrr:'99005',totalIrr:'120000',downIrr:'10000',count:2,stepMonths:1};
+   const writes=[
+    ['payment-exercise-runner',{orderId:rows[0].id}],
+    ['installment-preview',quote],
+    ['installment-drafts',{skuId:skuA,requestId:randomUUID(),expectedCashIrr:quote.cashIrr,
+     expectedVersion:0,totalIrr:quote.totalIrr,downIrr:quote.downIrr,count:2}],
+    [resource+'review',{}],[resource+'review-decision',{decision:'checked'}],
+    [resource+'application-exercise',{scenario:'sample_pass'}],[resource+'balance-preview',{amountIrr:'10000'}]
+   ];
+   const http=(cookie,suffix,payload,base=root)=>fetch(addr+base+suffix,{
+    method:payload?'POST':'GET',headers:{Origin:addr,Cookie:cookie,...(payload?{'Content-Type':'application/json'}:{})},
+    body:payload?JSON.stringify(payload):undefined
+   });
+   const hidden=async response=>{
+    assert.equal(response.status,404);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.equal(response.headers.get('content-disposition'),null);
+    assert.equal((await response.json()).code,'missing');
+   };
+   for(const route of getRoutes){
+    const allowed=await http(ownerCookie,route);
+    assert.equal(allowed.status,200,route);await allowed.json();
+    for(const cookie of [finance,stockClerk,salesCookie,outsiderCookie])await hidden(await http(cookie,route));
+    await hidden(await http(finance,route,undefined,root.replace(a,b).replace(store,other)));
+   }
+   const snapshot=async()=> (await admin.query(`SELECT
+    (SELECT count(*) FROM commerce.local_payment_exercise_attempts WHERE store_id=$1) AS attempts,
+    (SELECT count(*) FROM commerce.local_installment_drafts WHERE store_id=$1) AS drafts,
+    (SELECT count(*) FROM commerce.audit_events WHERE store_id=$1) AS changes`,[store])).rows[0];
+   const before=await snapshot(),stockBefore=await balances();
+   for(const cookie of [finance,stockClerk,salesCookie])
+    for(const [route,input] of writes)await hidden(await http(cookie,route,input));
+   assert.deepEqual(await snapshot(),before);
+   assert.deepEqual(await balances(),stockBefore);
+   // Permissions change while a browser still holds a valid cookie.
+   const manager=await staff('manager');
+   const managed=await http(manager,'payment-readiness');
+   assert.equal(managed.status,200);assert.equal((await managed.json()).livePaymentsEnabled,false);
+   const changed=await admin.query("UPDATE commerce.memberships SET role='finance' WHERE actor_id=(SELECT id FROM commerce.identities WHERE email='order-manager@example.test') AND tenant_id=$1 AND store_id=$2",[a,store]);
+   assert.equal(changed.rowCount,1);
+   for(const route of getRoutes){
+    const response=await http(manager,route);
+    if(response.status===401)assert.equal((await response.json()).code,'required');
+    else await hidden(response);
+   }
+  });
   await orderTest.test('finance reads only its own summary; inventory reads balances without manager reports',async()=>{
    const read=(url,cookie)=>fetch(addr+url,{headers:{Cookie:cookie}});
    const stockPath=reportPath.replace('/overview','/skus/'+skuA+'/adjustments');

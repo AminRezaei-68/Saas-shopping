@@ -198,6 +198,12 @@ test('seller recovery: suspend first, reject stale sessions and consume each cod
   consumed=fresh(key,version);return consumed;
  });
  const current=await status(),[row]=await history();
+ const facts=(await owner.query(`SELECT kind,tenant_id,witness_id,recovery_id FROM commerce_access.events
+  WHERE actor_id=$1 ORDER BY event_id`,[subject.id])).rows;
+ assert.deepEqual(facts.filter(r=>r.kind!=='attempt_reserved').map(r=>r.kind),
+  ['factor_session_opened','recovery_held','session_revoked','recovery_completed']);
+ assert.deepEqual(facts.filter(r=>r.recovery_id).map(r=>[r.tenant_id,r.witness_id,r.recovery_id]),
+  [[row.tenant_id,witness.id,ticket],[row.tenant_id,witness.id,ticket]]);
  assert.equal(row.id,ticket);assert.equal(row.done,true);assert.equal(row.replaced,false);
  assert.equal(row.witness_id,witness.id);assert.equal(row.old_version,old.version);
  assert.equal(row.new_version,current.version);assert.notEqual(current.version,old.version);
@@ -250,5 +256,50 @@ test('seller recovery: bad confirmation, expiry and changed authority never resu
  assert.equal(outcomes.filter(r=>r.status==='fulfilled').length,1);
  const rows=await history();
  assert.equal(rows.filter(r=>r.done).length,1);assert.equal(rows.filter(r=>r.replaced).length,3);
+ const ledger=await owner.query(`SELECT kind,count(*)::int n FROM commerce_access.events
+  WHERE actor_id=$1 AND recovery_id IS NOT NULL GROUP BY kind`,[subject.id]);
+ assert.deepEqual(Object.fromEntries(ledger.rows.map(r=>[r.kind,r.n])),
+  {recovery_held:4,recovery_replaced:3,recovery_completed:1});
  assert.equal((await status()).recovery_hold,false);
+});
+
+test('seller access ledger: rollback, reader isolation and no credential material',opts,async t=>{
+ const {owner,rt,a,add,serve}=await setup(t);
+ const local=await serve(),person=await add('owner',a,null);
+ const events=async()=> (await owner.query('SELECT * FROM commerce_access.events WHERE actor_id=$1 ORDER BY event_id',[person.id])).rows;
+ const labels=async()=> (await events()).map(row=>row.kind);
+ // One reserved attempt, not a claim about why authentication failed.
+ assert.equal((await local.login(person,undefined,token())).status,401);
+ assert.deepEqual(await labels(),['attempt_reserved']);
+ const session=cookie(await local.login(person));
+ assert.deepEqual(await labels(),['attempt_reserved','attempt_reserved','session_opened']);
+ assert.equal((await local.call('DELETE','/api/session',session)).status,200);
+ assert.equal((await local.call('DELETE','/api/session',session)).status,200);
+ assert.deepEqual(await labels(),['attempt_reserved','attempt_reserved','session_opened','session_revoked']);
+ const rows=await events();
+ for(const row of rows){
+  assert.deepEqual(Object.keys(row).sort(),['actor_id','event_id','happened_at','kind','recovery_id','tenant_id','witness_id']);
+  assert.ok(row.happened_at instanceof Date);
+  assert.equal(row.actor_id,person.id);
+  assert.equal(row.tenant_id,null);assert.equal(row.witness_id,null);assert.equal(row.recovery_id,null);
+ }
+ const c=await owner.connect();
+ try{
+  await c.query('BEGIN');
+  await c.query('SELECT commerce.claim_seller_login($1)',[person.id]);
+  assert.equal((await c.query('SELECT FROM commerce_access.events WHERE actor_id=$1',[person.id])).rowCount,5);
+  await c.query('ROLLBACK');
+  await c.query('BEGIN');
+  await c.query('SET LOCAL ROLE commerce_access_reader');
+  assert.equal((await c.query('SELECT FROM commerce_access.events WHERE actor_id=$1',[person.id])).rowCount,4);
+  await assert.rejects(c.query('DELETE FROM commerce_access.events WHERE false'),{code:'42501'});
+ }finally{await c.query('ROLLBACK');c.release();}
+ assert.deepEqual(await events(),rows);
+ for(const query of ['SELECT * FROM commerce_access.events','DELETE FROM commerce_access.events WHERE false',
+  "UPDATE commerce_access.events SET kind='session_opened' WHERE false",
+  "INSERT INTO commerce_access.events(kind,actor_id) VALUES('attempt_reserved',gen_random_uuid())",
+  'SET ROLE commerce_access_reader']){
+  await assert.rejects(rt.query(query),{code:'42501'});
+ }
+ assert.deepEqual(await events(),rows);
 });
