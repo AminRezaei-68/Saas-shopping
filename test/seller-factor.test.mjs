@@ -8,12 +8,14 @@ import {join} from 'node:path';
 import pg from 'pg';
 import {hashPassword,token} from '../src/security.mjs';
 import {application} from '../src/server.mjs';
+import {recoverSeller} from '../src/seller-recovery.mjs';
 import {enrollSeller} from '../src/seller-factor.mjs';
 
 const opts={skip:process.env.COMMERCE_PG_TEST!=='1'};
 // Throwaway fixtures only. Never emit the key or code, even on failure.
-function sample(dir,id,offset=0){
- const file=join(dir,readdirSync(dir).find(n=>n.startsWith('seller-'+id+'-')));
+function sample(dir,id,offset=0,version=null){
+ const file=join(dir,version?'seller-'+id+'-'+version+'.json':
+  readdirSync(dir).find(n=>n.startsWith('seller-'+id+'-')));
  const data=JSON.parse(readFileSync(file,'utf8'));
  const ctr=Buffer.alloc(8);ctr.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)+offset));
  const mac=createHmac('sha1',Buffer.from(data.key,'hex')).update(ctr).digest();
@@ -155,4 +157,98 @@ test('seller: RTL, fresh Persian code, error feedback and cleared fields on a na
    await page.close();
   }
  }finally{await browser.close();}
+});
+
+// A distinct owner confirms with both credentials. Only the target activates
+// the replacement. These accounts exist in the throwaway PG cluster only.
+async function recoverySetup(t){
+ const ctx=await setup(t);
+ const {owner,dir,pass,a,one,add,enroll}=ctx;
+ const subject=await add('manager',a,one),witness=await add('owner',a,null);
+ await enroll(subject);await enroll(witness);
+ const status=async()=> (await owner.query('SELECT version,recovery_hold FROM commerce.seller_factors WHERE actor_id=$1',[subject.id])).rows[0];
+ const history=async()=> (await owner.query(`SELECT *,completed_at IS NOT NULL AS done,replaced_at IS NOT NULL AS replaced
+  FROM commerce.seller_recoveries WHERE subject_id=$1 ORDER BY opened_at`,[subject.id])).rows;
+ const args=(who=witness)=>({subject:subject.id,witness:who.id,tenant:a,password:pass,witnessPassword:pass,
+  subjectEmail:subject.email,witnessEmail:who.email,otp:sample(dir,who.id)});
+ const run=(input,confirm)=>recoverSeller(owner,dir,input,confirm);
+ const fresh=(_key,version)=>sample(dir,subject.id,-1,version);
+ return {...ctx,subject,witness,status,history,args,run,fresh};
+}
+
+test('seller recovery: suspend first, reject stale sessions and consume each code once',opts,async t=>{
+ const {owner,rt,dir,serve,subject,witness,status,history,args,run,fresh}=await recoverySetup(t);
+ const first=await serve(),second=await serve(),old=await status();
+ const session=cookie(await first.login(subject,sample(dir,subject.id)));
+ const check=()=>second.call('GET','/api/me/stores',session);
+ assert.equal((await check()).status,200);
+ await assert.rejects(rt.query('SELECT * FROM commerce.seller_recoveries'),{code:'42501'});
+ await assert.rejects(rt.query('UPDATE commerce.seller_factors SET recovery_hold=false'),{code:'42501'});
+ const proof=args();
+ let consumed;
+ const ticket=await run(proof,async(key,version)=>{
+  assert.equal((await check()).status,401);
+  assert.equal((await status()).recovery_hold,true);
+  const gate=(await rt.query('SELECT * FROM commerce.seller_challenge($1)',[subject.id])).rows[0];
+  assert.equal(gate.required,true);assert.equal(gate.version,null);
+  const held=await second.login(subject,sample(dir,subject.id,0,old.version));
+  assert.equal(held.status,403);assert.equal((await held.json()).code,'factor_hold');
+  assert.equal(held.headers.has('set-cookie'),false);
+  await assert.rejects(run(proof,()=>assert.fail('witness code reused')));
+  consumed=fresh(key,version);return consumed;
+ });
+ const current=await status(),[row]=await history();
+ assert.equal(row.id,ticket);assert.equal(row.done,true);assert.equal(row.replaced,false);
+ assert.equal(row.witness_id,witness.id);assert.equal(row.old_version,old.version);
+ assert.equal(row.new_version,current.version);assert.notEqual(current.version,old.version);
+ assert.equal(current.recovery_hold,false);
+ assert.equal((await owner.query('SELECT FROM commerce.sessions WHERE actor_id=$1 AND revoked_at IS NULL',[subject.id])).rowCount,0);
+ assert.equal((await check()).status,401);
+ assert.equal((await second.login(subject,consumed)).status,401);
+ assert.equal((await first.login(subject)).status,401);
+ assert.equal((await second.login(subject,sample(dir,subject.id,0,current.version))).status,201);
+ assert.equal((await check()).status,401);
+});
+
+test('seller recovery: no self, staff, other tenant, wrong credentials or shared identity',opts,async t=>{
+ const {owner,dir,a,b,one,other,add,enroll,subject,witness,status,history,args,run}=await recoverySetup(t);
+ const manager=await add('manager',a,one),outside=await add('owner',b,null);
+ await enroll(manager);
+ await enrollSeller(owner,dir,outside.id,b,()=>sample(dir,outside.id,-1));
+ const initial=await status(),valid=args();
+ for(const request of [args(subject),args(manager),args(outside),{...valid,password:token()},
+  {...valid,witnessPassword:token()},{...valid,otp:'not-a-code'}]){
+  await assert.rejects(run(request,()=>assert.fail('not authorized')));
+ }
+ await owner.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'inventory')",
+  [randomUUID(),subject.id,b,other]);
+ await assert.rejects(run(args(witness),()=>assert.fail('cannot rotate across tenants')));
+ assert.deepEqual(await status(),initial);assert.deepEqual(await history(),[]);
+});
+
+test('seller recovery: bad confirmation, expiry and changed authority never resume a suspended account',opts,async t=>{
+ const {owner,dir,a,add,enroll,subject,history,status,run,args,fresh}=await recoverySetup(t);
+ const initial=await status();
+ await assert.rejects(run(args(),()=> 'invalid'),/Seller recovery refused/);
+ assert.equal((await status()).recovery_hold,true);
+ const nextOwner=async()=>{const x=await add('owner',a,null);await enroll(x);return x;};
+ const newWitness=await nextOwner();
+ await assert.rejects(run(args(newWitness),async(key,version)=>{
+  await owner.query("UPDATE commerce.seller_recoveries SET opened_at=opened_at-interval '16 minutes',expires_at=expires_at-interval '16 minutes' WHERE subject_id=$1 AND replaced_at IS NULL",[subject.id]);
+  return fresh(key,version);
+ }),/Seller recovery refused/);
+ const changed=await nextOwner();
+ await assert.rejects(run(args(changed),async(key,version)=>{
+  await owner.query('UPDATE commerce.memberships SET active=false WHERE actor_id=$1',[changed.id]);
+  return fresh(key,version);
+ }),/Seller recovery refused/);
+ assert.deepEqual(await status(),{version:initial.version,recovery_hold:true});
+ assert.equal((await history()).filter(r=>!r.replaced&&!r.done).length,1);
+ assert.equal((await history()).some(r=>r.done),false);
+ const finalWitness=await nextOwner(),input=args(finalWitness);
+ const outcomes=await Promise.allSettled([1,2].map(()=>run(input,fresh)));
+ assert.equal(outcomes.filter(r=>r.status==='fulfilled').length,1);
+ const rows=await history();
+ assert.equal(rows.filter(r=>r.done).length,1);assert.equal(rows.filter(r=>r.replaced).length,3);
+ assert.equal((await status()).recovery_hold,false);
 });

@@ -9,7 +9,7 @@ export function sellerKeyPath(directory,actor,version){
  if(!directory||!uuid(actor)||!uuid(version))throw Error('Invalid local seller factor');
  return join(requireFactorDirectory(directory),'seller-'+actor+'-'+version+'.json');
 }
-function verify(directory,actor,version,previous,code,now){
+export function verifySellerCode(directory,actor,version,previous,code,now){
  const {secret,last}=readPrivateFactor(sellerKeyPath(directory,actor,version));
  if(last!==-1)throw Error('Unexpected seller key file');
  let step;
@@ -18,7 +18,7 @@ function verify(directory,actor,version,previous,code,now){
 }
 
 // Local maintenance, never exposed via HTTP. Verify the authenticator before
-// activating the tenant. No replacement, reset, or password-only fallback.
+// activating the tenant. Recovery is separate; no password-only fallback.
 export async function enrollSeller(pool,directory,actor,tenant,confirm){
  if(!uuid(actor)||!uuid(tenant))throw Error('Invalid preview scope');
  const permitted=async c=>(await c.query(`SELECT FROM commerce.identities i JOIN commerce.memberships m ON m.actor_id=i.id
@@ -28,7 +28,7 @@ export async function enrollSeller(pool,directory,actor,tenant,confirm){
  const version=randomUUID(),file=sellerKeyPath(directory,actor,version);
  const code=await confirm(enrollOperator(file));
  const clock=async c=>Number((await c.query('SELECT floor(extract(epoch FROM clock_timestamp())*1000) AS ms')).rows[0].ms);
- const step=verify(directory,actor,version,-1,code,await clock(pool));
+ const step=verifySellerCode(directory,actor,version,-1,code,await clock(pool));
  if(step===null)throw Error('Enrollment not confirmed');
  const c=await pool.connect();
  try{
@@ -47,10 +47,13 @@ export async function enrollSeller(pool,directory,actor,tenant,confirm){
 export async function sellerProof(pool,directory,actor,code,stop){
  const {rows:[gate]}=await pool.query('SELECT * FROM commerce.seller_challenge($1)',[actor]);
  if(!gate.required)return null;
- if(!gate.version)stop(403,'factor_setup');
+ if(!gate.version){
+  if(gate.last_step!=null)stop(403,'factor_hold');
+  stop(403,'factor_setup');
+ }
  if(code===undefined||code==='')stop(401,'factor_needed');
  let step;
- try{step=verify(directory,actor,gate.version,Number(gate.last_step),code,Number(gate.at_ms));}
+ try{step=verifySellerCode(directory,actor,gate.version,Number(gate.last_step),code,Number(gate.at_ms));}
  catch{stop(503,'factor_unavailable');}
  if(step===null)stop(401,'factor');
  return {version:gate.version,step};
