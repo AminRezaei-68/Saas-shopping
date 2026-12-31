@@ -270,15 +270,47 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
   const expiryPage=await browser.newPage({viewport:{width:360,height:800}});
   try{
    await expiryPage.clock.install();
+   const reservations=[];
+   expiryPage.on('request',r=>{
+    if(r.method()==='POST'&&r.url()===origin+checkout+'/cart')reservations.push(r.method());
+   });
+   await expiryPage.addInitScript(()=>{
+    if(!location.pathname.endsWith('/checkout'))return;
+    const write=Storage.prototype.setItem;
+    window.failSave='guest';
+    Storage.prototype.setItem=function(key,value){
+     if(this===sessionStorage&&((window.failSave==='guest'&&key==='commerce-local-guest')||
+       (window.failSave==='cart'&&key==='commerce-local-cart:test-variant-shop')))
+      throw new DOMException('test-only storage limit','QuotaExceededError');
+     return write.call(this,key,value);
+    };
+   });
    await expiryPage.goto(origin+productUrl);
    await expiryPage.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).click();
    await expiryPage.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
    await expiryPage.getByRole('button',{name:'پرداخت',exact:true}).click();
+   const count=async ()=>(await admin.query("SELECT count(*)::int AS n FROM commerce.local_cart_receipts WHERE store_id=$1",[store])).rows[0].n;
+   const feedback=expiryPage.locator('#cart-result');
+   await feedback.filter({hasText:'اطلاعات پیگیری خرید در این برگه ذخیره نشد'}).waitFor({timeout:5000});
+   const retry=expiryPage.locator('#cart-reserve');
+   assert.equal(await retry.isEnabled(),true);
+   assert.equal(await expiryPage.locator('#checkout-timer').isVisible(),false);
+   const initialCount=await count(),initialBalances=await balances();
+   await expiryPage.evaluate(()=>{window.failSave='cart';});
+   await retry.click();
+   await feedback.filter({hasText:'سبد خرید ذخیره نشد. درخواست رزرو ارسال نشد'}).waitFor({timeout:5000});
+   assert.deepEqual(reservations,[]);
+   assert.equal(await count(),initialCount);
+   assert.deepEqual(await balances(),initialBalances);
+   assert.equal(await expiryPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   await expiryPage.evaluate(()=>{window.failSave=null;});
+   await retry.click();
    await expiryPage.locator('#checkout-timer').waitFor({state:'visible'});
+   assert.deepEqual(reservations,['POST']);
+   assert.equal(await count(),initialCount+1);
    const {rows:[newest]}=await admin.query("SELECT id FROM commerce.local_cart_receipts WHERE store_id=$1 ORDER BY created_at DESC LIMIT 1",[store]);
    await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[newest.id]);
    await admin.query("UPDATE commerce.checkout_drafts d SET expires_at=clock_timestamp()-interval '1 second' FROM commerce.local_cart_receipts c, jsonb_array_elements(c.receipt->'lines') l(v) WHERE c.id=$1 AND d.id=(l.v->>'draftId')::uuid",[newest.id]);
-   const count=async ()=>(await admin.query("SELECT count(*)::int AS n FROM commerce.local_cart_receipts WHERE store_id=$1",[store])).rows[0].n;
    const beforeClick=await count();
    await expiryPage.clock.fastForward(901000);
    await expiryPage.getByText('مهلت ۱۵ دقیقه‌ای پرداخت تمام شد. برای ادامه دوباره «پرداخت» را بزنید.',{exact:true}).waitFor();
