@@ -1,17 +1,13 @@
 // Private preview: reuse the reviewer verification routine, not its credentials.
 // Keep the key in a private file and the replay checkpoint in PostgreSQL.
 import {join} from 'node:path';
-import {lstatSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {uuid} from './security.mjs';
-import {enrollOperator,readPrivateFactor,operatorFactor} from './operator-factor.mjs';
+import {requireFactorDirectory,enrollOperator,readPrivateFactor,operatorFactor} from './operator-factor.mjs';
 
 export function sellerKeyPath(directory,actor,version){
  if(!directory||!uuid(actor)||!uuid(version))throw Error('Invalid local seller factor');
- const stat=lstatSync(directory);
- if(!stat.isDirectory()||stat.uid!==process.getuid()||(stat.mode&0o077)!==0)
-  throw Error('Private seller directory required');
- return join(directory,'seller-'+actor+'-'+version+'.json');
+ return join(requireFactorDirectory(directory),'seller-'+actor+'-'+version+'.json');
 }
 function verify(directory,actor,version,previous,code,now){
  const {secret,last}=readPrivateFactor(sellerKeyPath(directory,actor,version));

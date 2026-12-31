@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp,rm,chmod,symlink,rename,readdir,truncate,writeFile,readFile } from 'node:fs/promises';
+import { mkdir,mkdtemp,rm,chmod,symlink,rename,readdir,truncate,writeFile,readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { imageLimit,readProductFile,storeProductFile,InvalidMediaFile } from '../src/media-files.mjs';
@@ -52,4 +52,20 @@ test('private media: reject links at root, shard and file even when contents mat
   await assert.rejects(readProductFile(root,digest),InvalidMediaFile);
   await assert.rejects(storeProductFile(root,bytes),InvalidMediaFile);
  }
+});
+
+test('private media: reject intermediate links before creating a missing root or using an existing one',async t=>{
+ const base=await mkdtemp(join(tmpdir(),'private-path-'));
+ t.after(()=>rm(base,{recursive:true,force:true}));
+ const actual=join(base,'actual'),alias=join(base,'alias');
+ await mkdir(actual,{mode:0o700});
+ await symlink(actual,alias,'dir');
+ const bytes=Buffer.from('local fixture'),root=join(alias,'nested','images');
+ await assert.rejects(storeProductFile(root,bytes),InvalidMediaFile);
+ assert.deepEqual(await readdir(actual),[]);
+ const direct=join(actual,'nested','images');
+ const digest=await storeProductFile(direct,bytes);
+ await assert.rejects(readProductFile(root,digest),InvalidMediaFile);
+ await assert.rejects(storeProductFile(root,bytes),InvalidMediaFile);
+ assert.deepEqual(await readProductFile(direct,digest),bytes);
 });

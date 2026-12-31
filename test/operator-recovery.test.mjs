@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {randomUUID,randomBytes,createHmac} from 'node:crypto';
-import {mkdtempSync,rmSync,writeFileSync,readFileSync,unlinkSync} from 'node:fs';
+import {symlinkSync,mkdtempSync,rmSync,writeFileSync,readFileSync,unlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import pg from 'pg';
@@ -155,6 +155,18 @@ test('private operator panel: a witness confirms with a fresh code; old sessions
  }else assert.equal((await send('/recovery/'+ticket.id,witness,{otp:code(accounts[1].file,now),confirm:'yes'})).status,303);
  const base=accounts[0].file;
  const complete=prepare=>rotateFactor(owner,a.login,ticket.id,prepare);
+ const alias=join(dir,'alias');
+ symlinkSync(dir,alias,'dir');
+ const before=await status(a);
+ await assert.rejects(complete(async version=>{
+  enrollOperator(versionedFactorPath(join(alias,'replacement'),version));
+  return true;
+ }),/private factor directory/);
+ const held=await status(a);
+ assert.equal(held.recovery_hold,true);
+ assert.equal(held.enabled,false);
+ assert.equal(held.factor_version,before.factor_version);
+ assert.deepEqual((await events(ticket.id)).map(e=>e.stage),['requested','approved']);
  const both=await Promise.allSettled([0,1].map(()=>complete(async version=>{
   const file=versionedFactorPath(base,version);
   enrollOperator(file);

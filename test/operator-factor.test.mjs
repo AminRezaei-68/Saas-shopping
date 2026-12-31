@@ -3,7 +3,9 @@ import test from 'node:test';
 import {once} from 'node:events';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {chmodSync,mkdtempSync,readFileSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
+import {sellerKeyPath} from '../src/seller-factor.mjs';
+import {linkSync,mkdirSync,readdirSync,unlinkSync,chmodSync,mkdtempSync,readFileSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {operatorFactor,enrollOperator,enrollmentKey,openOperatorFactor} from '../src/operator-factor.mjs';
 import {localOperatorServer} from '../src/operator-preview.mjs';
 import {hashPassword} from '../src/security.mjs';
@@ -96,4 +98,35 @@ test('a failed replay-state write never accepts a code',()=>{
  const verify=operatorFactor(key,-1,()=>{throw new Error('fixture unavailable');});
  assert.throws(()=>verify('081804',a),/fixture unavailable/);
  assert.equal(verify('081804',a),false);
+});
+
+test('private factors: check directory on enrollment, read and replay checkpoint; refuse hard links',t=>{
+ const base=mkdtempSync(join(tmpdir(),'factor-storage-'));
+ t.after(()=>rmSync(base,{recursive:true,force:true}));
+ const dir=join(base,'keys'),file=join(dir,'operator.json'),alias=join(base,'alias');
+ mkdirSync(dir,{mode:0o700});
+ symlinkSync(base,alias,'dir');
+ const actor=randomUUID(),version=randomUUID();
+ assert.equal(sellerKeyPath(dir,actor,version),join(dir,'seller-'+actor+'-'+version+'.json'));
+ assert.throws(()=>sellerKeyPath(join(alias,'keys'),actor,version),/private factor directory/);
+ const indirect=join(alias,'keys','operator.json');
+ assert.throws(()=>enrollOperator(indirect),/private factor directory/);
+ assert.deepEqual(readdirSync(dir),[]);
+ enrollOperator(file);
+ writeFileSync(file,JSON.stringify({key:key.toString('hex'),last:-1}));
+ assert.throws(()=>openOperatorFactor(indirect),/private factor directory/);
+ linkSync(file,file+'.copy');
+ assert.throws(()=>openOperatorFactor(file),/private operator fixture/);
+ unlinkSync(file+'.copy');
+ const verify=openOperatorFactor(file);
+ chmodSync(dir,0o755);
+ try{
+  assert.throws(()=>enrollOperator(join(dir,'other')),/private factor directory/);
+  assert.throws(()=>openOperatorFactor(file),/private factor directory/);
+  assert.throws(()=>verify('081804',a),/private factor directory/);
+  assert.deepEqual(readdirSync(dir),['operator.json']);
+  assert.equal(JSON.parse(readFileSync(file)).last,-1);
+ }finally{chmodSync(dir,0o700);}
+ assert.equal(openOperatorFactor(file)('081804',a),true);
+ assert.equal(openOperatorFactor(file)('081804',a),false);
 });

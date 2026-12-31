@@ -1,7 +1,8 @@
 // Named loopback-only preview operators. No credential material in cookie or log.
 import {createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
 import {uuid} from './security.mjs';
-import {constants,closeSync,fstatSync,fsyncSync,openSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
+import {dirname,isAbsolute,resolve,sep} from 'node:path';
+import {lstatSync,realpathSync,constants,closeSync,fstatSync,fsyncSync,openSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 
 const digits='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 export function enrollmentKey(key){
@@ -38,16 +39,30 @@ export function operatorFactor(key,consumed=-1,save=()=>{}){
  };
 }
 
+export function requireFactorDirectory(directory){
+ if(!isAbsolute(directory)||directory.split(sep).includes('..'))throw Error('Expected a private factor directory');
+ const dir=resolve(directory),stat=lstatSync(dir);
+ if(!stat.isDirectory()||stat.uid!==process.getuid()||(stat.mode&0o077)!==0||realpathSync(dir)!==dir)
+  throw Error('Expected a private factor directory');
+ return dir;
+}
+function factorParent(file){
+ if(file.split(sep).includes('..')||!isAbsolute(file)||resolve(file)!==file)
+  throw Error('Expected a private factor path');
+ return requireFactorDirectory(dirname(file));
+}
 function privateFile(path){
+ factorParent(path);
  const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
  try{
   const s=fstatSync(fd);
-  if(!s.isFile()||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.size>256)
+  if(!s.isFile()||s.nlink!==1||s.uid!==process.getuid()||(s.mode&0o077)!==0||s.size>256)
    throw new Error('Expected a private operator fixture');
   return readFileSync(fd,'utf8');
  }finally{closeSync(fd);}
 }
 function persist(file,key,last,create){
+ const directory=factorParent(file);
  const dest=create?file:file+'.next';
  const fd=openSync(dest,'wx',0o600);
  try{
@@ -55,6 +70,9 @@ function persist(file,key,last,create){
   fsyncSync(fd);
  }finally{closeSync(fd);}
  if(!create)renameSync(dest,file);
+ // Persist the new directory entry before returning to the recovery transaction.
+ const parent=openSync(directory,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+ try{fsyncSync(parent);}finally{closeSync(parent);}
 }
 // Offline enrollment is explicit. Normal startup never creates a new factor.
 export function enrollOperator(file){
