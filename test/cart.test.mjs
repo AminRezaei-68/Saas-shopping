@@ -289,6 +289,28 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
  const previousOrder=await checkout(receipts[0].id,guest);assert.equal(previousOrder.status,200);
  assert.equal((await previousOrder.json()).reservationStatus,'expired');
  assert.equal((await checkout(notRegistered,raceGuests[raced.findIndex(x=>x.status===201)])).status,409);
+ await t.test('expiry workers release only due reservations across stores, including concurrent retries',async()=>{
+  const shopper=token(),retryKey=randomUUID();
+  const hold=await makeCart(pool,'test-cart-a',token(),randomUUID(),{items:[first]});
+  const otherHold=await makeCart(pool,'test-cart-b',shopper,retryKey,{items:[foreign]});
+  assert.deepEqual(await balances(),[1,0,1]);
+  const due=async held=>{
+   await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.lines[0].draftId]);
+   await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.id]);
+  };
+  const sweep=async()=>Number((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n);
+  await due(hold);
+  const releases=await Promise.all([sweep(),sweep()]);
+  assert.deepEqual(releases.sort(),[0,1]);
+  assert.deepEqual(await balances(),[0,0,1]);
+  const replay=await makeCart(pool,'test-cart-b',shopper,retryKey,{items:[foreign]});
+  assert.equal(replay.id,otherHold.id);
+  assert.deepEqual(await balances(),[0,0,1]);
+  await due(otherHold);
+  assert.equal(await sweep(),1);
+  assert.equal(await sweep(),0);
+  assert.deepEqual(await balances(),[0,0,0]);
+ });
  await t.test('cancelling an active two-line order releases stock only once',async()=>{
   const customer=token(), requestId=randomUUID();
   const hold=await call([first,second],requestId,customer);assert.equal(hold.status,201);
