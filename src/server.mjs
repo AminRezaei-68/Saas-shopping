@@ -291,7 +291,8 @@ export function application(pool,{origin,sellerFactorDir=null, warn=console.erro
     for(const {tenant_id:tenant} of scopes){
      const rows=await transaction(pool,{actor,tenant},async(c)=>(await c.query(`
       SELECT id,slug,label,published,
-       commerce.can_access(tenant_id,id,ARRAY['owner','manager','content']) AS can_manage_catalog
+       commerce.can_access(tenant_id,id,ARRAY['owner','manager','content']) AS can_manage_catalog,
+       commerce.can_access(tenant_id,id,ARRAY['owner','manager']) AS can_view_payment_preview
       FROM commerce.stores WHERE tenant_id=$1 ORDER BY slug LIMIT 50`,[tenant])).rows);
      for(const row of rows)stores.push({...row,tenant});
      if(stores.length>=50)break;

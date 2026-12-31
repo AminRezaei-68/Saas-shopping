@@ -626,8 +626,7 @@ async function loadPaymentReadiness(prefix,view){
   checks.hidden=true;box.hidden=false;
  }
 }
-async function loadOffers(){
- const view=++viewCounter;
+function clearPaymentPreview(){
  ++previewRevision;by('installmentPreview').hidden=true;by('installmentPreview').open=false;
  const installment=by('installmentPreviewForm');installment.onsubmit=null;installment.reset();
  for(const x of installment.elements)x.disabled=false;
@@ -644,6 +643,11 @@ async function loadOffers(){
  by('paymentRunner').hidden=true;by('paymentRunnerForm').hidden=true;by('paymentRunnerForm').onsubmit=null;
  by('paymentRunnerScenario').value='approve';by('paymentRunnerScenario').disabled=false;
  by('paymentRunnerOrder').disabled=false;by('paymentRunnerForm').querySelector('button').disabled=false;
+ by('paymentRunnerOrder').replaceChildren();by('paymentRunnerState').textContent='';
+}
+async function loadOffers(){
+ const view=++viewCounter;
+ clearPaymentPreview();
  by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('ordersShortcut').hidden=true;by('dashboardShortcut').hidden=true;by('supportQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  resetDashboard();
  const returnRevision=returnMetricsRevision;
@@ -662,7 +666,8 @@ async function loadOffers(){
  else goTo.textContent='ویترین این فروشگاه هنوز منتشر نشده است.';
  const prefix='/api/tenants/'+chosen.tenant+'/stores/'+chosen.id;
  const shipping=loadShipping(prefix,view);
- const payment=loadPaymentReadiness(prefix,view);
+ // Catalog editors, finance and stock staff do not need management requests.
+ const payment=chosen.can_view_payment_preview===true?loadPaymentReadiness(prefix,view):null;
  const localOrders=loadLocalOrders(prefix,view);
  const support=loadSupport(prefix,view);
  const returns=loadReturns(prefix,view);
@@ -1507,6 +1512,6 @@ by('stores').addEventListener('change',()=>{
  selected=next;resetCatalogForms();show('');loadOffers().catch(e=>show(e.message));
 });
 by('logout').addEventListener('click',async()=>{
- try{await request('/api/session','DELETE');stockIntents.clear();by('offers').replaceChildren();by('applications').replaceChildren();by('stores').replaceChildren();shops=[];selected=undefined;resetCatalogForms();clearImport();agreement=undefined;themeState=null;++viewCounter;resetDashboard();openWorkspace(false);show('از حساب خارج شدی.');}catch(e){show(e.message);}
+ try{await request('/api/session','DELETE');stockIntents.clear();by('offers').replaceChildren();by('applications').replaceChildren();by('stores').replaceChildren();shops=[];selected=undefined;resetCatalogForms();clearImport();agreement=undefined;themeState=null;++viewCounter;clearPaymentPreview();resetDashboard();openWorkspace(false);show('از حساب خارج شدی.');}catch(e){show(e.message);}
 });
 load().catch(e=>{if(e.status===401)openWorkspace(false);else show(e.message);});

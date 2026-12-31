@@ -60,8 +60,17 @@ test('seller: store role matrix, protected promotion, enrollment and cross-proce
  const old=cookie(await first.login(admin)),oldManager=cookie(await first.login(manager));
  const staff=cookie(await first.login(employee)),rival=cookie(await first.login(outside));
  const edit=(who,id)=>first.call('PATCH',root+id,who,{label:'فروشگاه جدید'});
+ const permissions=async who=>{
+  const response=await first.call('GET','/api/me/stores',who);
+  assert.equal(response.status,200);
+  return (await response.json()).map(x=>[x.id,x.can_view_payment_preview]).sort();
+ };
+ assert.deepEqual(await permissions(old),[[one,true],[two,true]].sort());
+ assert.deepEqual(await permissions(oldManager),[[one,true]]);
+ assert.deepEqual(await permissions(rival),[[other,true]]);
  for(const role of ['inventory','finance','sales','support','content']){
   const member=role==='inventory'?staff:cookie(await first.login(await add(role,a,one)));
+  assert.deepEqual(await permissions(member),[[one,false]],role);
   assert.equal((await first.call('GET',root+one,member)).status,200);
   assert.equal((await first.call('GET',root+two,member)).status,404);
   assert.equal((await edit(member,one)).status,404);
@@ -302,4 +311,52 @@ test('seller access ledger: rollback, reader isolation and no credential materia
   await assert.rejects(rt.query(query),{code:'42501'});
  }
  assert.deepEqual(await events(),rows);
+});
+
+test('seller: RTL store switch drops the previous payment preview without a forbidden request', {skip:process.env.COMMERCE_BROWSER_TEST!=='1'||opts.skip},async t=>{
+ const {owner,pass,a,one,two,add,serve}=await setup(t);
+ const person=await add('manager',a,one);
+ await owner.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'finance')",
+  [randomUUID(),person.id,a,two]);
+ const {url}=await serve();
+ const {chromium}=await import('playwright-core');
+ const browser=await chromium.launch();
+ try{
+  const page=await browser.newPage({viewport:{width:360,height:820},serviceWorkers:'block'});
+  page.setDefaultTimeout(7000);
+  const requests=[];
+  page.on('request',r=>{if(r.url().endsWith('/payment-readiness'))requests.push(new URL(r.url()).pathname);});
+  await page.goto(url+'/seller');
+  await page.locator('#email').fill(person.email);
+  await page.locator('#password').fill(pass);
+  await page.locator('#login button').click();
+  await page.locator('#status').filter({hasText:'وارد حساب شدی.'}).waitFor();
+  const select=page.locator('#stores'),panel=page.locator('#paymentReadiness');
+  const switchTo=async id=>{
+   if(await select.inputValue()!==id)await select.selectOption(id);
+   await page.locator('#catalogEmpty').waitFor({state:'visible'});
+  };
+  await switchTo(one);
+  await panel.waitFor({state:'visible'});
+  await panel.locator('summary').click();
+  // Only synthetic options; local payments and the provider are off.
+  await page.evaluate(()=>{
+   document.querySelector('#paymentRunnerOrder').add(new Option('نمونه','fixture'));
+   document.querySelector('#paymentRunnerState').textContent='نمونه';
+  });
+  await switchTo(two);
+  assert.equal(await panel.isVisible(),false);
+  assert.equal(await page.locator('#paymentRunnerOrder option').count(),0);
+  assert.equal(await page.locator('#paymentRunnerState').textContent(),'');
+  assert.equal(await page.locator('#paymentHeadline').textContent(),'');
+  assert.deepEqual(requests,['/api/tenants/'+a+'/stores/'+one+'/payment-readiness']);
+  await switchTo(one);
+  await panel.waitFor({state:'visible'});
+  assert.equal(await panel.evaluate(e=>e.open),false);
+  assert.equal(requests.length,2);
+  await page.locator('#logout').click();
+  await page.locator('#login').waitFor({state:'visible'});
+  assert.equal(await page.locator('#paymentHeadline').textContent(),'');
+  assert.equal(await page.locator('#paymentLocalChecks').locator('li').count(),0);
+ }finally{await browser.close();}
 });
