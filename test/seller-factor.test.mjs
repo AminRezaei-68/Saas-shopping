@@ -63,14 +63,20 @@ test('seller: store role matrix, protected promotion, enrollment and cross-proce
  const permissions=async who=>{
   const response=await first.call('GET','/api/me/stores',who);
   assert.equal(response.status,200);
-  return (await response.json()).map(x=>[x.id,x.can_view_payment_preview]).sort();
+  return (await response.json()).map(x=>[x.id,x.can_view_payment_preview,x.can_view_overview]).sort();
  };
- assert.deepEqual(await permissions(old),[[one,true],[two,true]].sort());
- assert.deepEqual(await permissions(oldManager),[[one,true]]);
- assert.deepEqual(await permissions(rival),[[other,true]]);
+ assert.deepEqual(await permissions(old),[[one,true,true],[two,true,true]].sort());
+ assert.deepEqual(await permissions(oldManager),[[one,true,true]]);
+ assert.deepEqual(await permissions(rival),[[other,true,true]]);
  for(const role of ['inventory','finance','sales','support','content']){
   const member=role==='inventory'?staff:cookie(await first.login(await add(role,a,one)));
-  assert.deepEqual(await permissions(member),[[one,false]],role);
+  const overview=['finance','sales'].includes(role);
+  assert.deepEqual(await permissions(member),[[one,false,overview]],role);
+  for(const suffix of ['/overview','/overview.html','/overview.csv','/stock-alerts','/order-activity']){
+   const allowed=overview&&['/overview','/overview.html'].includes(suffix);
+   assert.equal((await first.call('GET',root+one+suffix,member)).status,allowed?200:404,role+suffix);
+   assert.equal((await first.call('GET',root+two+suffix,member)).status,404,role+suffix);
+  }
   assert.equal((await first.call('GET',root+one,member)).status,200);
   assert.equal((await first.call('GET',root+two,member)).status,404);
   assert.equal((await edit(member,one)).status,404);
@@ -316,6 +322,10 @@ test('seller access ledger: rollback, reader isolation and no credential materia
 test('seller: RTL store switch drops the previous payment preview without a forbidden request', {skip:process.env.COMMERCE_BROWSER_TEST!=='1'||opts.skip},async t=>{
  const {owner,pass,a,one,two,add,serve}=await setup(t);
  const person=await add('manager',a,one);
+ const warehouse=randomUUID();
+ await owner.query("INSERT INTO commerce.stores(id,tenant_id,slug,label) VALUES($1,$2,$3,'انبار نمونه')",[warehouse,a,'s-'+warehouse]);
+ await owner.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'inventory')",
+  [randomUUID(),person.id,a,warehouse]);
  await owner.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'finance')",
   [randomUUID(),person.id,a,two]);
  const {url}=await serve();
@@ -324,7 +334,8 @@ test('seller: RTL store switch drops the previous payment preview without a forb
  try{
   const page=await browser.newPage({viewport:{width:360,height:820},serviceWorkers:'block'});
   page.setDefaultTimeout(7000);
-  const requests=[];
+  const requests=[],reports=[];
+  page.on('request',r=>{if(/\/(overview|local-returns)$/.test(r.url()))reports.push(new URL(r.url()).pathname);});
   page.on('request',r=>{if(r.url().endsWith('/payment-readiness'))requests.push(new URL(r.url()).pathname);});
   await page.goto(url+'/seller');
   await page.locator('#email').fill(person.email);
@@ -344,12 +355,24 @@ test('seller: RTL store switch drops the previous payment preview without a forb
    document.querySelector('#paymentRunnerOrder').add(new Option('نمونه','fixture'));
    document.querySelector('#paymentRunnerState').textContent='نمونه';
   });
+  await page.locator('#opsReportCsv[href]').waitFor({state:'attached'});
   await switchTo(two);
+  await page.locator('#opsReport[href$="/'+two+'/overview.html"]').waitFor({state:'attached'});
+  assert.equal(await page.locator('#opsReportCsv').getAttribute('href'),null);
+  assert.equal(await page.locator('#stockActions button').count(),0);
+  assert.equal(await page.locator('#returnMetricCells span').count(),0);
   assert.equal(await panel.isVisible(),false);
   assert.equal(await page.locator('#paymentRunnerOrder option').count(),0);
   assert.equal(await page.locator('#paymentRunnerState').textContent(),'');
   assert.equal(await page.locator('#paymentHeadline').textContent(),'');
   assert.deepEqual(requests,['/api/tenants/'+a+'/stores/'+one+'/payment-readiness']);
+  await switchTo(warehouse);
+  assert.equal(await page.locator('#dashboard').isVisible(),false);
+  assert.equal(await page.locator('#opsReport').getAttribute('href'),null);
+  assert.equal(await page.locator('#metrics span').count(),0);
+  assert.equal(reports.some(p=>p.includes('/'+warehouse+'/')),false);
+  assert.equal(reports.some(p=>p.endsWith('/'+two+'/local-returns')),false);
+  assert.ok(reports.some(p=>p.endsWith('/'+two+'/overview')));
   await switchTo(one);
   await panel.waitFor({state:'visible'});
   assert.equal(await panel.evaluate(e=>e.open),false);
