@@ -3,13 +3,15 @@ import test from 'node:test';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { expireLocalBatch } from '../src/checkout-expiry.mjs';
 import { application } from '../src/server.mjs';
 import { expirationWorker } from '../src/checkout.mjs';
 import { hashPassword,token } from '../src/security.mjs';
 
 test('staff activates a draft variant and the guest reserves only the chosen SKUs', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
+ const expiry=new pg.Pool({user:'commerce_expiry_worker',max:1});
  const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime'}),mod=new pg.Pool({user:'commerce_catalog_moderator'});
- t.after(()=>Promise.all([admin.end(),runtime.end(),mod.end()]));
+ t.after(()=>Promise.all([expiry.end(),admin.end(),runtime.end(),mod.end()]));
  const tenant=randomUUID(),store=randomUUID(),actor=randomUUID(),staff=randomUUID(),pw='Local variant fixture 4196',ph=await hashPassword(pw);
  await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Variant tenant','active')",[tenant]);
  await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label) VALUES($1,$2,'test-variant-shop','فروشگاه انتخاب گونه')",[store,tenant]);
@@ -260,10 +262,10 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
  const over=await request(checkout+'/orders','POST',{cartId:receipt.id},null,{'X-Guest-Token':guest});
  assert.equal(over.status,409);assert.equal((await over.json()).code,'checkout_expired');
  const beforeExpire=await balances();
- assert.equal((await runtime.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,2);
+ assert.equal(await expireLocalBatch(expiry),2);
  const afterExpire=await balances();
  assert.equal(afterExpire[offer.sku],beforeExpire[offer.sku]-1);assert.equal(afterExpire[second.id],beforeExpire[second.id]-1);
- assert.equal((await runtime.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
+ assert.equal(await expireLocalBatch(expiry),0);
  if(browser){
   const expiryPage=await browser.newPage({viewport:{width:360,height:800}});
   try{

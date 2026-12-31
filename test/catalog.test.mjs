@@ -3,6 +3,7 @@ import test from 'node:test';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { expireLocalBatch } from '../src/checkout-expiry.mjs';
 import { application } from '../src/server.mjs';
 import { validPrice,toman,searchText } from '../src/catalog.mjs';
 import { hashPassword,token } from '../src/security.mjs';
@@ -17,8 +18,9 @@ test('Persian search and exact Toman formatting',()=>{
  for(const p of [100,'10.0','1e9','-1','9000000000000000001','01']) assert.equal(validPrice(p),false);
 });
 test('catalog writes are tenant-scoped and public reader exposes only moderated products', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
+ const expiry=new pg.Pool({user:'commerce_expiry_worker',max:1});
  const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'}), mod=new pg.Pool({user:'commerce_catalog_moderator'});
- t.after(async()=>Promise.all([admin.end(),pool.end(),mod.end()]));
+ t.after(async()=>Promise.all([expiry.end(),admin.end(),pool.end(),mod.end()]));
  const a=randomUUID(),b=randomUUID(),store=randomUUID(),foreign=randomUUID(),seller=randomUUID(),other=randomUUID(),pw='Catalog local test 9140',ph=await hashPassword(pw);
  await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Catalog A','active'),($2,'Catalog B','active')",[a,b]);
  await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label) VALUES($1,$2,'test-catalog','فروشگاه آزمایش'),($3,$4,'test-catalog-b','دوم')",[store,a,foreign,b]);
@@ -338,8 +340,8 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  assert.equal((await admin.query('SELECT reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0].reserved,1);
  await assert.rejects(pool.query('SELECT guest_hash FROM commerce.checkout_drafts'),{code:'42501'});
  await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=$1",[won.id]);
- assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,1);
- assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
+ assert.equal(await expireLocalBatch(expiry),1);
+ assert.equal(await expireLocalBatch(expiry),0);
  assert.equal((await admin.query('SELECT reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0].reserved,0);
  const regained=await reserve(aWon?guestB:guestA,randomUUID());assert.equal(regained.status,201);
  const reportPath='/api/tenants/'+a+'/stores/'+store+'/overview';
