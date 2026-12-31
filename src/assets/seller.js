@@ -2,7 +2,7 @@
 const by=(id)=>document.getElementById(id);
 const show=(message)=>{by('status').textContent=message??'';};
 let selected=undefined, agreement=undefined, shops=[], candidate=null, themeState=null, viewCounter=0;
-let needsCorrection=null,returnMetricsRevision=0,previewRevision=0,draftHistoryRevision=0;
+let needsCorrection=null,returnMetricsRevision=0,returnQueueRevision=0,previewRevision=0,draftHistoryRevision=0;
 let queuedInstallmentPrice=null;
 const stockIntents=new Map();
 const label={draft:'پیش‌نویس',published:'منتشرشده',archived:'بایگانی',submitted:'در صف بازبینی',needs_changes:'نیاز به اصلاح',approved:'تأییدشده',rejected:'ردشده'};
@@ -191,6 +191,7 @@ function renderTrend(id,series,key){
 }
 
 function resetDashboard(){
+ clearReturns();
  by('dashboard').hidden=by('dashboardShortcut').hidden=true;
  for(const id of ['metrics','draftTrend','activityMetrics','activityProducts','orderTrend','stockAlertsRows','returnMetricCells','stockActions'])by(id).replaceChildren();
  for(const id of ['orderActivity','stockAlerts']){
@@ -626,7 +627,7 @@ async function loadPaymentReadiness(prefix,view){
  }
 }
 async function loadOffers(){
- const view=++viewCounter, returnRevision=++returnMetricsRevision;
+ const view=++viewCounter;
  ++previewRevision;by('installmentPreview').hidden=true;by('installmentPreview').open=false;
  const installment=by('installmentPreviewForm');installment.onsubmit=null;installment.reset();
  for(const x of installment.elements)x.disabled=false;
@@ -643,8 +644,9 @@ async function loadOffers(){
  by('paymentRunner').hidden=true;by('paymentRunnerForm').hidden=true;by('paymentRunnerForm').onsubmit=null;
  by('paymentRunnerScenario').value='approve';by('paymentRunnerScenario').disabled=false;
  by('paymentRunnerOrder').disabled=false;by('paymentRunnerForm').querySelector('button').disabled=false;
- by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('ordersShortcut').hidden=true;by('dashboardShortcut').hidden=true;by('supportQueue').hidden=true;by('returnsQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
+ by('shippingBox').hidden=true;by('shippingBox').open=false;by('localOrders').hidden=true;by('ordersShortcut').hidden=true;by('dashboardShortcut').hidden=true;by('supportQueue').hidden=true;themeState=null;by('themeBox').hidden=true;by('themeBox').open=false;
  resetDashboard();
+ const returnRevision=returnMetricsRevision;
  by('billing').hidden=true;by('billingLimits').hidden=true;by('billingLimitsRows').replaceChildren();for(const id of ['billingState','billingPlan','billingNext'])by(id).textContent='';
  const goTo=by('storeLink');goTo.replaceChildren();by('offers').replaceChildren();clearImport();
  const nextStep=by('catalogNextStep');nextStep.hidden=true;nextStep.textContent='';
@@ -681,6 +683,7 @@ async function loadOffers(){
 function renderDashboard(prefix,view,stats,returnRevision){
  if(view!==viewCounter||by('workspace').hidden)return;
  by('dashboard').hidden=!stats;by('dashboardShortcut').hidden=!stats;
+ if(!stats||!stats.canExportCatalog)clearReturns();
  if(!stats)return;
  by('opsReport').href=prefix+'/overview.html';by('opsReport').hidden=false;
  by('catalogExport').hidden=!stats.canExportCatalog;
@@ -830,16 +833,63 @@ function renderReturnMetrics(returns){
   by('returnMetrics').hidden=false;
  }
 }
+function clearReturns(){
+ ++returnQueueRevision;++returnMetricsRevision;
+ by('returnsQueue').hidden=true;by('returnsRows').replaceChildren();
+ by('returnsStatus').textContent='';
+ renderReturnMetrics(null);
+}
+function returnAccessLost(error){
+ return [401,403,404].includes(error.status);
+}
+function hideRestrictedReports(){
+ resetDashboard();
+ show('دسترسی به مرجوعی‌ها تغییر کرده است. برای بررسی دسترسی، صفحه را تازه کنید.');
+}
 async function refreshReturnMetrics(prefix,view){
  const revision=++returnMetricsRevision, current=()=>view===viewCounter&&revision===returnMetricsRevision&&!by('workspace').hidden;
- try{const x=await request(prefix+'/overview');if(current())renderReturnMetrics(x.operations.returns);}
- catch{if(current())renderReturnMetrics(null);}
+ try{
+  const x=await request(prefix+'/overview');
+  if(!current())return;
+  if(!x.operations.returns){hideRestrictedReports();return;}
+  renderReturnMetrics(x.operations.returns);
+ }catch(e){
+  if(!current())return;
+  if(returnAccessLost(e))hideRestrictedReports();
+  else renderReturnMetrics(null);
+ }
 }
 async function loadReturns(prefix,view){
- const path=prefix+'/local-returns';
+ if(view!==viewCounter||by('workspace').hidden)return;
+ const path=prefix+'/local-returns',revision=++returnQueueRevision;
+ const sameView=()=>view===viewCounter&&!by('workspace').hidden;
+ const current=()=>sameView()&&revision===returnQueueRevision;
+ // A detached control or a late response must not recreate an old store's queue.
+ async function submit(id,action,payload,controls){
+  if(!current()||by('returnsQueue').hidden)return;
+  for(const control of controls)control.disabled=true;
+  let conflict=false;
+  try{await request(path+'/'+id+'/'+action,'POST',payload);}
+  catch(error){
+   if(!sameView()||by('returnsQueue').hidden)return;
+   if(returnAccessLost(error)){hideRestrictedReports();return;}
+   if(error.status!==409){
+    if(current()){
+     by('returnsStatus').textContent=error.message;
+     for(const control of controls)control.disabled=false;
+    }
+    return;
+   }
+   conflict=true;
+  }
+  if(!sameView()||by('returnsQueue').hidden)return;
+  await Promise.all([loadReturns(prefix,view),refreshReturnMetrics(prefix,view)]);
+  if(conflict&&sameView()&&!by('returnsQueue').hidden&&revision+1===returnQueueRevision)
+   by('returnsStatus').textContent='وضعیت این درخواست تغییر کرده بود. فهرست را دوباره بررسی کنید.';
+ }
  try{
   const rows=await request(path);
-  if(view!==viewCounter||by('workspace').hidden)return;
+  if(!current())return;
   const list=by('returnsRows');list.replaceChildren();
   const labels={approved:'درخواست تأیید شد؛ بدون دریافت کالا یا بازپرداخت',declined:'درخواست رد شد'};
   for(const x of rows){
@@ -849,27 +899,14 @@ async function loadReturns(prefix,view){
    if(x.decision==='approved'&&!x.received_at){
     const receive=document.createElement('button');
     receive.type='button';receive.textContent='ثبت دریافت آزمایشی';
-    receive.addEventListener('click',async()=>{
-     receive.disabled=true;
-     try{
-      await request(path+'/'+x.id+'/received','POST',{});
-      if(view===viewCounter)await Promise.all([loadReturns(prefix,view),refreshReturnMetrics(prefix,view)]);
-     }catch(error){if(view===viewCounter){by('returnsStatus').textContent=error.message;receive.disabled=false;}}
-    });
+    receive.addEventListener('click',()=>submit(x.id,'received',{},[receive]));
     li.append(receive);
    }
    if(!x.decision){
     const actions=document.createElement('div');
     for(const [choice,label] of [['approved','تأیید درخواست مرجوعی'],['declined','رد درخواست مرجوعی']]){
      const button=document.createElement('button');button.type='button';button.textContent=label;
-     button.addEventListener('click',async()=>{
-      for(const control of actions.children)control.disabled=true;
-      try{await request(path+'/'+x.id+'/decide','POST',{decision:choice});if(view===viewCounter)await Promise.all([loadReturns(prefix,view),refreshReturnMetrics(prefix,view)]);}
-      catch(e){if(view!==viewCounter)return;if(e.status===409)await loadReturns(prefix,view);
-       if(view!==viewCounter)return;by('returnsStatus').textContent=e.message;
-       for(const control of actions.children)control.disabled=false;
-      }
-     });
+     button.addEventListener('click',()=>submit(x.id,'decide',{decision:choice},actions.children));
      actions.append(button);
     }
     li.append(actions);
@@ -878,7 +915,12 @@ async function loadReturns(prefix,view){
   }
   by('returnsStatus').textContent=rows.length?'':'درخواست مرجوعی ثبت نشده است.';
   by('returnsQueue').hidden=false;
- }catch(e){if(e.status!==404&&view===viewCounter)show('فهرست مرجوعی فعلاً در دسترس نیست.');}
+ }catch(e){
+  if(!current())return;
+  if(returnAccessLost(e)&&!by('returnsQueue').hidden){hideRestrictedReports();return;}
+  clearReturns();
+  if(e.status!==404)show('فهرست مرجوعی‌ها در دسترس نیست. صفحه را تازه کنید.');
+ }
 }
 async function loadSupport(prefix,view){
  try{
