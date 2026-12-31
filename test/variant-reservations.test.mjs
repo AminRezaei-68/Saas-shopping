@@ -286,7 +286,7 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
    assert.equal(await action.count(),1);
    assert.equal(await expiryPage.locator('#checkout-timer').isVisible(),false);
    assert.equal(await count(),beforeClick);
-   const workerWarnings=[],stopExpiry=expirationWorker(runtime,x=>workerWarnings.push(x));
+   const workerWarnings=[],stopExpiry=expirationWorker(expiry,x=>workerWarnings.push(x));
    try{
     let released=false;
     for(let retry=0;retry<40&&!released;retry++){
@@ -298,7 +298,7 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
     }
     assert.equal(released,true);
     assert.deepEqual(workerWarnings,[]);
-   }finally{stopExpiry();}
+   }finally{await stopExpiry();}
    const attempt=expiryPage.waitForResponse(r=>r.request().method()==='POST'&&r.url()===origin+checkout+'/cart');
    await action.click();
    const response=await attempt;
