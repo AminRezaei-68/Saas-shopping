@@ -1,7 +1,7 @@
 // One statement: the guard and the sweep run on the same pooled connection.
 // Only for the local checkout worker, not a replacement for database privileges.
 const sweep=`SELECT CASE WHEN current_user = session_user
- AND session_user = 'commerce_runtime'
+ AND session_user = 'commerce_expiry_worker'
  AND coalesce(current_setting('commerce.actor',true),'') = ''
  AND coalesce(current_setting('commerce.tenant',true),'') = ''
  AND coalesce(current_setting('commerce.store',true),'') = ''

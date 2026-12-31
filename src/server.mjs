@@ -706,12 +706,14 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   broadPricePreview:process.env.COMMERCE_ENABLE_LOCAL_BROAD_RANGE==='1'&&process.env.PGDATABASE==='commerce_preview',
   narrowPricePreview:process.env.COMMERCE_ENABLE_LOCAL_NARROW_RANGE==='1'&&process.env.PGDATABASE==='commerce_preview',
   recentAnchorPreview:process.env.COMMERCE_ENABLE_LOCAL_RECENT_ANCHOR==='1'&&process.env.PGDATABASE==='commerce_preview',mediaRoot:process.env.COMMERCE_MEDIA_ROOT??null});
- const stopWorker=localCheckout?expirationWorker(pool):()=>{};
+ // Never share a checkout expiry connection with a web request.
+ const expiryPool=localCheckout?poolFromEnv({user:'commerce_expiry_worker',max:1}):null;
+ const stopWorker=expiryPool?expirationWorker(expiryPool):()=>{};
  server.requestTimeout=10000;
  server.headersTimeout=5000;
  server.listen(port,'127.0.0.1',()=>console.log('Listening on http://127.0.0.1:'+port));
  for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{
   const drained=stopWorker();
-  server.close(async()=>{await drained;await Promise.all([pool.end(),cancelPool?.end()]);});
+  server.close(async()=>{await drained;await Promise.all([pool.end(),cancelPool?.end(),expiryPool?.end()]);});
  });
 }

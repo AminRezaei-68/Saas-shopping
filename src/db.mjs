@@ -1,8 +1,8 @@
 import pg from 'pg';
-export function poolFromEnv({warn=console.error,max=5,statementTimeoutMs=5000}={}){
+export function poolFromEnv({user=process.env.PGUSER??'commerce_runtime',warn=console.error,max=5,statementTimeoutMs=5000}={}){
  const pool=new pg.Pool({
   host:process.env.PGHOST, port:process.env.PGPORT?Number(process.env.PGPORT):undefined,
-  user:process.env.PGUSER??'commerce_runtime',database:process.env.PGDATABASE??'commerce',
+  user,database:process.env.PGDATABASE??'commerce',
   max,connectionTimeoutMillis:1500,statement_timeout:statementTimeoutMs,idle_in_transaction_session_timeout:5000
  });
  // pg removes a broken idle client; let the next request open a fresh connection.

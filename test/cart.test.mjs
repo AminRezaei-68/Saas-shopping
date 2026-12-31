@@ -11,7 +11,8 @@ import { hashPassword,token } from '../src/security.mjs';
 
 test('atomic store-scoped cart reservations preserve stock, totals and retries', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
  const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'});
- t.after(async()=>{await pool.end();await admin.end()});
+ const expiry=new pg.Pool({user:'commerce_expiry_worker',max:2});
+ t.after(async()=>{await expiry.end();await pool.end();await admin.end()});
  const a=randomUUID(),b=randomUUID(),store=randomUUID(),other=randomUUID(),offerA=randomUUID(),offerB=randomUUID(),offerC=randomUUID();
  const owner=randomUUID(),outsider=randomUUID(),pw='Local order fixture 2581';
  const [skuA,skuB,skuC]=[randomUUID(),randomUUID(),randomUUID()].sort();
@@ -205,6 +206,40 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    [{payment_state:'disabled',cancelled_at:null}]);
   const reportPath='/api/tenants/'+a+'/stores/'+store+'/overview';
   const getReport=(suffix,cookie)=>fetch(addr+reportPath+suffix,{headers:{Cookie:cookie}});
+  await orderTest.test('finance reads only its own summary; inventory reads balances without manager reports',async()=>{
+   const staff=async role=>{
+    const actor=randomUUID(),email='order-'+role+'@example.test';
+    await admin.query('INSERT INTO commerce.identities(id,email,password_hash) SELECT $1,$2,password_hash FROM commerce.identities WHERE id=$3',[actor,email,owner]);
+    await admin.query('INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,$5)',[randomUUID(),actor,a,store,role]);
+    return login(email);
+   };
+   const finance=await staff('finance'),stockClerk=await staff('inventory');
+   const read=(url,cookie)=>fetch(addr+url,{headers:{Cookie:cookie}});
+   const stockPath=reportPath.replace('/overview','/skus/'+skuA+'/adjustments');
+   const stockRead=await read(stockPath,stockClerk);
+   assert.equal(stockRead.status,200);
+   const current=await stockRead.json();
+   assert.equal(current.availableStock,current.stock-current.reservedStock);
+   const summary=await getReport('',finance);
+   assert.equal(summary.status,200);
+   const body=await summary.json();
+   assert.equal(body.canExportCatalog,false);
+   assert.equal(body.operations.returns,null);
+   assert.equal(body.sales.collectedIrr,null);
+   for(const suffix of ['','.html','.csv'])assert.equal((await getReport(suffix,stockClerk)).status,404);
+   for(const cookie of [finance,stockClerk]){
+    for(const path of [reportPath+'.csv',reportPath.replace('/overview','/stock-alerts'),reportPath.replace('/overview','/order-activity'),
+     reportPath.replace(a,b).replace(store,other),stockPath.replace(skuA,skuC)]){
+     assert.equal((await read(path,cookie)).status,404);
+    }
+   }
+   assert.equal((await read(stockPath,finance)).status,404);
+   const denied=await fetch(addr+stockPath,{method:'POST',
+    headers:{Cookie:finance,Origin:addr,'Content-Type':'application/json','Idempotency-Key':randomUUID()},
+    body:JSON.stringify({delta:1,reason:'fixture'})});
+   assert.equal(denied.status,404);
+   assert.deepEqual(await (await read(stockPath,stockClerk)).json(),current);
+  });
   const report=await (await getReport('',ownerCookie)).json();
   const missingStore=reportPath.replace(store,randomUUID());
   for(const path of [missingStore,missingStore+'.html',missingStore+'.csv',missingStore.replace('/overview','/order-activity')]){
@@ -283,7 +318,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
  await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE tenant_id=$1",[a]);
  await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE tenant_id=$1",[a]);
  await admin.query("UPDATE commerce.local_orders SET hold_expires_at=now()-interval '1 second' WHERE tenant_id=$1",[a]);
- assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,4);
+ assert.equal((await expiry.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,4);
  assert.deepEqual(await balances(),[0,0,0]);
  const replay=await call([first,second],key,guest);assert.equal(replay.status,200);assert.equal((await replay.json()).status,'expired');
  assert.deepEqual(await balances(),[0,0,0]);
@@ -299,9 +334,14 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.lines[0].draftId]);
    await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.id]);
   };
-  const sweep=()=>expireLocalBatch(pool);
+  const sweep=()=>expireLocalBatch(expiry);
   await due(hold);
-  const scoped=await pool.connect();
+  // Exercise the actual database grants, independently of the application guard.
+  await assert.rejects(pool.query('SELECT commerce.expire_local_checkout(100)'),{code:'42501'});
+  for(const table of ['stock_balances','local_orders','memberships','checkout_drafts']){
+   await assert.rejects(expiry.query('SELECT 1 FROM commerce.'+table+' LIMIT 1'),{code:'42501'});
+  }
+  const scoped=await expiry.connect();
   try{
    for(const name of ['commerce.actor','commerce.tenant','commerce.store']){
     await scoped.query('BEGIN');
@@ -370,7 +410,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
 
   const old=await (await checkout(c.id,customer)).json();assert.equal(old.reservationStatus,'cancelled');
   const formerCart=await (await call([first,second],requestId,customer)).json();assert.equal(formerCart.status,'cancelled');
-  assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
+  assert.equal((await expiry.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
  });
  await t.test('delivery choice and price are checked before stock changes',async()=>{
   await admin.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr,coverage,city_rates,free_above_irr)
@@ -398,7 +438,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=ANY($1::uuid[])",
    [qualified.lines.map(x=>x.draftId)]);
   await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE id=$1",[qualified.id]);
-  assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,2);
+  assert.equal((await expiry.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,2);
   assert.deepEqual(await balances(),[0,0,0]);
  });
  await t.test('weighted delivery quotes are read-only and mismatches roll reservations back',async()=>{
@@ -433,7 +473,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal(replay.packageWeightGrams,1001);assert.deepEqual(replay.shipping,delivery('490000'));
   await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.lines[0].draftId]);
   await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.id]);
-  assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,1);
+  assert.equal((await expiry.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,1);
   assert.deepEqual(await balances(),[0,0,0]);
   await admin.query("UPDATE commerce.local_shipping_methods SET weight_per_kg_irr=NULL WHERE store_id=$1 AND method='seller_delivery'",[store]);
  });

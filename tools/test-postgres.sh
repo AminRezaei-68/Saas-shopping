@@ -21,6 +21,7 @@ CREATE ROLE commerce_onboarding_operator LOGIN NOSUPERUSER NOCREATEDB NOCREATERO
 CREATE ROLE commerce_public_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE commerce_checkout_processor NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE commerce_catalog_moderator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE commerce_expiry_worker LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE DATABASE commerce;
 SQL
 export PGDATABASE=commerce COMMERCE_PG_TEST=1
@@ -61,6 +62,8 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  after="$(psql -XAtqc "$query" commerce_restore)"
  [[ "$before" == "$after" && "$after" != '0:0:0:0:0:0:0:0:0:0:0' ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(*) FROM commerce.stores' commerce_restore)" == 0 ]]
+ [[ "$(PGUSER=commerce_expiry_worker psql -XAtqc "SELECT has_function_privilege(current_user,'commerce.expire_local_checkout(integer)','EXECUTE')" commerce_restore)" == t ]]
+ [[ "$(psql -XAtqc "SELECT has_function_privilege('commerce_runtime','commerce.expire_local_checkout(integer)','EXECUTE') OR has_table_privilege('commerce_expiry_worker','commerce.stock_balances','UPDATE')" commerce_restore)" == f ]]
  barcode_query="SELECT coalesce(jsonb_agg(jsonb_build_array(tenant_id,store_id,id,barcode) ORDER BY id)::text,'[]') FROM commerce.skus WHERE barcode IS NOT NULL"
  barcode_before="$(psql -XAtqc "$barcode_query" commerce)"
  barcode_after="$(psql -XAtqc "$barcode_query" commerce_restore)"
