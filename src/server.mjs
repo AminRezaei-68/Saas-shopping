@@ -1,7 +1,9 @@
+import { fontFaceCss,serveUiFont } from './ui-assets.mjs';
+import { sellerProof } from './seller-factor.mjs';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath,pathToFileURL } from 'node:url';
 import { poolFromEnv, transaction } from './db.mjs';
 import { digest, email, LoginBudget, passwordInput, token, tokenFormat, uuid, verifyPassword } from './security.mjs';
 
@@ -16,7 +18,7 @@ import { adjust, stockHistory, InventoryError } from './inventory.mjs';
 
 import { makeDraft, makeCart, previewCart, expirationWorker, CheckoutError } from './checkout.mjs';
 
-import { overview,operationsHtml,operationsCsv,ReportError,stockAlerts } from './reporting.mjs';
+import { overview,operationsHtml,operationsCsv,ReportError,stockAlerts,orderActivity } from './reporting.mjs';
 import { subscriptionOverview } from './subscription.mjs';
 import { paymentReadiness } from './payment-readiness.mjs';
 import { sellerInstallmentPreview } from './installment-preview.mjs';
@@ -46,7 +48,7 @@ function publicNotFound(res,shop,child,product){
  const href=child?'/shop/'+encodeURIComponent(shop):'/';
  const link=child?'بازگشت به فروشگاه':'بازگشت به صفحهٔ اصلی';
  res.writeHead(404,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
-  'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy':"default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options':'nosniff'});
  return res.end('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8">'+
   '<meta name="viewport" content="width=device-width,initial-scale=1"><title>'+heading+'</title>'+
@@ -62,7 +64,7 @@ const sellerAssets=new Map([
 ].map(([path,[type,file]])=>[path,[type,readFileSync(new URL('./assets/'+file,import.meta.url))]]));
 const cookieName='commerce_sid';
 const templateWorkbook=new URL('./assets/catalog-template.xlsx',import.meta.url);
-const messages={barcode_changed:'بارکد در همین فاصله تغییر کرد. فهرست مدل‌ها را دوباره باز کنید.',barcode_invalid:'بارکد باید بین ۳ تا ۲۴ رقم باشد.',barcode_conflict:'این بارکد در همین فروشگاه برای مدل دیگری ثبت شده است.',application_fields:'این فرم فقط اطلاعات راه‌اندازی را می‌پذیرد و مدرک هویتی دریافت نمی‌کند.',price_revision_changed:'قیمت کالا در همین فاصله تغییر کرد. فهرست گونه‌ها را دوباره باز کنید.',installment_balance_amount:'مبلغ فرضی باید بیشتر از صفر و حداکثر برابر جمع قسط‌های نسخه باشد.',installment_exercise_unavailable:'تمرین فقط برای آخرین نسخه با قیمت فعلی، بازبینی انجام‌شده و شروط نمونهٔ کامل در دسترس است.',installment_conditions_invalid:'برای شروط نمونه فقط گزینه‌های مشخص‌شده را انتخاب کنید.',installment_review_reason_required:'برای ثبت نیاز به اصلاح، یکی از علت‌ها را انتخاب کنید.',installment_review_decided:'نتیجهٔ بازبینی این نسخه قبلاً ثبت شده و قابل تغییر نیست.',installment_review_stale:'فقط آخرین نسخه با قیمت فعلی کالا را می‌توان برای بازبینی فرستاد.',installment_draft_changed:'قیمت کالا یا نسخهٔ طرح عوض شده است. فهرست را دوباره بررسی کنید.',installment_preview_invalid:'مبلغ نقدی، مبلغ کل و پیش‌پرداخت را بررسی کنید. مبلغ کل نباید کمتر از مبلغ نقدی باشد؛ تعداد بین ۱ تا ۳۶ و مجموع مدت حداکثر ۷۲ ماه است.',return_receipt_ineligible:'دریافت آزمایشی فقط پس از تأیید درخواست مرجوعی ثبت می‌شود.',hold_invalid:'این سفارش مهلت رزرو فعال ندارد. سفارش آزمایشی تازه‌ای انتخاب کنید.',total_unknown:'جمع سفارش مشخص نیست و برای تمرین قابل استفاده نیست.',order_already_attempted:'برای این سفارش قبلاً تمرین ثبت شده است.',idempotency_conflict:'این تمرین از قبل با تنظیمات دیگری ثبت شده است.',shipping_weight_unavailable:'هزینهٔ ارسال این سبد مشخص نیست. در صورت امکان، تحویل حضوری را انتخاب کنید.',package_weight_changed:'وزن بسته‌بندی تغییر کرده است. فهرست را دوباره بارگیری و بررسی کنید.',shipping_settings_changed:'تنظیمات تحویل تغییر کرده است. قبل از ذخیره دوباره بارگیری کنید.',shipping_required:'یک روش تحویل انتخاب کنید.',shipping_changed:'روش یا هزینهٔ تحویل تغییر کرده است. به سبد خرید برگردید و دوباره بررسی کنید.',return_ineligible:'درخواست فقط پس از تحویل آزمایشی قابل ثبت است.',return_delivered:'سفارش تحویل‌شده را نمی‌توان لغو کرد. از سوابق سفارش درخواست مرجوعی ثبت کن.',return_decided:'برای این درخواست قبلاً تصمیم دیگری ثبت شده است.',xlsx_invalid:'فایل Excel خوانده نشد. از فایل XLSX معمولی، بدون پیوند بیرونی یا ماکرو استفاده کن.',variant_limit:'برای هر کالا حداکثر ۲۰ گونه می‌توان ثبت کرد.',offer_changed:'پیش‌نویس تغییر کرده یا دیگر قابل ویرایش نیست. نسخهٔ تازه را دوباره بررسی کن.',export_limit:'این فروشگاه بیش از ۲۰۰۰ گونه دارد؛ خروجی ناقص ساخته نشد.',category_invalid:"این دسته در دسترس نیست. از فهرست دسته‌ها انتخاب کن.",filters_invalid:"فیلتر معتبر نیست. قیمت را به تومان، بدون جداکننده و تا یک رقم اعشار وارد کن.",support_exists:'برای این سفارش قبلاً یک درخواست ثبت شده است.',simulation_conflict:'رزرو بسته شده یا مرحله تغییر کرده است. فهرست را دوباره بررسی کن.',checkout_expired:'مهلت رزرو تمام شده است. ابتدا سبد را دوباره رزرو کن.',theme_changed:'قالب را شخص دیگری تغییر داده است. نسخهٔ تازه را دوباره بررسی کن.',invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
+const messages={factor_needed:'ورود دومرحله‌ای فعال است. رمز عبور و کد شش‌رقمی برنامهٔ رمزساز را با هم وارد کنید.',factor:'کد رمزساز درست نیست یا قبلاً استفاده شده است. رمز عبور و کد تازه را وارد کنید.',factor_hold:'ورود به این حساب تا پایان بازیابی رمزساز متوقف است. با مسئول راه‌اندازی فروشگاه تماس بگیرید.',factor_setup:'برای این حساب مدیریتی ابتدا باید رمزساز فعال شود. با مسئول راه‌اندازی تماس بگیرید.',factor_unavailable:'بررسی رمزساز ممکن نیست. با مسئول راه‌اندازی تماس بگیرید.',barcode_changed:'بارکد در همین فاصله تغییر کرد. فهرست مدل‌ها را دوباره باز کنید.',barcode_invalid:'بارکد باید بین ۳ تا ۲۴ رقم باشد.',barcode_conflict:'این بارکد در همین فروشگاه برای مدل دیگری ثبت شده است.',application_fields:'این فرم فقط اطلاعات راه‌اندازی را می‌پذیرد و مدرک هویتی دریافت نمی‌کند.',price_revision_changed:'قیمت کالا در همین فاصله تغییر کرد. فهرست گونه‌ها را دوباره باز کنید.',installment_balance_amount:'مبلغ فرضی باید بیشتر از صفر و حداکثر برابر جمع قسط‌های نسخه باشد.',installment_exercise_unavailable:'تمرین فقط برای آخرین نسخه با قیمت فعلی، بازبینی انجام‌شده و شروط نمونهٔ کامل در دسترس است.',installment_conditions_invalid:'برای شروط نمونه فقط گزینه‌های مشخص‌شده را انتخاب کنید.',installment_review_reason_required:'برای ثبت نیاز به اصلاح، یکی از علت‌ها را انتخاب کنید.',installment_review_decided:'نتیجهٔ بازبینی این نسخه قبلاً ثبت شده و قابل تغییر نیست.',installment_review_stale:'فقط آخرین نسخه با قیمت فعلی کالا را می‌توان برای بازبینی فرستاد.',installment_draft_changed:'قیمت کالا یا نسخهٔ طرح عوض شده است. فهرست را دوباره بررسی کنید.',installment_preview_invalid:'مبلغ نقدی، مبلغ کل و پیش‌پرداخت را بررسی کنید. مبلغ کل نباید کمتر از مبلغ نقدی باشد؛ تعداد بین ۱ تا ۳۶ و مجموع مدت حداکثر ۷۲ ماه است.',return_receipt_ineligible:'دریافت آزمایشی فقط پس از تأیید درخواست مرجوعی ثبت می‌شود.',hold_invalid:'این سفارش مهلت رزرو فعال ندارد. سفارش آزمایشی تازه‌ای انتخاب کنید.',total_unknown:'جمع سفارش مشخص نیست و برای تمرین قابل استفاده نیست.',order_already_attempted:'برای این سفارش قبلاً تمرین ثبت شده است.',idempotency_conflict:'این تمرین از قبل با تنظیمات دیگری ثبت شده است.',shipping_weight_unavailable:'هزینهٔ ارسال این سبد مشخص نیست. در صورت امکان، تحویل حضوری را انتخاب کنید.',package_weight_changed:'وزن بسته‌بندی تغییر کرده است. فهرست را دوباره بارگیری و بررسی کنید.',shipping_settings_changed:'تنظیمات تحویل تغییر کرده است. قبل از ذخیره دوباره بارگیری کنید.',shipping_required:'یک روش تحویل انتخاب کنید.',shipping_changed:'روش یا هزینهٔ تحویل تغییر کرده است. به سبد خرید برگردید و دوباره بررسی کنید.',return_ineligible:'درخواست فقط پس از تحویل آزمایشی قابل ثبت است.',return_delivered:'سفارش تحویل‌شده را نمی‌توان لغو کرد. از سوابق سفارش درخواست مرجوعی ثبت کن.',return_decided:'برای این درخواست قبلاً تصمیم دیگری ثبت شده است.',xlsx_invalid:'فایل Excel خوانده نشد. از فایل XLSX معمولی، بدون پیوند بیرونی یا ماکرو استفاده کن.',variant_limit:'برای هر کالا حداکثر ۲۰ گونه می‌توان ثبت کرد.',offer_changed:'پیش‌نویس تغییر کرده یا دیگر قابل ویرایش نیست. نسخهٔ تازه را دوباره بررسی کن.',export_limit:'این فروشگاه بیش از ۲۰۰۰ گونه دارد؛ خروجی ناقص ساخته نشد.',category_invalid:"این دسته در دسترس نیست. از فهرست دسته‌ها انتخاب کن.",filters_invalid:"فیلتر معتبر نیست. قیمت را به تومان، بدون جداکننده و تا یک رقم اعشار وارد کن.",support_exists:'برای این سفارش قبلاً یک درخواست ثبت شده است.',simulation_conflict:'رزرو بسته شده یا مرحله تغییر کرده است. فهرست را دوباره بررسی کن.',checkout_expired:'مهلت رزرو تمام شده است. ابتدا سبد را دوباره رزرو کن.',theme_changed:'قالب را شخص دیگری تغییر داده است. نسخهٔ تازه را دوباره بررسی کن.',invalid:'ورودی معتبر نیست.',required:'ابتدا وارد حساب شوید.',auth:'ایمیل یا رمز درست نیست.',missing:'این مورد در دسترس نیست.',origin:'درخواست از مبدا مجاز نیست.',busy:'درخواست زیاد است. چند دقیقه دیگر دوباره تلاش کنید.',unavailable:'سرویس فعلاً در دسترس نیست.',size:'حجم درخواست مجاز نیست.',type:'نوع داده پشتیبانی نمی‌شود.',agreement_changed:'نسخهٔ توافق‌نامه تغییر کرده است. نسخهٔ جدید را بررسی کنید.',application_conflict:'درخواست فعال یا مسیر فروشگاه قبلاً وجود دارد.',catalog_conflict:'کد کالا یا نشانی تکراری است.',inventory_conflict:'این شناسه قبلاً برای تغییر دیگری استفاده شده است.',inventory_unavailable:'موجودی آزاد برای این تغییر کافی نیست.',checkout_unavailable:'موجودی قابل رزرو نیست.',checkout_conflict:'این شناسه برای درخواست متفاوتی ثبت شده است.',checkout_price_changed:'قیمت کالا تغییر کرده است. قیمت جدید را بررسی کنید.',image_invalid:'عکس سالمِ JPG، PNG یا WebP انتخاب کن.',image_limit:'سقف عکس برای این کالا پر شده است.',import_invalid:'ساختار CSV معتبر نیست.',import_header:'عنوان ستون‌ها را با فایل نمونه یکسان کن.',import_limit:'بیشتر از ۱۰۰ ردیف مجاز نیست.',import_expired:'مهلت پیش‌نمایش گذشته است. فایل را دوباره بررسی کن.'};
 class HttpError extends Error{constructor(status,code){super(code);this.code=code;this.status=status;}}
 const stop=(status,code)=>{throw new HttpError(status,code);};
 function reply(res,status,data){
@@ -95,11 +97,11 @@ function scopedPath(path){
 }
 function retryPublic(res){
  res.writeHead(503,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Retry-After':'15',
-  'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  'Content-Security-Policy':"default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   'X-Content-Type-Options':'nosniff'});
  return res.end(publicUnavailable);
 }
-export function application(pool,{origin, warn=console.error,localCheckout=false,mediaRoot=null,paymentExerciseEnabled=false,installmentExerciseEnabled=false,listingAdmission=null,cancelListingQuery=null,reuseListingClient=false,broadPricePreview=false,narrowPricePreview=false,recentAnchorPreview=false}={}){
+export function application(pool,{origin,sellerFactorDir=null, warn=console.error,localCheckout=false,mediaRoot=null,paymentExerciseEnabled=false,installmentExerciseEnabled=false,listingAdmission=null,cancelListingQuery=null,reuseListingClient=false,broadPricePreview=false,narrowPricePreview=false,recentAnchorPreview=false}={}){
  const configured=origin?new URL(origin):null;
  const shippingProvider=localShippingProvider(pool,{enabled:localCheckout});
  const paymentExercises=localCheckout===true?storedPaymentExercise(pool):null;
@@ -125,13 +127,14 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(publicHome);
    }
+   if(req.method==='GET' && serveUiFont(res,path))return;
    if(req.method==='GET' && sellerAssets.has(path)){
     const [type,raw]=sellerAssets.get(path);
-    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
+    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(raw);
    }
    if(req.method==='GET' && path==='/assets/store.css'){
-    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(css+themeCss+catalogCss+receiptCss+shoppingCss);
+    res.writeHead(200,{'Content-Type':'text/css; charset=utf-8','Cache-Control':'public,max-age=300','X-Content-Type-Options':'nosniff'});return res.end(fontFaceCss()+css+themeCss+catalogCss+receiptCss+shoppingCss);
    }
    const picture=/^\/shop\/([^/]+)\/products\/([^/]+)\/media\/([^/]+)$/.exec(path);
    if(req.method==='GET' && picture && mediaRoot){
@@ -166,7 +169,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     }
     if(res.destroyed)return;
     if(!page)return publicNotFound(res,shop[1],Boolean(shop[2]||shop[3]),Boolean(shop[2]));
-    res.writeHead(filters?.validationError?422:200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
+    res.writeHead(filters?.validationError?422:200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",'X-Content-Type-Options':'nosniff'});
     return res.end(page);
    }
    if(req.method==='GET' && path==='/health/live')return reply(res,200,{status:'ok'});
@@ -179,12 +182,17 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     loginSlots++;
     try{
      const user=(await pool.query('SELECT * FROM commerce.lookup_login($1)',[address])).rows[0];
-     if(!await verifyPassword(input.password,user?.password_hash))stop(401,'auth');
+     // Commit before checking credentials, independently of session rollback.
+     const permitted=user&&(await pool.query('SELECT commerce.claim_seller_login($1) AS ok',[user.id])).rows[0].ok;
+     const matched=await verifyPassword(input.password,permitted?user.password_hash:undefined);
+     if(!matched||!permitted)stop(401,'auth');
+     const proof=await sellerProof(pool,sellerFactorDir,user.id,input.otp,stop);
      const previous=sessionCookie(req), raw=token(), key=digest(raw);
      await transaction(pool,null,async(c)=>{
-      await c.query('SELECT commerce.open_session($1,$2)',[user.id,key]);
+      if(proof)await c.query('SELECT commerce.open_seller_session($1,$2,$3,$4)',[user.id,key,proof.version,proof.step]);
+      else await c.query('SELECT commerce.open_session($1,$2)',[user.id,key]);
       const {rows:[created]}=await c.query('SELECT commerce.session_actor($1) AS actor',[key]);
-      if(created.actor!==user.id)stop(401,'auth');
+      if(created.actor!==user.id)stop(401,proof?'factor':'auth');
       if(previous)await c.query('SELECT commerce.revoke_session($1)',[previous]);
      });
      setSession(res,raw,8*3600,expected.protocol==='https:');return reply(res,201,{status:'signed-in'});
@@ -283,7 +291,9 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     for(const {tenant_id:tenant} of scopes){
      const rows=await transaction(pool,{actor,tenant},async(c)=>(await c.query(`
       SELECT id,slug,label,published,
-       commerce.can_access(tenant_id,id,ARRAY['owner','manager','content']) AS can_manage_catalog
+       commerce.can_access(tenant_id,id,ARRAY['owner','manager','content']) AS can_manage_catalog,
+       commerce.can_access(tenant_id,id,ARRAY['owner','manager']) AS can_view_payment_preview,
+       commerce.can_access(tenant_id,id,ARRAY['owner','manager','sales','finance']) AS can_view_overview
       FROM commerce.stores WHERE tenant_id=$1 ORDER BY slug LIMIT 50`,[tenant])).rows);
      for(const row of rows)stores.push({...row,tenant});
      if(stores.length>=50)break;
@@ -480,6 +490,16 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
     if(!actor)stop(401,'required');
     return reply(res,200,await listLocalOrders(pool,{actor,tenant:orders[1],store:orders[2]}));
    }
+   const activity=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/order-activity$/.exec(path);
+   if(req.method==='GET'&&activity){
+    if(!activity.slice(1).every(uuid))stop(404,'missing');
+    if(!session)stop(401,'required');
+    const actor=(await pool.query('SELECT commerce.session_actor($1) AS actor',[session])).rows[0].actor;
+    if(!actor)stop(401,'required');
+    const periods=url.searchParams.getAll('days');
+    const days=periods.length>1?'':periods[0]??'7';
+    return reply(res,200,await orderActivity(pool,{actor,tenant:activity[1],store:activity[2]},days));
+   }
    const alerts=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/stock-alerts(\.csv)?$/.exec(path);
    if(req.method==='GET'&&alerts){
     if(!alerts.slice(1,3).every(uuid))stop(404,'missing');
@@ -509,7 +529,7 @@ export function application(pool,{origin, warn=console.error,localCheckout=false
      return res.end(file);
     }
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
-     'Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'"});
+     'Content-Security-Policy':"default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"});
     return res.end(operationsHtml(snapshot));
    }
    const packageWeight=/^\/api\/tenants\/([^/]+)\/stores\/([^/]+)\/skus\/([^/]+)\/package-weight$/.exec(path);
@@ -683,13 +703,19 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   ?poolFromEnv({max:1,statementTimeoutMs:1000}):null;
  const cancelListingQuery=cancelPool?pid=>cancelPool.query('SELECT pg_catalog.pg_cancel_backend($1)',[pid]):null;
  const server=application(pool,{paymentExerciseEnabled,installmentExerciseEnabled,origin:'http://127.0.0.1:'+port,
+  sellerFactorDir:process.env.PGDATABASE==='commerce_preview'?fileURLToPath(new URL('../.local/preview/',import.meta.url)):null,
   localCheckout,listingAdmission,cancelListingQuery,reuseListingClient:Boolean(cancelPool),
   broadPricePreview:process.env.COMMERCE_ENABLE_LOCAL_BROAD_RANGE==='1'&&process.env.PGDATABASE==='commerce_preview',
   narrowPricePreview:process.env.COMMERCE_ENABLE_LOCAL_NARROW_RANGE==='1'&&process.env.PGDATABASE==='commerce_preview',
   recentAnchorPreview:process.env.COMMERCE_ENABLE_LOCAL_RECENT_ANCHOR==='1'&&process.env.PGDATABASE==='commerce_preview',mediaRoot:process.env.COMMERCE_MEDIA_ROOT??null});
- const stopWorker=localCheckout?expirationWorker(pool):()=>{};
+ // Never share a checkout expiry connection with a web request.
+ const expiryPool=localCheckout?poolFromEnv({user:'commerce_expiry_worker',max:1}):null;
+ const stopWorker=expiryPool?expirationWorker(expiryPool):()=>{};
  server.requestTimeout=10000;
  server.headersTimeout=5000;
  server.listen(port,'127.0.0.1',()=>console.log('Listening on http://127.0.0.1:'+port));
- for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{stopWorker();server.close(()=>{void Promise.all([pool.end(),cancelPool?.end()]);});});
+ for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{
+  const drained=stopWorker();
+  server.close(async()=>{await drained;await Promise.all([pool.end(),cancelPool?.end(),expiryPool?.end()]);});
+ });
 }

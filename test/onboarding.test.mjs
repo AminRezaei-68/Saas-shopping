@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
+import { provisionReviewer } from '../tools/fixtures/reviewer.mjs';
 import { review } from '../src/onboarding.mjs';
 import { hashPassword } from '../src/security.mjs';
 import { operatorQueue,queueHtml } from '../src/onboarding-queue.mjs';
@@ -13,7 +14,8 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 test('seller accepts versioned agreement and a separate operator approves exactly once', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
- const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'}), operator=new pg.Pool({user:'commerce_onboarding_operator'});
+ const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'});
+ const {pool:operator,login:reviewLogin,reviewerId}=await provisionReviewer(admin,'cli');
  t.after(async()=>{await Promise.all([admin.end(),pool.end(),operator.end()]);});
  const one=randomUUID(),two=randomUUID(), pass='only test onboarding 6931', hash=await hashPassword(pass);
  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'onboarding@example.test',$3),($2,'neighbor@example.test',$3)",[one,two,hash]);
@@ -57,7 +59,7 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  const tmp=await mkdtemp(join(tmpdir(),'commerce-review-'));
  t.after(()=>rm(tmp,{recursive:true,force:true}));
  const file=join(tmp,'queue.html');
- const cli=()=>spawnSync(process.execPath,['tools/review-seller.mjs','list','submitted','1',file],{env:{...process.env,PGUSER:'commerce_onboarding_operator'}});
+ const cli=()=>spawnSync(process.execPath,['tools/review-seller.mjs','list','submitted','1',file],{env:{...process.env,PGUSER:reviewLogin}});
  const exportResult=cli();
  assert.equal(exportResult.status,0,exportResult.stderr.toString());
  assert.equal((await stat(file)).mode&0o777,0o600);
@@ -86,8 +88,8 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  const check=await request('GET','/api/tenants/'+tenant+'/stores/'+store,{cookie});
  assert.equal(check.status,200);assert.equal((await check.json()).published,false);
  assert.equal((await request('GET','/api/tenants/'+tenant+'/stores/'+store,{cookie:other})).status,404);
- assert.deepEqual((await admin.query('SELECT operator_user,decision FROM commerce.seller_review_log WHERE application_id=$1',[id])).rows,
-  [{operator_user:'commerce_onboarding_operator',decision:'approved'}]);
+ assert.deepEqual((await admin.query('SELECT operator_user,reviewer_id,decision FROM commerce.seller_review_log WHERE application_id=$1',[id])).rows,
+  [{operator_user:reviewLogin,reviewer_id:reviewerId,decision:'approved'}]);
  assert.equal((await operatorQueue(operator)).items.length,0);
  const retryInput={...input,storeSlug:'second-review-shop',businessName:'نام پیشنهادی دوم <نمونه>'};
  const retry=await request('POST',route,{cookie:other,payload:retryInput});
@@ -96,6 +98,12 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  assert.equal((await review(operator,prior,'needs_changes','نام را روشن‌تر کن <نمونه>')).state,'needs_changes');
  const needs=await operatorQueue(operator,'needs_changes');
  assert.equal(needs.items[0].id,prior);
+ const redacted=join(tmp,'changes.html');
+ const listed=spawnSync(process.execPath,['tools/review-seller.mjs','list','needs_changes','1',redacted],{env:{...process.env,PGUSER:reviewLogin}});
+ assert.equal(listed.status,0,listed.stderr.toString());
+ const report=await readFile(redacted,'utf8');
+ assert.match(report,/نام پیشنهادی دوم &lt;نمونه&gt;/);
+ assert.doesNotMatch(report,/نام را روشن‌تر کن|neighbor@example.test|synthetic-document-not-to-store/);
  const source=queueHtml(needs);
  assert.match(source,/&lt;نمونه&gt;/);assert.doesNotMatch(source,/<نمونه>|neighbor@example.test/);
  if(process.env.COMMERCE_BROWSER_TEST==='1'){
@@ -109,6 +117,8 @@ test('seller accepts versioned agreement and a separate operator approves exactl
    await page.getByText(/نیاز به اصلاح.*نام را روشن‌تر کن/).waitFor();
    await page.getByRole('button',{name:'اصلاح و ارسال دوباره',exact:true}).click();
    assert.equal(await page.getByText('برای این درخواست مدرک هویتی لازم نیست. فقط اطلاعات کسب‌وکار را وارد کنید.',{exact:true}).isVisible(),true);
+   assert.match(await page.getByLabel('نام کسب‌وکار',{exact:true}).getAttribute('aria-describedby'),/businessPrivacy/);
+   assert.equal(await page.locator('#businessPrivacy').isVisible(),true);
    assert.equal(await page.getByLabel('نام کسب‌وکار',{exact:true}).inputValue(),retryInput.businessName);
    assert.equal(await page.getByLabel('این نسخه را می‌پذیرم.',{exact:true}).isChecked(),false);
    await page.getByLabel('نام کسب‌وکار',{exact:true}).fill('نام اصلاح‌شده');
@@ -129,7 +139,7 @@ test('seller accepts versioned agreement and a separate operator approves exactl
  const untouched=await operatorQueue(operator);
  assert.equal(untouched.items[0].current_agreement,false);
  assert.equal((await admin.query('SELECT count(*)::int AS n FROM commerce.seller_review_log WHERE application_id=$1',[corrected[0].id])).rows[0].n,0);
- const reject=spawnSync(process.execPath,['tools/review-seller.mjs',corrected[0].id,'rejected','fixture rejection'],{env:{...process.env,PGUSER:'commerce_onboarding_operator'}});
+ const reject=spawnSync(process.execPath,['tools/review-seller.mjs',corrected[0].id,'rejected','fixture rejection'],{env:{...process.env,PGUSER:reviewLogin}});
  assert.equal(reject.status,0,reject.stderr.toString());
  assert.deepEqual(JSON.parse(reject.stdout),{id:corrected[0].id,state:'rejected',tenant:null,store:null});
  await admin.query("UPDATE commerce.agreement_versions SET active=false WHERE version='v2'");

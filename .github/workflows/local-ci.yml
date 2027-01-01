@@ -4,7 +4,7 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -14,4 +14,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: python3 tools/check_docs.py
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql postgresql-client
+      - run: npx playwright-core install --with-deps chromium
       - run: npm run test:postgres
+        env:
+          COMMERCE_BROWSER_TEST: '1'
+          COMMERCE_RESTORE_TEST: '1'

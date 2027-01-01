@@ -21,6 +21,7 @@ CREATE ROLE commerce_onboarding_operator LOGIN NOSUPERUSER NOCREATEDB NOCREATERO
 CREATE ROLE commerce_public_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE commerce_checkout_processor NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE commerce_catalog_moderator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE commerce_expiry_worker LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE DATABASE commerce;
 SQL
 export PGDATABASE=commerce COMMERCE_PG_TEST=1
@@ -33,6 +34,8 @@ if [[ "${1:-}" == catalog-load ]]; then
   export COMMERCE_LOAD_BASELINE="$base/app-before/src/server.mjs"
  fi
  node benchmarks/catalog-search.mjs
+elif [[ "${1:-}" == seller-activity ]]; then
+ node benchmarks/seller-activity.mjs
 elif [[ "${1:-}" == checkout-load ]]; then
  node benchmarks/checkout.mjs
 elif [[ "${1:-}" == postgres-recovery ]]; then
@@ -59,6 +62,8 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  after="$(psql -XAtqc "$query" commerce_restore)"
  [[ "$before" == "$after" && "$after" != '0:0:0:0:0:0:0:0:0:0:0' ]]
  [[ "$(PGUSER=commerce_runtime psql -XAtqc 'SELECT count(*) FROM commerce.stores' commerce_restore)" == 0 ]]
+ [[ "$(PGUSER=commerce_expiry_worker psql -XAtqc "SELECT has_function_privilege(current_user,'commerce.expire_local_checkout(integer)','EXECUTE')" commerce_restore)" == t ]]
+ [[ "$(psql -XAtqc "SELECT has_function_privilege('commerce_runtime','commerce.expire_local_checkout(integer)','EXECUTE') OR has_table_privilege('commerce_expiry_worker','commerce.stock_balances','UPDATE')" commerce_restore)" == f ]]
  barcode_query="SELECT coalesce(jsonb_agg(jsonb_build_array(tenant_id,store_id,id,barcode) ORDER BY id)::text,'[]') FROM commerce.skus WHERE barcode IS NOT NULL"
  barcode_before="$(psql -XAtqc "$barcode_query" commerce)"
  barcode_after="$(psql -XAtqc "$barcode_query" commerce_restore)"
@@ -71,6 +76,32 @@ if [[ "${COMMERCE_RESTORE_TEST:-0}" == 1 ]]; then
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.decide_seller_application(uuid,text,text)'::regprocedure" commerce_restore)" == commerce_onboarding_decider ]]
  [[ "$(psql -XAtqc "SELECT has_function_privilege('commerce_runtime','commerce.decide_seller_application(uuid,text,text)','EXECUTE') OR has_table_privilege('commerce_onboarding_operator','commerce.seller_review_log','INSERT')" commerce_restore)" == f ]]
  [[ "$(psql -XAtqc "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid='commerce.public_store(text)'::regprocedure" commerce_restore)" == commerce_public_reader ]]
+ seller_gate_snapshot="SELECT jsonb_build_array((SELECT jsonb_agg(tenant_id ORDER BY tenant_id) FROM commerce.seller_factor_tenants),(SELECT jsonb_agg(to_jsonb(f) ORDER BY actor_id) FROM commerce.seller_factors f),(SELECT jsonb_agg(to_jsonb(w) ORDER BY actor_id) FROM commerce.seller_login_windows w),(SELECT count(*) FROM commerce.sessions WHERE seller_factor IS NOT NULL))"
+ [[ "$(psql -XAtqc "$seller_gate_snapshot" commerce)" == "$(psql -XAtqc "$seller_gate_snapshot" commerce_restore)" ]]
+ # Compare the full redacted stream, not sequence gaps or timestamps alone.
+ access_snapshot="SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY event_id),'[]'::jsonb) FROM commerce_access.events e"
+ [[ "$(psql -XAtqc "$access_snapshot" commerce)" == "$(psql -XAtqc "$access_snapshot" commerce_restore)" ]]
+ [[ "$(psql -XAtqc "SELECT has_schema_privilege('commerce_runtime','commerce_access','USAGE') OR has_table_privilege('commerce_runtime','commerce_access.events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE') OR has_function_privilege('commerce_runtime','commerce_access.capture()','EXECUTE') OR pg_has_role('commerce_runtime','commerce_access_reader','MEMBER')" commerce_restore)" == f ]]
+ [[ "$(psql -XAtqc "SELECT has_table_privilege('commerce_access_reader','commerce_access.events','SELECT') AND NOT has_table_privilege('commerce_access_reader','commerce_access.events','INSERT,UPDATE,DELETE,TRUNCATE')" commerce_restore)" == t ]]
+ [[ "$(psql -XAtqc "SELECT count(*)=3 FROM pg_trigger WHERE tgname IN ('capture_seller_attempt','capture_seller_session','capture_seller_recovery') AND tgfoid='commerce_access.capture()'::regprocedure AND tgenabled='O'" commerce_restore)" == t ]]
+ echo "PASS: private access events, three triggers and isolated reader survived restore"
+ [[ "$(psql -XAtqc "SELECT has_table_privilege('commerce_runtime','commerce.seller_factors','SELECT') OR has_table_privilege('commerce_runtime','commerce.seller_factor_tenants','INSERT') OR has_table_privilege('commerce_runtime','commerce.seller_login_windows','UPDATE')" commerce_restore)" == f ]]
+ if [[ -z "${1:-}" ]]; then
+  [[ "$(psql -XAtqc 'SELECT count(*)>=3 FROM commerce.seller_factors' commerce_restore)" == t ]]
+ fi
+ reviewer_snapshot="SELECT coalesce(jsonb_agg(jsonb_build_array(l.id,l.operator_user,l.reviewer_id,r.db_login,r.revision) ORDER BY l.id)::text,'[]') FROM commerce.seller_review_log l LEFT JOIN commerce.onboarding_reviewers r ON r.id=l.reviewer_id"
+ [[ "$(psql -XAtqc "$reviewer_snapshot" commerce)" == "$(psql -XAtqc "$reviewer_snapshot" commerce_restore)" ]]
+ [[ "$(psql -XAtqc "SELECT has_table_privilege('commerce_onboarding_operator','commerce.onboarding_reviewers','UPDATE') OR has_function_privilege('commerce_runtime','commerce.active_reviewer()','EXECUTE')" commerce_restore)" == f ]]
+ [[ "$(psql -XAtqc "SELECT count(*) FROM pg_trigger WHERE tgrelid='commerce.onboarding_reviewers'::regclass AND tgname='rotate_reviewer_revision' AND tgenabled='O'" commerce_restore)" == 1 ]]
+ if [[ -z "${1:-}" ]]; then
+  [[ "$(psql -XAtqc 'SELECT count(DISTINCT reviewer_id)>=2 FROM commerce.seller_review_log' commerce_restore)" == t ]]
+ fi
+ recovery_snapshot="SELECT jsonb_build_array((SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY id),'[]') FROM commerce.reviewer_recoveries q),(SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY ticket,stage),'[]') FROM commerce.reviewer_recovery_events e),(SELECT coalesce(jsonb_agg(jsonb_build_array(id,factor_version,recovery_hold,revision,can_witness) ORDER BY id),'[]') FROM commerce.onboarding_reviewers))::text"
+ [[ "$(psql -XAtqc "$recovery_snapshot" commerce)" == "$(psql -XAtqc "$recovery_snapshot" commerce_restore)" ]]
+ [[ "$(psql -XAtqc "SELECT has_table_privilege('commerce_onboarding_operator','commerce.reviewer_recovery_events','INSERT') OR has_function_privilege('commerce_runtime','commerce.approve_recovery(uuid,uuid)','EXECUTE')" commerce_restore)" == f ]]
+ if [[ -z "${1:-}" ]]; then
+  [[ "$(psql -XAtqc "SELECT EXISTS(SELECT FROM commerce.reviewer_recovery_events WHERE stage='completed')" commerce_restore)" == t ]]
+ fi
  if PGUSER=commerce_runtime psql -XAtqc 'SELECT guest_hash FROM commerce.checkout_drafts LIMIT 1' commerce_restore >/dev/null 2>&1; then
   echo 'Restore widened checkout token visibility' >&2; exit 1
  fi

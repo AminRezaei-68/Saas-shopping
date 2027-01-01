@@ -32,6 +32,10 @@ CREATE DATABASE commerce_preview;
 SQL
 fi
 export PGDATABASE=commerce_preview
+# Existing local clusters predate the isolated worker login.
+if [[ "$(psql -XAtqc "SELECT 1 FROM pg_roles WHERE rolname='commerce_expiry_worker'")" != 1 ]]; then
+ psql -X -v ON_ERROR_STOP=1 -q -c 'CREATE ROLE commerce_expiry_worker LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;'
+fi
 psql -X -v ON_ERROR_STOP=1 -q -c 'CREATE TABLE IF NOT EXISTS public.preview_migrations(name text PRIMARY KEY, digest text NOT NULL)'
 for p in db/[0-9]*.sql; do
  name="$(basename "$p")"; [[ "$name" =~ ^[0-9]+_[a-z_]+\.sql$ ]] || exit 1

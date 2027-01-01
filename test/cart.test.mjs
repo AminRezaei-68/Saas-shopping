@@ -4,13 +4,15 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { application } from '../src/server.mjs';
+import { expireLocalBatch } from '../src/checkout-expiry.mjs';
 import { makeCart } from '../src/checkout.mjs';
 import { registerLocalOrder,cancelLocalOrder } from '../src/local-orders.mjs';
 import { hashPassword,token } from '../src/security.mjs';
 
 test('atomic store-scoped cart reservations preserve stock, totals and retries', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
  const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'});
- t.after(async()=>{await pool.end();await admin.end()});
+ const expiry=new pg.Pool({user:'commerce_expiry_worker',max:2});
+ t.after(async()=>{await expiry.end();await pool.end();await admin.end()});
  const a=randomUUID(),b=randomUUID(),store=randomUUID(),other=randomUUID(),offerA=randomUUID(),offerB=randomUUID(),offerC=randomUUID();
  const owner=randomUUID(),outsider=randomUUID(),pw='Local order fixture 2581';
  const [skuA,skuB,skuC]=[randomUUID(),randomUUID(),randomUUID()].sort();
@@ -24,7 +26,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   VALUES($1,$2,$3,5),($1,$2,$4,3),($5,$6,$7,3)`,[a,store,skuA,skuB,b,other,skuC]);
  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'order-owner@example.test',$3),($2,'order-outsider@example.test',$3)",[owner,outsider,await hashPassword(pw)]);
  await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,role) VALUES($1,$2,$3,'owner'),($4,$5,$6,'owner')",[randomUUID(),owner,a,randomUUID(),outsider,b]);
- const server=application(pool,{localCheckout:true,warn:e=>t.diagnostic(e)});
+ const server=application(pool,{localCheckout:true,paymentExerciseEnabled:true,installmentExerciseEnabled:true,warn:e=>t.diagnostic(e)});
  server.listen(0,'127.0.0.1');await once(server,'listening');
  t.after(()=>new Promise(resolve=>server.close(resolve)));
  const addr='http://127.0.0.1:'+server.address().port;
@@ -161,6 +163,14 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal((await listReturns()).status,401);
   assert.equal((await listReturns(outsiderCookie)).status,404);
   assert.equal((await listReturns(salesCookie)).status,404);
+  const staff=async role=>{
+   const actor=randomUUID(),email='order-'+role+'@example.test';
+   await admin.query('INSERT INTO commerce.identities(id,email,password_hash) SELECT $1,$2,password_hash FROM commerce.identities WHERE id=$3',[actor,email,owner]);
+   await admin.query('INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,$5)',[randomUUID(),actor,a,store,role]);
+   return login(email);
+  };
+  const finance=await staff('finance'),stockClerk=await staff('inventory');
+  for(const cookie of [finance,stockClerk])assert.equal((await listReturns(cookie)).status,404);
   const beforeReturn=(await admin.query('SELECT on_hand,reserved FROM commerce.stock_balances WHERE tenant_id=$1 ORDER BY sku_id',[a])).rows;
   const created=await Promise.all([returnAs(guest,'POST'),returnAs(guest,'POST')]);
   assert.deepEqual(created.map(x=>x.status).sort(),[200,201]);
@@ -174,6 +184,12 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal((await receive(ownerCookie)).status,409);
   assert.equal((await decide(outsiderCookie,'approved')).status,404);
   assert.equal((await decide(salesCookie,'approved')).status,404);
+  // Use a real pending request: a denied action must not decide it or leak its state.
+  for(const cookie of [finance,stockClerk]){
+   assert.equal((await decide(cookie,'approved')).status,404);
+   assert.equal((await receive(cookie)).status,404);
+  }
+  assert.equal((await (await listReturns(ownerCookie)).json())[0].decision,null);
   const decisions=await Promise.all([decide(ownerCookie,'approved'),decide(ownerCookie,'declined')]);
   assert.deepEqual(decisions.map(x=>x.status).sort(),[200,409]);
   const saved=await decisions.find(x=>x.ok).json();
@@ -181,6 +197,11 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal((await (await returnAs()).json()).request.status,saved.decision);
   await orderTest.test('return receipt requires prior approval, stays private and never restocks or refunds',async()=>{
    assert.equal((await receive(salesCookie)).status,404);
+   for(const cookie of [finance,stockClerk]){
+    assert.equal((await listReturns(cookie)).status,404);
+    assert.equal((await decide(cookie,saved.decision)).status,404);
+    assert.equal((await receive(cookie)).status,404);
+   }
    assert.equal((await receive(outsiderCookie)).status,404);
    if(saved.decision==='declined'){
     assert.equal((await receive(ownerCookie)).status,409);
@@ -204,11 +225,205 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    [{payment_state:'disabled',cancelled_at:null}]);
   const reportPath='/api/tenants/'+a+'/stores/'+store+'/overview';
   const getReport=(suffix,cookie)=>fetch(addr+reportPath+suffix,{headers:{Cookie:cookie}});
+  await orderTest.test('financial scope: summary is not permission to manage payments, drafts or reviews',async()=>{
+   // Enable both offline exercises on the loopback fixture only, so a disabled
+   // route cannot masquerade as authorization. Never issue a provider request.
+   const root=reportPath.replace('/overview','/'),draft=randomUUID();
+   const resource='installment-drafts/'+draft+'/';
+   const getRoutes=['payment-readiness','payment-exercises','payment-exercise-runner','installment-drafts','installment-drafts?view=waiting'];
+   const quote={cashIrr:'99005',totalIrr:'120000',downIrr:'10000',count:2,stepMonths:1};
+   const writes=[
+    ['payment-exercise-runner',{orderId:rows[0].id}],
+    ['installment-preview',quote],
+    ['installment-drafts',{skuId:skuA,requestId:randomUUID(),expectedCashIrr:quote.cashIrr,
+     expectedVersion:0,totalIrr:quote.totalIrr,downIrr:quote.downIrr,count:2}],
+    [resource+'review',{}],[resource+'review-decision',{decision:'checked'}],
+    [resource+'application-exercise',{scenario:'sample_pass'}],[resource+'balance-preview',{amountIrr:'10000'}]
+   ];
+   const http=(cookie,suffix,payload,base=root)=>fetch(addr+base+suffix,{
+    method:payload?'POST':'GET',headers:{Origin:addr,Cookie:cookie,...(payload?{'Content-Type':'application/json'}:{})},
+    body:payload?JSON.stringify(payload):undefined
+   });
+   const hidden=async response=>{
+    assert.equal(response.status,404);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.equal(response.headers.get('content-disposition'),null);
+    assert.equal((await response.json()).code,'missing');
+   };
+   for(const route of getRoutes){
+    const allowed=await http(ownerCookie,route);
+    assert.equal(allowed.status,200,route);await allowed.json();
+    for(const cookie of [finance,stockClerk,salesCookie,outsiderCookie])await hidden(await http(cookie,route));
+    await hidden(await http(finance,route,undefined,root.replace(a,b).replace(store,other)));
+   }
+   const snapshot=async()=> (await admin.query(`SELECT
+    (SELECT count(*) FROM commerce.local_payment_exercise_attempts WHERE store_id=$1) AS attempts,
+    (SELECT count(*) FROM commerce.local_installment_drafts WHERE store_id=$1) AS drafts,
+    (SELECT count(*) FROM commerce.audit_events WHERE store_id=$1) AS changes`,[store])).rows[0];
+   const before=await snapshot(),stockBefore=await balances();
+   for(const cookie of [finance,stockClerk,salesCookie])
+    for(const [route,input] of writes)await hidden(await http(cookie,route,input));
+   assert.deepEqual(await snapshot(),before);
+   assert.deepEqual(await balances(),stockBefore);
+   // Permissions change while a browser still holds a valid cookie.
+   const manager=await staff('manager');
+   const managed=await http(manager,'payment-readiness');
+   assert.equal(managed.status,200);assert.equal((await managed.json()).livePaymentsEnabled,false);
+   // Use a live revision from the published fixture: an invalid request isn't an access test.
+   const variants='offers/'+offerA+'/variants',price='skus/'+skuA+'/price';
+   const readSku=async cookie=>{
+    const response=await http(cookie,variants);
+    assert.equal(response.status,200);
+    return (await response.json()).find(row=>row.id===skuA);
+   };
+   const sku=await readSku(ownerCookie);
+   assert.equal(sku.canViewPriceHistory,true);assert.ok(sku.priceRevision);
+   assert.equal((await readSku(manager)).priceRevision,sku.priceRevision);
+   const history=async cookie=>{
+    const r=await http(cookie,price);assert.equal(r.status,200);return r.json();
+   };
+   const initial=await history(ownerCookie);
+   assert.deepEqual(await history(manager),initial);
+   const edit={expected:sku.priceRevision,cashIrr:String(BigInt(sku.cash_irr)+10n)};
+   for(const cookie of [finance,stockClerk,salesCookie,outsiderCookie]){
+    await hidden(await http(cookie,price));
+    await hidden(await http(cookie,price,edit));
+   }
+   const stockSku=await readSku(stockClerk);
+   assert.equal(stockSku.canViewPriceHistory,false);assert.equal(stockSku.priceRevision,null);
+   const foreign=root.replace(a,b).replace(store,other);
+   for(const data of [undefined,edit])await hidden(await http(manager,'skus/'+skuC+'/price',data,foreign));
+   const changed=await admin.query("UPDATE commerce.memberships SET role='finance' WHERE actor_id=(SELECT id FROM commerce.identities WHERE email='order-manager@example.test') AND tenant_id=$1 AND store_id=$2",[a,store]);
+   assert.equal(changed.rowCount,1);
+   for(const route of getRoutes){
+    const response=await http(manager,route);
+    if(response.status===401)assert.equal((await response.json()).code,'required');
+    else await hidden(response);
+   }
+   for(const data of [undefined,edit]){
+    const response=await http(manager,price,data);
+    if(response.status===401)assert.equal((await response.json()).code,'required');
+    else await hidden(response);
+   }
+   const current=await readSku(ownerCookie);
+   assert.equal(current.cash_irr,sku.cash_irr);assert.equal(current.priceRevision,sku.priceRevision);
+   assert.deepEqual(await history(ownerCookie),initial);
+   assert.deepEqual(await snapshot(),before);
+  });
+  await orderTest.test('finance reads only its own summary; inventory reads balances without manager reports',async()=>{
+   const read=(url,cookie)=>fetch(addr+url,{headers:{Cookie:cookie}});
+   const stockPath=reportPath.replace('/overview','/skus/'+skuA+'/adjustments');
+   const stockRead=await read(stockPath,stockClerk);
+   assert.equal(stockRead.status,200);
+   const current=await stockRead.json();
+   assert.equal(current.availableStock,current.stock-current.reservedStock);
+   const summary=await getReport('',finance);
+   assert.equal(summary.status,200);
+   const body=await summary.json();
+   assert.equal(body.canExportCatalog,false);
+   assert.equal(body.operations.returns,null);
+   assert.equal(body.sales.collectedIrr,null);
+   const printable=await getReport('.html',finance);
+   assert.equal(printable.status,200);
+   assert.equal(printable.headers.get('cache-control'),'no-store');
+   assert.doesNotMatch(await printable.text(),/مرجوعی آزمایشی|دریافت آزمایشی ثبت‌شده|در انتظار بررسی/);
+   for(const suffix of ['','.html','.csv'])assert.equal((await getReport(suffix,stockClerk)).status,404);
+   for(const cookie of [finance,stockClerk,salesCookie]){
+    for(const path of [reportPath+'.csv',reportPath.replace('/overview','/catalog-export.csv'),
+     reportPath.replace('/overview','/stock-alerts.csv?filter=low'),reportPath.replace('/overview','/stock-alerts'),reportPath.replace('/overview','/order-activity'),
+     reportPath.replace(a,b).replace(store,other),stockPath.replace(skuA,skuC)]){
+     const blocked=await read(path,cookie);
+     assert.equal(blocked.status,404,path);
+     assert.equal(blocked.headers.get('content-disposition'),null);
+     assert.equal(blocked.headers.get('cache-control'),'no-store');
+     assert.equal((await blocked.json()).code,'missing');
+    }
+   }
+   assert.equal((await read(stockPath,finance)).status,404);
+   const change=(path,cookie,delta,key=randomUUID())=>fetch(addr+path,{method:'POST',
+    headers:{Cookie:cookie,Origin:addr,'Content-Type':'application/json','Idempotency-Key':key},
+    body:JSON.stringify({delta,reason:'fixture'})});
+   for(const cookie of [finance,salesCookie,outsiderCookie])assert.equal((await change(stockPath,cookie,1)).status,404);
+   const foreignStock=stockPath.replace(a,b).replace(store,other).replace(skuA,skuC);
+   assert.equal((await change(foreignStock,stockClerk,1)).status,404);
+   assert.deepEqual(await (await read(stockPath,stockClerk)).json(),current);
+   const key=randomUUID();
+   // Two deliveries of the same intent before the caller has received either result.
+   const replies=await Promise.all([change(stockPath,stockClerk,1,key),change(stockPath,stockClerk,1,key)]);
+   assert.deepEqual(replies.map(r=>r.status).sort(),[200,201]);
+   const written=replies.find(r=>r.status===201);
+   const movement=await written.json();
+   assert.equal(movement.available,current.availableStock+1);
+   const duplicate=await replies.find(r=>r.status===200).json();
+   assert.equal(duplicate.replayed,true);
+   assert.equal(duplicate.id,movement.id);
+   assert.equal((await change(stockPath,stockClerk,-1,key)).status,409);
+   const repeat=await change(stockPath,stockClerk,1,key);
+   assert.equal(repeat.status,200);
+   assert.equal((await repeat.json()).id,movement.id);
+   assert.equal((await change(stockPath,finance,1,key)).status,404);
+   assert.equal((await change(stockPath,stockClerk,-1)).status,201);
+   const after=await (await read(stockPath,stockClerk)).json();
+   assert.equal(after.stock,current.stock);assert.equal(after.reservedStock,current.reservedStock);
+   assert.equal(after.movements.filter(x=>x.id===movement.id).length,1);
+   // Replaying a key still requires the current store role, even on the original session.
+   const demoted=await admin.query(`UPDATE commerce.memberships SET role='finance'
+    WHERE tenant_id=$1 AND store_id=$2 AND role='inventory'
+      AND actor_id=(SELECT id FROM commerce.identities WHERE email='order-inventory@example.test')`,[a,store]);
+   assert.equal(demoted.rowCount,1);
+   const noStock=async response=>{
+    assert.ok([401,404].includes(response.status));
+    const body=await response.json();
+    for(const field of ['movements','id','onHand','available','reserved','stock','availableStock','reservedStock','replayed'])
+     assert.equal(Object.hasOwn(body,field),false,field);
+   };
+   await noStock(await read(stockPath,stockClerk));
+   await noStock(await change(stockPath,stockClerk,1,key));
+   await noStock(await change(stockPath,stockClerk,1));
+   assert.deepEqual(await (await read(stockPath,ownerCookie)).json(),after);
+  });
   const report=await (await getReport('',ownerCookie)).json();
+  const missingStore=reportPath.replace(store,randomUUID());
+  for(const path of [missingStore,missingStore+'.html',missingStore+'.csv',missingStore.replace('/overview','/order-activity')]){
+   assert.equal((await fetch(addr+path,{headers:{Cookie:ownerCookie}})).status,404);
+  }
   assert.equal(report.operations.simulation.delivered,'1');
   assert.equal(report.operations.orders.open,'1');
   assert.equal(report.operations.levels.empty,'1');
   assert.equal(report.sales.collectedIrr,null);
+  await orderTest.test('store order activity counts unpaid registrations, not holds or revenue, and checks store roles',async()=>{
+   const path=addr+reportPath.replace('/overview','/order-activity');
+   const get=(cookie,suffix='')=>fetch(path+suffix,{headers:{Cookie:cookie}});
+   assert.equal((await fetch(path)).status,401);
+   for(const denied of [outsiderCookie,salesCookie])assert.equal((await get(denied)).status,404);
+   for(const invalid of ['?days=0','?days=300','?days=1&days=7','?days=','?days=7.0'])assert.equal((await get(ownerCookie,invalid)).status,422);
+   const response=await get(ownerCookie);
+   assert.equal(response.status,200);
+   assert.equal(response.headers.get('cache-control'),'no-store');
+   const activity=await response.json();
+   assert.equal(activity.days,7);assert.equal(activity.timezone,'Asia/Tehran');
+   assert.equal(activity.daily.length,7);
+   assert.equal(activity.orders,'1');assert.equal(activity.cancelled,'0');assert.equal(activity.units,'2');
+   assert.equal(activity.daily.reduce((sum,x)=>sum+BigInt(x.orders),0n),1n);
+   assert.deepEqual(activity.most.map(x=>[x.title,x.units]),[['محصول اول','1'],['محصول دوم','1']]);
+   assert.deepEqual(activity.most,activity.least);assert.equal(activity.withoutOrders,'0');
+   assert.doesNotMatch(JSON.stringify(activity),/محصول بیرونی|guest_hash|cart_id|cashIrr|[0-9a-f]{8}-[0-9a-f]{4}-/);
+  });
+  await orderTest.test('overview and stock alerts ignore inactive models and archived products, not physical stock',async()=>{
+   const archived=randomUUID(),inactive=randomUUID(),archivedSku=randomUUID();
+   await admin.query(`INSERT INTO commerce.offers(id,tenant_id,store_id,slug,title,search_title,state)
+    VALUES($1,$2,$3,'cart-archived','بایگانی','بایگانی','archived')`,[archived,a,store]);
+   await admin.query(`INSERT INTO commerce.skus(id,tenant_id,store_id,offer_id,code,label,cash_irr,active)
+    VALUES($1,$2,$3,$4,'CART-OFF','غیرفعال',9000,false),($5,$2,$3,$6,'CART-OLD','قدیمی',9000,true)`,[inactive,a,store,offerA,archivedSku,archived]);
+   await admin.query('INSERT INTO commerce.stock_balances(tenant_id,store_id,sku_id,on_hand) VALUES($1,$2,$3,0),($1,$2,$4,2)',[a,store,inactive,archivedSku]);
+   const snapshot=await (await getReport('',ownerCookie)).json();
+   assert.deepEqual(snapshot.operations.levels,report.operations.levels);
+   assert.equal(BigInt(snapshot.inventory.on_hand),BigInt(report.inventory.on_hand)+2n);
+   for(const filter of ['empty','low']){
+    const alerts=await (await fetch(addr+reportPath.replace('/overview','/stock-alerts?filter='+filter),{headers:{Cookie:ownerCookie}})).json();
+    assert.equal(alerts.total,snapshot.operations.levels[filter]);
+   }
+  });
   await orderTest.test('return report separates simulated stages for managers without leaking counts to other roles',async()=>{
    assert.deepEqual(report.operations.returns,{awaiting_decision:'0',awaiting_receipt:'0',
     received_simulated:saved.decision==='approved'?'1':'0',declined:saved.decision==='declined'?'1':'0'});
@@ -245,13 +460,51 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
  await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE tenant_id=$1",[a]);
  await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE tenant_id=$1",[a]);
  await admin.query("UPDATE commerce.local_orders SET hold_expires_at=now()-interval '1 second' WHERE tenant_id=$1",[a]);
- assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,4);
+ assert.equal((await expiry.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,4);
  assert.deepEqual(await balances(),[0,0,0]);
  const replay=await call([first,second],key,guest);assert.equal(replay.status,200);assert.equal((await replay.json()).status,'expired');
  assert.deepEqual(await balances(),[0,0,0]);
  const previousOrder=await checkout(receipts[0].id,guest);assert.equal(previousOrder.status,200);
  assert.equal((await previousOrder.json()).reservationStatus,'expired');
  assert.equal((await checkout(notRegistered,raceGuests[raced.findIndex(x=>x.status===201)])).status,409);
+ await t.test('expiry workers release only due reservations across stores, including concurrent retries',async()=>{
+  const shopper=token(),retryKey=randomUUID();
+  const hold=await makeCart(pool,'test-cart-a',token(),randomUUID(),{items:[first]});
+  const otherHold=await makeCart(pool,'test-cart-b',shopper,retryKey,{items:[foreign]});
+  assert.deepEqual(await balances(),[1,0,1]);
+  const due=async held=>{
+   await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.lines[0].draftId]);
+   await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.id]);
+  };
+  const sweep=()=>expireLocalBatch(expiry);
+  await due(hold);
+  // Exercise the actual database grants, independently of the application guard.
+  await assert.rejects(pool.query('SELECT commerce.expire_local_checkout(100)'),{code:'42501'});
+  for(const table of ['stock_balances','local_orders','memberships','checkout_drafts']){
+   await assert.rejects(expiry.query('SELECT 1 FROM commerce.'+table+' LIMIT 1'),{code:'42501'});
+  }
+  const scoped=await expiry.connect();
+  try{
+   for(const name of ['commerce.actor','commerce.tenant','commerce.store']){
+    await scoped.query('BEGIN');
+    await scoped.query('SELECT set_config($1,$2,true)',[name,randomUUID()]);
+    await assert.rejects(expireLocalBatch(scoped),/invalid_expiry_context/);
+    await scoped.query('ROLLBACK');
+   }
+  }finally{scoped.release(true);}
+  await assert.rejects(expireLocalBatch(admin),/invalid_expiry_context/);
+  assert.deepEqual(await balances(),[1,0,1]);
+  const releases=await Promise.all([sweep(),sweep()]);
+  assert.deepEqual(releases.sort(),[0,1]);
+  assert.deepEqual(await balances(),[0,0,1]);
+  const replay=await makeCart(pool,'test-cart-b',shopper,retryKey,{items:[foreign]});
+  assert.equal(replay.id,otherHold.id);
+  assert.deepEqual(await balances(),[0,0,1]);
+  await due(otherHold);
+  assert.equal(await sweep(),1);
+  assert.equal(await sweep(),0);
+  assert.deepEqual(await balances(),[0,0,0]);
+ });
  await t.test('cancelling an active two-line order releases stock only once',async()=>{
   const customer=token(), requestId=randomUUID();
   const hold=await call([first,second],requestId,customer);assert.equal(hold.status,201);
@@ -299,7 +552,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
 
   const old=await (await checkout(c.id,customer)).json();assert.equal(old.reservationStatus,'cancelled');
   const formerCart=await (await call([first,second],requestId,customer)).json();assert.equal(formerCart.status,'cancelled');
-  assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
+  assert.equal((await expiry.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
  });
  await t.test('delivery choice and price are checked before stock changes',async()=>{
   await admin.query(`INSERT INTO commerce.local_shipping_methods(tenant_id,store_id,method,cash_irr,coverage,city_rates,free_above_irr)
@@ -327,7 +580,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=ANY($1::uuid[])",
    [qualified.lines.map(x=>x.draftId)]);
   await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE id=$1",[qualified.id]);
-  assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,2);
+  assert.equal((await expiry.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,2);
   assert.deepEqual(await balances(),[0,0,0]);
  });
  await t.test('weighted delivery quotes are read-only and mismatches roll reservations back',async()=>{
@@ -362,7 +615,7 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
   assert.equal(replay.packageWeightGrams,1001);assert.deepEqual(replay.shipping,delivery('490000'));
   await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.lines[0].draftId]);
   await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=now()-interval '1 second' WHERE id=$1",[held.id]);
-  assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,1);
+  assert.equal((await expiry.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,1);
   assert.deepEqual(await balances(),[0,0,0]);
   await admin.query("UPDATE commerce.local_shipping_methods SET weight_per_kg_irr=NULL WHERE store_id=$1 AND method='seller_delivery'",[store]);
  });
@@ -395,11 +648,21 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    const page=await browser.newPage({viewport:{width:390,height:844}});
    await page.goto(addr+'/shop/test-cart-a/products/cart-product-a');
    await page.locator('#cart-add').click();
+   await page.locator('#cart-add').click();
+   await page.getByText('تعداد این مدل در سبد خرید: ۲',{exact:true}).waitFor();
+   assert.equal(await page.locator('#nav-cart-count').textContent(),'۲');
+   await page.locator('#draft-qty').fill('10');
+   await page.locator('#cart-add').click();
+   await page.getByText(/حداکثر ۱۰ عدد از هر مدل/).waitFor();
+   assert.equal(await page.locator('#nav-cart-count').textContent(),'۲');
+   assert.deepEqual(await balances(),[0,0,0]);
    await page.goto(addr+'/shop/test-cart-a/products/cart-product-b');
    await page.locator('#cart-add').click();
    await page.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
    assert.match(page.url(),/\/cart$/);
    assert.equal(await page.locator('#cart-lines li').count(),2);
+   assert.deepEqual(await balances(),[0,0,0]);
+   await page.getByRole('button',{name:'کاهش تعداد محصول اول'}).click();
    assert.deepEqual(await balances(),[0,0,0]);
    await page.getByRole('button',{name:'افزایش تعداد محصول اول'}).click();
    assert.match(await page.locator('#cart-total').textContent(),/۳۲٬۷۰۱ تومان/);

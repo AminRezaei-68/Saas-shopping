@@ -3,13 +3,15 @@ import test from 'node:test';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { expireLocalBatch } from '../src/checkout-expiry.mjs';
 import { application } from '../src/server.mjs';
 import { expirationWorker } from '../src/checkout.mjs';
 import { hashPassword,token } from '../src/security.mjs';
 
 test('staff activates a draft variant and the guest reserves only the chosen SKUs', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
+ const expiry=new pg.Pool({user:'commerce_expiry_worker',max:1});
  const admin=new pg.Pool(),runtime=new pg.Pool({user:'commerce_runtime'}),mod=new pg.Pool({user:'commerce_catalog_moderator'});
- t.after(()=>Promise.all([admin.end(),runtime.end(),mod.end()]));
+ t.after(()=>Promise.all([expiry.end(),admin.end(),runtime.end(),mod.end()]));
  const tenant=randomUUID(),store=randomUUID(),actor=randomUUID(),staff=randomUUID(),pw='Local variant fixture 4196',ph=await hashPassword(pw);
  await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Variant tenant','active')",[tenant]);
  await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label) VALUES($1,$2,'test-variant-shop','فروشگاه انتخاب گونه')",[store,tenant]);
@@ -260,23 +262,55 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
  const over=await request(checkout+'/orders','POST',{cartId:receipt.id},null,{'X-Guest-Token':guest});
  assert.equal(over.status,409);assert.equal((await over.json()).code,'checkout_expired');
  const beforeExpire=await balances();
- assert.equal((await runtime.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,2);
+ assert.equal(await expireLocalBatch(expiry),2);
  const afterExpire=await balances();
  assert.equal(afterExpire[offer.sku],beforeExpire[offer.sku]-1);assert.equal(afterExpire[second.id],beforeExpire[second.id]-1);
- assert.equal((await runtime.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
+ assert.equal(await expireLocalBatch(expiry),0);
  if(browser){
   const expiryPage=await browser.newPage({viewport:{width:360,height:800}});
   try{
    await expiryPage.clock.install();
+   const reservations=[];
+   expiryPage.on('request',r=>{
+    if(r.method()==='POST'&&r.url()===origin+checkout+'/cart')reservations.push(r.method());
+   });
+   await expiryPage.addInitScript(()=>{
+    if(!location.pathname.endsWith('/checkout'))return;
+    const write=Storage.prototype.setItem;
+    window.failSave='guest';
+    Storage.prototype.setItem=function(key,value){
+     if(this===sessionStorage&&((window.failSave==='guest'&&key==='commerce-local-guest')||
+       (window.failSave==='cart'&&key==='commerce-local-cart:test-variant-shop')))
+      throw new DOMException('test-only storage limit','QuotaExceededError');
+     return write.call(this,key,value);
+    };
+   });
    await expiryPage.goto(origin+productUrl);
    await expiryPage.getByRole('button',{name:'افزودن به سبد خرید',exact:true}).click();
    await expiryPage.getByRole('link',{name:'مشاهدهٔ سبد خرید',exact:true}).click();
    await expiryPage.getByRole('button',{name:'پرداخت',exact:true}).click();
+   const count=async ()=>(await admin.query("SELECT count(*)::int AS n FROM commerce.local_cart_receipts WHERE store_id=$1",[store])).rows[0].n;
+   const feedback=expiryPage.locator('#cart-result');
+   await feedback.filter({hasText:'اطلاعات پیگیری خرید در این برگه ذخیره نشد'}).waitFor({timeout:5000});
+   const retry=expiryPage.locator('#cart-reserve');
+   assert.equal(await retry.isEnabled(),true);
+   assert.equal(await expiryPage.locator('#checkout-timer').isVisible(),false);
+   const initialCount=await count(),initialBalances=await balances();
+   await expiryPage.evaluate(()=>{window.failSave='cart';});
+   await retry.click();
+   await feedback.filter({hasText:'سبد خرید ذخیره نشد. درخواست رزرو ارسال نشد'}).waitFor({timeout:5000});
+   assert.deepEqual(reservations,[]);
+   assert.equal(await count(),initialCount);
+   assert.deepEqual(await balances(),initialBalances);
+   assert.equal(await expiryPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   await expiryPage.evaluate(()=>{window.failSave=null;});
+   await retry.click();
    await expiryPage.locator('#checkout-timer').waitFor({state:'visible'});
+   assert.deepEqual(reservations,['POST']);
+   assert.equal(await count(),initialCount+1);
    const {rows:[newest]}=await admin.query("SELECT id FROM commerce.local_cart_receipts WHERE store_id=$1 ORDER BY created_at DESC LIMIT 1",[store]);
    await admin.query("UPDATE commerce.local_cart_receipts SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[newest.id]);
    await admin.query("UPDATE commerce.checkout_drafts d SET expires_at=clock_timestamp()-interval '1 second' FROM commerce.local_cart_receipts c, jsonb_array_elements(c.receipt->'lines') l(v) WHERE c.id=$1 AND d.id=(l.v->>'draftId')::uuid",[newest.id]);
-   const count=async ()=>(await admin.query("SELECT count(*)::int AS n FROM commerce.local_cart_receipts WHERE store_id=$1",[store])).rows[0].n;
    const beforeClick=await count();
    await expiryPage.clock.fastForward(901000);
    await expiryPage.getByText('مهلت ۱۵ دقیقه‌ای پرداخت تمام شد. برای ادامه دوباره «پرداخت» را بزنید.',{exact:true}).waitFor();
@@ -284,7 +318,7 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
    assert.equal(await action.count(),1);
    assert.equal(await expiryPage.locator('#checkout-timer').isVisible(),false);
    assert.equal(await count(),beforeClick);
-   const workerWarnings=[],stopExpiry=expirationWorker(runtime,x=>workerWarnings.push(x));
+   const workerWarnings=[],stopExpiry=expirationWorker(expiry,x=>workerWarnings.push(x));
    try{
     let released=false;
     for(let retry=0;retry<40&&!released;retry++){
@@ -296,7 +330,7 @@ test('staff activates a draft variant and the guest reserves only the chosen SKU
     }
     assert.equal(released,true);
     assert.deepEqual(workerWarnings,[]);
-   }finally{stopExpiry();}
+   }finally{await stopExpiry();}
    const attempt=expiryPage.waitForResponse(r=>r.request().method()==='POST'&&r.url()===origin+checkout+'/cart');
    await action.click();
    const response=await attempt;

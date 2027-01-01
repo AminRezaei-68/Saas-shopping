@@ -3,6 +3,7 @@ import test from 'node:test';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { expireLocalBatch } from '../src/checkout-expiry.mjs';
 import { application } from '../src/server.mjs';
 import { validPrice,toman,searchText } from '../src/catalog.mjs';
 import { hashPassword,token } from '../src/security.mjs';
@@ -17,8 +18,9 @@ test('Persian search and exact Toman formatting',()=>{
  for(const p of [100,'10.0','1e9','-1','9000000000000000001','01']) assert.equal(validPrice(p),false);
 });
 test('catalog writes are tenant-scoped and public reader exposes only moderated products', {skip:process.env.COMMERCE_PG_TEST!=='1'},async(t)=>{
+ const expiry=new pg.Pool({user:'commerce_expiry_worker',max:1});
  const admin=new pg.Pool(), pool=new pg.Pool({user:'commerce_runtime'}), mod=new pg.Pool({user:'commerce_catalog_moderator'});
- t.after(async()=>Promise.all([admin.end(),pool.end(),mod.end()]));
+ t.after(async()=>Promise.all([expiry.end(),admin.end(),pool.end(),mod.end()]));
  const a=randomUUID(),b=randomUUID(),store=randomUUID(),foreign=randomUUID(),seller=randomUUID(),other=randomUUID(),pw='Catalog local test 9140',ph=await hashPassword(pw);
  await admin.query("INSERT INTO commerce.tenants(id,label,state) VALUES($1,'Catalog A','active'),($2,'Catalog B','active')",[a,b]);
  await admin.query("INSERT INTO commerce.stores(id,tenant_id,slug,label) VALUES($1,$2,'test-catalog','فروشگاه آزمایش'),($3,$4,'test-catalog-b','دوم')",[store,a,foreign,b]);
@@ -285,12 +287,20 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
    assert.equal(await scoped.getByRole('link',{name:'افزودن کالا',exact:true}).isVisible(),false);
    assert.equal(await scoped.getByRole('button',{name:'ثبت گروهی کالا',exact:true}).isVisible(),false);
    assert.equal(await scoped.locator('#newOffer').isVisible(),false);
+   await scoped.locator('#dashboard').waitFor();
+   assert.equal(await scoped.locator('#orderActivity').isHidden(),true);
    await scoped.locator('#stores').selectOption(contentShop);
    await scoped.getByText('هنوز کالایی در این فروشگاه ثبت نشده است.',{exact:true}).waitFor();
    await scoped.getByRole('link',{name:'افزودن کالا',exact:true}).click();
    await scoped.getByLabel('نام کالا',{exact:true}).fill('ذخیره‌نشده');
    await scoped.getByRole('button',{name:'ثبت گروهی کالا',exact:true}).click();
    await scoped.locator('#importFile').setInputFiles({name:'unsubmitted.csv',mimeType:'text/csv',buffer:Buffer.from('unsubmitted')});
+   scoped.once('dialog',dialog=>dialog.dismiss());
+   await scoped.locator('#stores').selectOption(store);
+   assert.equal(await scoped.locator('#stores').inputValue(),contentShop);
+   assert.equal(await scoped.getByLabel('نام کالا',{exact:true}).inputValue(),'ذخیره‌نشده');
+   assert.equal(await scoped.locator('#importFile').evaluate(x=>x.files.length),1);
+   scoped.once('dialog',dialog=>dialog.accept());
    await scoped.locator('#stores').selectOption(store);
    assert.equal(await scoped.locator('#newOffer').isVisible(),false);
    await scoped.locator('#stores').selectOption(contentShop);
@@ -330,8 +340,8 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  assert.equal((await admin.query('SELECT reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0].reserved,1);
  await assert.rejects(pool.query('SELECT guest_hash FROM commerce.checkout_drafts'),{code:'42501'});
  await admin.query("UPDATE commerce.checkout_drafts SET expires_at=now()-interval '1 second' WHERE id=$1",[won.id]);
- assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,1);
- assert.equal((await pool.query('SELECT commerce.expire_local_checkout(100) AS n')).rows[0].n,0);
+ assert.equal(await expireLocalBatch(expiry),1);
+ assert.equal(await expireLocalBatch(expiry),0);
  assert.equal((await admin.query('SELECT reserved FROM commerce.stock_balances WHERE sku_id=$1',[sku])).rows[0].reserved,0);
  const regained=await reserve(aWon?guestB:guestA,randomUUID());assert.equal(regained.status,201);
  const reportPath='/api/tenants/'+a+'/stores/'+store+'/overview';
@@ -441,6 +451,47 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const added=await adds.find(x=>x.ok).json();
  assert.equal(added.active,false);assert.equal(added.cash_irr,'591');assert.equal(added.on_hand,0);
  assert.equal((await (await r(variants,'GET',staffCookie)).json()).length,2);
+ await t.test('a demoted catalog manager cannot change a draft barcode or package weight with a stale session',async()=>{
+  const actor=randomUUID(),membership=randomUUID();
+  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'variant-manager@example.test',$2)",[actor,ph]);
+  await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'manager')",[membership,actor,a,store]);
+  const manager=await login('variant-manager@example.test');
+  const path=api.replace(/offers$/,'skus/')+added.id;
+  const read=async who=>{
+   const response=await r(variants,'GET',who);assert.equal(response.status,200);
+   const row=(await response.json()).find(x=>x.id===added.id);assert.ok(row);return row;
+  };
+  const allowed=await read(manager);
+  assert.equal(allowed.canEditBarcode,true);assert.equal(allowed.canSetPackageWeight,true);
+  const weight=await r(path+'/package-weight','POST',manager,{expected:null,grams:640});
+  assert.equal(weight.status,200);const {revision}=await weight.json();assert.ok(revision);
+  const barcode=await r(path+'/barcode','POST',manager,{expected:null,barcode:'۰۰۸۷۶۵'});
+  assert.equal(barcode.status,200);
+  const before=await read(cookie);
+  assert.equal(before.barcode,'008765');assert.equal(before.packageWeightRevision,revision);
+  const changes=async()=> (await admin.query('SELECT count(*) FROM commerce.audit_events WHERE store_id=$1 AND target_id=$2',[store,added.id])).rows[0].count;
+  const initial=await changes();
+  const writes=[['/barcode',{expected:before.barcode,barcode:'008766'}],
+   ['/package-weight',{expected:revision,grams:880}]];
+  for(const [suffix,body] of writes){
+   for(const who of [staffCookie,foreignCookie])assert.equal((await r(path+suffix,'POST',who,body)).status,404);
+   assert.equal((await r(path+suffix,'POST',null,body)).status,401);
+  }
+  assert.equal((await admin.query("UPDATE commerce.memberships SET role='sales' WHERE id=$1",[membership])).rowCount,1);
+  for(const [suffix,body] of writes){
+   const response=await r(path+suffix,'POST',manager,body);
+   assert.ok([401,404].includes(response.status),suffix+': '+response.status);
+   assert.equal(response.headers.get('cache-control'),'no-store');
+   const result=await response.json();
+   assert.equal(result.code,response.status===401?'required':'missing');
+   assert.equal(Object.hasOwn(result,'barcode'),false);assert.equal(Object.hasOwn(result,'revision'),false);
+  }
+  const after=await read(cookie);
+  assert.equal(after.barcode,before.barcode);assert.equal(after.packageWeightGrams,640);
+  assert.equal(after.packageWeightRevision,revision);assert.equal(await changes(),initial);
+  const limited=await read(staffCookie);
+  assert.equal(limited.canEditBarcode,false);assert.equal(limited.canSetPackageWeight,false);
+ });
  await mod.query("UPDATE commerce.offers SET state='published' WHERE id=$1",[target]);
  assert.equal((await r(variants,'POST',cookie,{...input,sku:'AFTER'})).status,409);
  await assert.rejects(transaction(pool,{actor:seller,tenant:a,store},c=>c.query(

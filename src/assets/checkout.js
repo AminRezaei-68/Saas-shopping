@@ -2,14 +2,15 @@
 const form=document.querySelector('[data-local-checkout]');
 let guest=null;
 function buyer(){
- if(guest)return guest;
  const storage='commerce-local-guest';
- try{guest=sessionStorage.getItem(storage);}catch{}
- if(!/^[A-Za-z0-9_-]{43}$/.test(guest??'')){
-  const bytes=crypto.getRandomValues(new Uint8Array(32));
-  guest=btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
-  try{sessionStorage.setItem(storage,guest);}catch{}
- }
+ const stored=sessionStorage.getItem(storage);
+ if(guest&&guest!==stored)throw new Error('Guest session changed');
+ if(/^[A-Za-z0-9_-]{43}$/.test(stored??'')){guest=stored;return guest;}
+ const bytes=crypto.getRandomValues(new Uint8Array(32));
+ const fresh=btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+ sessionStorage.setItem(storage,fresh);
+ if(sessionStorage.getItem(storage)!==fresh)throw new Error('Guest session not saved');
+ guest=fresh;
  return guest;
 }
 const fmt=new Intl.NumberFormat('fa-IR');
@@ -346,12 +347,23 @@ if(cart){
  closeReceipt.type=printReceipt.type='button';closeReceipt.autofocus=true;closeReceipt.textContent='بستن';printReceipt.textContent='چاپ پیش‌فاکتور';
  receiptActions.className='receipt-actions';receiptActions.append(printReceipt,closeReceipt);
  receiptDialog.append(receiptHeading,receiptBody,receiptActions);document.body.append(receiptDialog);
- closeReceipt.addEventListener('click',()=>receiptDialog.close());
  let receiptTrigger=null;
- receiptDialog.addEventListener('close',()=>{
+ function clearReceipt(){
   receiptBody.replaceChildren();
   const target=receiptTrigger?.isConnected?receiptTrigger:refresh;
   receiptTrigger=null;
+  return target;
+ }
+ function dismissReceipt(){
+  const target=clearReceipt(); // Clear sensitive receipt text before hiding the modal.
+  receiptDialog.close();
+  if(target&&!target.disabled)target.focus();
+ }
+ closeReceipt.addEventListener('click',dismissReceipt);
+ receiptDialog.addEventListener('cancel',e=>{e.preventDefault();dismissReceipt();});
+ receiptDialog.addEventListener('close',()=>{
+  if(receiptDialog.open||!receiptTrigger)return;
+  const target=clearReceipt();
   if(target&&!target.disabled)target.focus();
  });
  printReceipt.addEventListener('click',()=>{if(receiptDialog.open)window.print();});
@@ -547,19 +559,45 @@ if(cart){
   const old=state.items.find(x=>lineKey(x)===lineKey(item));
   const keep=state.items.filter(x=>lineKey(x)!==lineKey(item)&&(x.product!==item.product||x.skuId&&item.skuId));
   if(keep.length>=8){productNote.textContent='سبد خرید حداکثر ۸ نوع کالا می‌پذیرد.';return;}
-  if(!old||old.quantity!==item.quantity||old.expectedCashIrr!==item.expectedCashIrr){
-   state.items=keep.concat(item);state.key=null;resetOrder();clearRecovery();
-   if(persist())productNote.textContent=old?'تعداد کالا در سبد خرید به‌روز شد.':'کالا به سبد خرید اضافه شد.';render();
-  }else{productNote.textContent='این کالا در سبد خرید است.';}
-  productCart.hidden=false;
+  if(old&&old.expectedCashIrr!==item.expectedCashIrr){
+   productNote.textContent='قیمت این کالا تغییر کرده است. قیمت جدید را ابتدا در سبد خرید بررسی و تأیید کنید.';
+   productCart.hidden=false;return;
+  }
+  const combined=(old?.quantity??0)+quantity;
+  if(combined>10){
+   productNote.textContent='حداکثر ۱۰ عدد از هر مدل کالا در سبد مجاز است. تعداد فعلی را در سبد خرید بررسی کنید.';
+   productCart.hidden=false;return;
+  }
+  // Repeated Add means add to the existing quantity, not overwrite it.
+  // Stock remains a server-side reservation check; adding does not hold inventory.
+  item.quantity=combined;
+  state.items=old?state.items.map(x=>lineKey(x)===lineKey(item)?item:x):keep.concat(item);
+  state.key=null;resetOrder();clearRecovery();
+  if(persist())productNote.textContent=old?'تعداد این مدل در سبد خرید: '+fmt.format(combined):'کالا به سبد خرید اضافه شد.';
+  render();productCart.hidden=false;
  });
  async function reserveCart(){
   if(!inCheckout||busy||state.hold||!state.items.length)return;
-  state.key??=crypto.randomUUID();state.pending=true;persist();retryCheckout=false;busy=true;render();
+  // Save guest identity and retry key before holding stock.
+  let token;
+  try{token=buyer();}
+  catch{
+   retryCheckout=true;render();
+   status.textContent='اطلاعات پیگیری خرید در این برگه ذخیره نشد. درخواست رزرو ارسال نشد. تنظیمات ذخیره‌سازی مرورگر را بررسی کنید و دوباره تلاش کنید.';
+   return;
+  }
+  const previous=state.pending;
+  state.key??=crypto.randomUUID();state.pending=true;
+  if(!persist()){
+   state.pending=previous;retryCheckout=true;render();
+   status.textContent='سبد خرید ذخیره نشد. درخواست رزرو ارسال نشد. فضای ذخیره‌سازی مرورگر را بررسی کنید و دوباره تلاش کنید.';
+   return;
+  }
+  retryCheckout=false;busy=true;render();
   status.textContent='در حال بررسی موجودی کالاها…';
   try{
    const r=await fetch('/api/local-checkout/'+encodeURIComponent(shop)+'/cart',{method:'POST',
-    headers:{'Content-Type':'application/json','Idempotency-Key':state.key,'X-Guest-Token':buyer()},
+    headers:{'Content-Type':'application/json','Idempotency-Key':state.key,'X-Guest-Token':token},
     body:JSON.stringify({items:requestItems(),...(state.shipping?{shipping:state.shipping}:{})})});
    const result=await r.json();
    state.pending=false;
@@ -576,9 +614,11 @@ if(cart){
    if(receipt!==result.id)resetOrder();
    const remaining=Date.parse(result.expiresAt)-Date.parse(result.serverTime);
    if(!variantId.test(result.id??'')||!Number.isFinite(remaining)||remaining<=0){state.key=null;resetOrder();retryCheckout=true;persist();status.textContent=expiredMessage;return;}
-   receipt=result.id;state.hold={id:receipt,until:Date.now()+Math.min(900000,remaining),shipping:validShipping(result.shipping)?result.shipping:null};persist();
+   receipt=result.id;state.hold={id:receipt,until:Date.now()+Math.min(900000,remaining),shipping:validShipping(result.shipping)?result.shipping:null};
+   const savedHold=persist();
    const end=new Intl.DateTimeFormat('fa-IR',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit'}).format(new Date(result.expiresAt));
-   status.textContent='کالاها تا ساعت '+end+' برای شما کنار گذاشته شدند. هیچ پرداختی انجام نشده است.';
+   status.textContent='کالاها تا ساعت '+end+' برای شما کنار گذاشته شدند. هیچ پرداختی انجام نشده است.'+
+    (savedHold?'':' رسید در مرورگر ذخیره نشد. این برگه را نبندید.');
   }catch{retryCheckout=true;status.textContent='نتیجهٔ درخواست نرسید. دوباره تلاش کن.';}
   finally{busy=false;render();}
  }

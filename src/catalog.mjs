@@ -1,3 +1,4 @@
+import { fontFamily } from './ui-assets.mjs';
 import { shippingCities } from './shipping-cities.mjs';
 import { uuid } from './security.mjs';
 import { randomUUID } from 'node:crypto';
@@ -222,7 +223,7 @@ function cartPanel(slug,stage,shipping,coverage){
   <section class="buy-card" aria-label="کالاهای سبد"><ul id="cart-lines"></ul><a href="${pay?base+'/cart':base}">${pay?'بازگشت به سبد خرید':'ادامهٔ خرید'}</a></section>
   <aside class="buy-card buy-summary"><h2>خلاصهٔ سفارش</h2><p id="cart-total" role="status" aria-atomic="true" tabindex="-1"></p>
    ${cart?delivery+cities:''}<p id="shipping-cost" role="status"></p><p id="shipping-free-note" role="status" hidden></p><p id="shipping-total"></p><p id="shipping-eta" role="status" hidden></p>
-   ${cart?'<div class="cart-action"><span id="cart-action-total" aria-hidden="true"></span><button id="cart-pay" type="button" aria-describedby="shipping-cost" disabled>پرداخت</button></div>':''}
+   ${cart?'<p class="preview-note">در این نسخه، دکمهٔ پرداخت فقط رزرو آزمایشی را آغاز می‌کند؛ پولی دریافت نمی‌شود.</p><div class="cart-action"><span id="cart-action-total" aria-hidden="true"></span><button id="cart-pay" type="button" aria-describedby="shipping-cost" disabled>پرداخت</button></div>':''}
    ${pay?'<p class="preview-note">پرداخت واقعی در نسخهٔ آزمایشی فعال نیست.</p>':''}
    <p id="checkout-timer" role="timer" aria-live="off" hidden></p><p id="cart-result" role="status"></p>
    <button id="cart-reserve" type="button" hidden disabled>پرداخت</button>
@@ -241,7 +242,7 @@ function cartPanel(slug,stage,shipping,coverage){
 function shell(store,body,enabled=false,stage='browse',shipping=[],coverage=null){
  const preset=isTheme(store.preset)?store.preset:'general', base='/shop/'+esc(store.slug);
  const nav=enabled?`<nav aria-label="فروشگاه"><a href="${base}/orders"${stage==='orders'?' aria-current="page"':''}>سفارش‌های من</a><a href="${base}/cart"${stage==='cart'?' aria-current="page"':''}>سبد خرید<span id="nav-cart-count" aria-hidden="true" hidden></span></a></nav>`:'';
- return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(store.label)}</title><link href="/assets/store.css?v=6" rel="stylesheet">${enabled?'<script defer src="/assets/checkout.js"></script>':''}<body class="theme-${preset}"><header class="shop-header"><div><a class="shop-name" href="${base}">${esc(store.label)}</a>${nav}</div></header><main>${body}${enabled?cartPanel(store.slug,stage,shipping,coverage):''}</main><footer>نسخهٔ آزمایشی فروشگاه</footer></body></html>`;
+ return `<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(store.label)}</title><link href="/assets/store.css?v=7" rel="stylesheet">${enabled?'<script defer src="/assets/checkout.js"></script>':''}<body class="theme-${preset}"><a class="skip-link" href="#shop-main">رفتن به محتوای اصلی</a><header class="shop-header"><div><a class="shop-name" href="${base}">${esc(store.label)}</a>${nav}</div></header><main id="shop-main" tabindex="-1">${body}${enabled?cartPanel(store.slug,stage,shipping,coverage):''}</main><footer>نسخهٔ آزمایشی فروشگاه</footer></body></html>`;
 }
 const sorts={recent:'تازه‌ترین',low:'کمترین قیمت',high:'بیشترین قیمت'};
 function filterPrice(text){
@@ -343,6 +344,12 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
  const categoryLabels=new Map(cats.map(x=>[x.slug,x.label]));
  const results=pageResult.rows;
  const list=results.slice(0,24);
+ // Fetch at most one public image per visible item, in one bounded query.
+ // public_images applies existing published-store/offer RLS; no private media is read.
+ const coverRows=media&&list.length?(await pool.query(
+  'SELECT p.slug,i.id FROM unnest($2::text[]) AS p(slug) CROSS JOIN LATERAL (SELECT id FROM commerce.public_images($1,p.slug) LIMIT 1) i',
+  [key,list.map(x=>x.slug)])).rows:[];
+ const covers=new Map(coverRows.map(x=>[x.slug,x.id]));
  const detailsOpen=Boolean(f.validationError||f.lower||f.upper||f.category||f.sort!=='recent');
  const form=(f.validationError?'<p role="alert" id="catalog-filter-error">'+esc(f.validationError)+'</p>':'')+
   '<form method="get" class="catalog-filters"'+(f.validationError?' aria-describedby="catalog-filter-error"':'')+'>'+
@@ -356,7 +363,11 @@ export async function storefront(pool,key,product,filters=catalogFilters(new URL
   '<label for="catalog-sort">مرتب‌سازی<select id="catalog-sort" name="sort">'+Object.entries(sorts).map(([k,v])=>'<option value="'+k+'"'+(k===f.sort?' selected':'')+'>'+v+'</option>').join('')+'</select></label>'+
   '<a href="/shop/'+esc(key)+'">پاک‌کردن فیلترها</a></div></details></form>';
  return shell(store,'<section class="intro"><h1>'+esc(store.label)+'</h1><p>'+esc(store.headline||'کالاهای فروشگاه')+'</p>'+form+'</section>'+
-  (f.validationError?'':list.length?'<section class="grid" aria-label="کالاها">'+list.map(x=>'<article><h2><a href="/shop/'+esc(key)+'/products/'+esc(x.slug)+'">'+esc(x.title)+'</a></h2><p class="price">'+toman(x.cash_irr)+'</p><p>'+esc([...x.description].slice(0,200).join(''))+'</p></article>').join('')+'</section>':'<p role="status">کالایی برای نمایش پیدا نشد.</p>')+
+  (f.validationError?'':list.length?'<section class="grid" aria-label="کالاها">'+list.map(x=>{
+   const href='/shop/'+esc(key)+'/products/'+esc(x.slug),cover=covers.get(x.slug);
+   const image=cover?'<img class="product-cover" loading="lazy" decoding="async" alt="" width="320" height="240" src="'+href+'/media/'+esc(cover)+'">':'<span class="product-cover-empty">تصویر ثبت نشده</span>';
+   return '<article class="product-card"><h2><a href="'+href+'">'+image+'<span>'+esc(x.title)+'</span></a></h2><p class="price">'+toman(x.cash_irr)+'</p><p class="product-description">'+esc([...x.description].slice(0,200).join(''))+'</p></article>';
+  }).join('')+'</section>':'<p role="status">کالایی برای نمایش پیدا نشد.</p>')+
   (f.validationError?'':catalogNav(key,f,results.length>24,recentAnchorPreview&&recentUnfiltered?list.at(-1)?.slug:null)),localCheckout);
 
 }
@@ -385,7 +396,7 @@ export const receiptCss=`
 
 export const shoppingCss=`
 [hidden]{display:none!important}
-body{font-family:Vazirmatn,"Noto Sans Arabic",Tahoma,system-ui,sans-serif}
+body{font-family:${fontFamily}}
 .shop-header>div{max-width:70rem;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:.7rem;flex-wrap:wrap}
 .shop-header nav{margin:0;display:flex;align-items:center;gap:.7rem;flex-wrap:wrap}
 .shop-header nav a{padding:.4rem .65rem;border:1px solid #ffffff66;border-radius:.55rem;font-size:.93rem}
@@ -427,4 +438,42 @@ button{min-height:44px;cursor:pointer}button:disabled{cursor:default}button.seco
   #cart-action-total{display:block;color:#23372e;font-weight:650;font-size:.88rem;min-width:0;overflow-wrap:anywhere}
   .buy-summary #cart-pay{width:auto;min-width:6.25rem;margin:0}
 }
+
+/* Shared UI primitives; retain theme-specific presentation and the existing purchase flow. */
+:root{color-scheme:light;--surface:#fffefa;--focus:#2563eb;--border:#b8c2bd;--muted:#4b5a53}
+body{line-height:1.75}button,input,select,textarea{font:inherit}
+button,select,input:not([type="checkbox"]):not([type="radio"]){min-block-size:44px}
+button{white-space:normal;text-wrap:wrap;font-weight:700}
+button:disabled{opacity:.62;cursor:not-allowed}
+a{text-underline-offset:.2em}
+:where(a,button,input,select,textarea,summary):focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+summary{cursor:pointer;min-block-size:44px;align-content:center}
+.skip-link{position:absolute;inset-block-start:.5rem;inset-inline-start:1rem;padding:.5rem 1rem;background:#fff;color:#203e31!important;border-radius:.5rem;z-index:10}
+.skip-link:not(:focus){clip-path:inset(50%);width:1px;height:1px;overflow:hidden;padding:0}
+.shop-header nav a,.catalog-pages a{min-block-size:44px;display:inline-flex;align-items:center}
+.catalog-pages a{border:1px solid currentColor;border-radius:.55rem;padding:.35rem .8rem}
+.catalog-pages{align-items:center}
+.product-card{padding:0 0 1rem;overflow:hidden;min-width:0;display:flex;flex-direction:column;gap:.45rem}
+.product-card h2 a{display:grid;gap:.65rem;text-decoration:none}
+.product-card h2 a:hover span:last-child{text-decoration:underline}
+.product-card h2 a>span:last-child,.product-card>p{margin:0;padding-inline:1rem}
+.product-cover,.product-cover-empty{inline-size:100%;aspect-ratio:4/3;display:block;object-fit:contain;background:#f1f3f2}
+.product-cover-empty{display:grid;place-items:center;color:#4b5a53;font-size:.88rem;font-weight:400}
+.product-card .price{font-size:1.15rem}
+.product-description{white-space:pre-wrap;overflow-wrap:anywhere}
+.product-card .product-description{font-size:.92rem;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.product-detail{margin-inline:auto}
+.product-detail .gallery{margin-block:1.2rem}
+.product-detail .gallery img{max-block-size:26rem;object-fit:contain;background:#f1f3f2}
+#checkout-timer{font-weight:700;background:#fff0d9;color:#75450c;padding:.6rem .8rem;border-radius:.6rem;font-variant-numeric:tabular-nums}
+[role="alert"]{background:#ffebe7;color:#842619;border:1px solid #dca69e;padding:.6rem .8rem;border-radius:.5rem}
+@media(min-width:701px){.buy-summary{position:sticky;top:1rem}}
+@media(max-width:540px){main{padding:1rem}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}.product-card h2{font-size:1rem}.product-card .price{font-size:1rem}.product-card h2 a>span:last-child,.product-card>p{padding-inline:.65rem}.shop-header nav a{padding:.35rem .6rem}}
+@media(min-width:800px){
+ .theme-electronics .grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .theme-minimal .grid{grid-template-columns:repeat(2,minmax(0,1fr));max-width:56rem;margin-inline:auto}
+ .theme-minimal .product-cover,.theme-minimal .product-cover-empty{aspect-ratio:3/2}
+}
+@media(max-width:320px){.grid{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 `;
