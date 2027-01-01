@@ -47,7 +47,16 @@ async function setup(t){
   const login=(person,otp,password=pass)=>call('POST','/api/session',null,{email:person.email,password,otp});
   return {call,login,url};
  };
- const enroll=person=>enrollSeller(owner,dir,person.id,a,()=>sample(dir,person.id,-1));
+ // A browser may cross a time window between enrollment and the replay check.
+ // Reuse the exact consumed fixture value; do not recompute a different previous code.
+ const enroll=async person=>{
+  let consumed;
+  await enrollSeller(owner,dir,person.id,a,()=>{
+   consumed=sample(dir,person.id,-1);
+   return consumed;
+  });
+  return consumed;
+ };
  return {owner,rt,dir,pass,a,b,one,two,other,add,serve,enroll};
 }
 function cookie(res){assert.equal(res.status,201);return res.headers.get('set-cookie').split(';')[0];}
@@ -136,7 +145,7 @@ test('seller: shared sign-in budget persists across application instances; priva
 
 test('seller: RTL, fresh Persian code, error feedback and cleared fields on a narrow screen', {skip:process.env.COMMERCE_BROWSER_TEST!=='1'||opts.skip},async t=>{
  const {dir,a,add,serve,enroll,pass}=await setup(t),person=await add('owner',a,null);
- await enroll(person);
+ const usedAtEnrollment=await enroll(person);
  const {url}=await serve();
  const {chromium}=await import('playwright-core');
  const browser=await chromium.launch();
@@ -156,7 +165,7 @@ test('seller: RTL, fresh Persian code, error feedback and cleared fields on a na
    assert.equal(await page.locator('#sellerOtp').getAttribute('dir'),'ltr');
    if(width===1280){
     await page.locator('#password').fill(pass);
-    await page.locator('#sellerOtp').fill(sample(dir,person.id,-1));
+    await page.locator('#sellerOtp').fill(usedAtEnrollment);
     await page.locator('#login button').click();
     await page.locator('#sellerOtp[aria-invalid=true]').waitFor();
     assert.equal(await page.locator('#sellerOtp').inputValue(),'');
