@@ -1176,7 +1176,7 @@ function addSkuPrice(parent,path,sku,describe,onChanged,onDenied){
  });
 }
 
-function addBarcodeEditor(row,path,sku,refreshLabel){
+function addBarcodeEditor(row,path,sku,refreshLabel,access){
  const group=document.createElement('details'),title=document.createElement('summary');
  const form=document.createElement('form'),label=document.createElement('label'),input=document.createElement('input');
  const save=document.createElement('button'),feedback=document.createElement('p');
@@ -1186,15 +1186,20 @@ function addBarcodeEditor(row,path,sku,refreshLabel){
  save.type='submit';save.textContent='ذخیرهٔ بارکد';feedback.setAttribute('role','status');
  form.append(label,input,save,feedback);group.append(title,form);row.append(group);
  form.addEventListener('submit',async e=>{
-  e.preventDefault();if(save.disabled)return;
+  e.preventDefault();if(!access.current()||save.disabled)return;
   input.readOnly=true;save.disabled=true;feedback.textContent='';
   try{
    const next=await request(path,'POST',{expected:sku.barcode??null,barcode:input.value});
-   if(!group.isConnected)return;
+   if(!access.current())return;
    sku.barcode=next.barcode;input.value=sku.barcode??'';refreshLabel();
    feedback.textContent=next.changed?'بارکد ذخیره شد.':'بارکد تغییری نکرد.';
-  }catch(e){if(group.isConnected)feedback.textContent=e.message;}
-  finally{input.readOnly=false;save.disabled=false;}
+  }catch(e){
+   if(!access.current())return;
+   if(reportAccessLost(e))access.deny();
+   else feedback.textContent=e.message;
+  }finally{
+   if(access.current()){input.readOnly=false;save.disabled=false;}
+  }
  });
 }
 
@@ -1211,10 +1216,14 @@ function addVariantPanel(parent,api,offer,prefix){
   if(!mounted())return;
   generation++;variants=[];loaded=false;pending=false;save.disabled=true;
   // Draft authoring also depends on the original offer permissions.
+  // Disabling the focused submit button may already have moved focus to the body.
+  if(rows.contains(document.activeElement)||form.contains(document.activeElement)||
+     (panel.open&&document.body&&document.activeElement===document.body))heading.focus();
   form.hidden=true;
-  if(rows.contains(document.activeElement))heading.focus();
   rows.replaceChildren();
-  status.textContent='دسترسی یا وضعیت کالا تغییر کرده است. برای بررسی دوباره، «گونه‌ها و قیمت‌ها» را ببندید و باز کنید.';
+  status.textContent=offer.revision
+   ?'دسترسی یا وضعیت کالا تغییر کرده است. برای بررسی دوباره، فهرست کالاها را بارگیری کنید.'
+   :'دسترسی یا وضعیت کالا تغییر کرده است. برای بررسی دوباره، «گونه‌ها و قیمت‌ها» را ببندید و باز کنید.';
  };
  const render=()=>{
   rows.replaceChildren();
@@ -1225,15 +1234,17 @@ function addVariantPanel(parent,api,offer,prefix){
     description.textContent=x.label+' • '+x.code+' • '+fa.format(price/10n)+(remainder?'٫'+fa.format(remainder):'')+' تومان • '+'فیزیکی '+fa.format(x.stock)+'، رزروشده '+fa.format(x.reservedStock)+'، قابل فروش '+fa.format(x.availableStock)+' • '+(x.active?'فعال':'غیرفعال در ویترین');
    }
    describe();row.append(description);
+   // A reload replaces the row; a store change can precede its removal.
+   const access={current:()=>mounted()&&row.isConnected,deny:denyAccess};
    if(x.barcode||x.canEditBarcode){
     const identifier=document.createElement('bdi');identifier.dir='ltr';
     const barcodeLine=document.createElement('p');barcodeLine.append('بارکد: ',identifier);row.append(barcodeLine);
     const refreshBarcode=()=>{identifier.textContent=x.barcode??'';barcodeLine.hidden=!x.barcode;};
     refreshBarcode();
-    if(x.canEditBarcode)addBarcodeEditor(row,prefix+'/skus/'+x.id+'/barcode',x,refreshBarcode);
+    if(x.canEditBarcode)addBarcodeEditor(row,prefix+'/skus/'+x.id+'/barcode',x,refreshBarcode,access);
    }
    if(x.canAdjustStock)addStockControls(row,prefix+'/skus/'+x.id+'/adjustments',x,describe);
-   if(x.canSetPackageWeight)addPackageWeight(row,prefix+'/skus/'+x.id+'/package-weight',x,refresh);
+   if(x.canSetPackageWeight)addPackageWeight(row,prefix+'/skus/'+x.id+'/package-weight',x,refresh,access);
    let refreshPriceHistory;
    if(x.priceRevision)addSkuPrice(row,prefix+'/skus/'+x.id+'/price',x,describe,()=>{
     refreshInstallmentsAfterPrice(prefix,view,x.id);void refreshPriceHistory?.();
@@ -1245,12 +1256,17 @@ function addVariantPanel(parent,api,offer,prefix){
     const activate=document.createElement('button');activate.type='button';activate.className='secondary';
     activate.textContent='فعال‌سازی '+x.label;row.append(' ',activate);
     activate.addEventListener('click',async()=>{
+     if(!access.current()||activate.disabled)return;
      activate.disabled=true;
      try{
       await request(api+'/'+x.id,'PATCH',{active:true});if(!mounted()||!activate.isConnected)return;
       x.active=true;render();
       status.textContent='گونه فعال شد و فقط پس از انتشار کالا در ویترین نمایش داده می‌شود.';
-     }catch(e){if(mounted()&&activate.isConnected){status.textContent=e.message;activate.disabled=false;}}
+     }catch(e){
+      if(!access.current())return;
+      if(reportAccessLost(e))denyAccess();
+      else{status.textContent=e.message;activate.disabled=false;}
+     }
     });
    }
    rows.append(row);
@@ -1299,8 +1315,11 @@ function addVariantPanel(parent,api,offer,prefix){
    const saved=await request(api,'POST',{sku,variant,barcode,cashIrr:String(BigInt(match[1])*10n+BigInt(match[2]??'0'))});
    if(!mounted()||current!==generation)return;
    variants.push(saved);render();form.reset();status.textContent='گونهٔ غیرفعال ذخیره شد.';
-  }catch(e){if(mounted()&&current===generation)status.textContent=e.message;}
-  finally{
+  }catch(e){
+   if(!mounted()||current!==generation)return;
+   if(reportAccessLost(e))denyAccess();
+   else status.textContent=e.message;
+  }finally{
    if(mounted()){
     for(const x of fields)x.disabled=false;
     if(current===generation){pending=false;save.disabled=variants.length>=20;}
@@ -1308,7 +1327,7 @@ function addVariantPanel(parent,api,offer,prefix){
   }
  });
 }
-function addPackageWeight(parent,api,sku,refresh){
+function addPackageWeight(parent,api,sku,refresh,access){
  const panel=document.createElement('details'), summary=document.createElement('summary'), form=document.createElement('form');
  const label=document.createElement('label'), input=document.createElement('input'), save=document.createElement('button');
  const note=document.createElement('p'), status=document.createElement('p'), reload=document.createElement('button');
@@ -1319,10 +1338,11 @@ function addPackageWeight(parent,api,sku,refresh){
  input.value=sku.packageWeightGrams==null?'':fa.format(sku.packageWeightGrams);label.append(input);
  note.textContent='اگر وزن مشخص نیست، این خانه را خالی بگذارید. این تغییر قیمت و موجودی را عوض نمی‌کند.';
  save.textContent='ذخیرهٔ وزن';reload.type='button';reload.hidden=true;reload.textContent='بارگیری دوبارهٔ وزن';
- reload.addEventListener('click',()=>void refresh());
+ reload.addEventListener('click',()=>{if(access.current()&&!reload.hidden&&!save.disabled)void refresh();});
  form.append(label,note,save,reload,status);panel.append(summary,form);parent.append(panel);
  form.addEventListener('submit',async e=>{
-  e.preventDefault();status.textContent='';
+  e.preventDefault();if(!access.current()||save.disabled)return;
+  status.textContent='';
   const text=input.value.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'');
   if(text&&(!/^\d{1,6}$/.test(text)||Number(text)<1||Number(text)>100000)){
    status.textContent='وزن را به گرم و به‌صورت عدد صحیح بین ۱ تا ۱۰۰٬۰۰۰ وارد کنید.';return;
@@ -1330,11 +1350,17 @@ function addPackageWeight(parent,api,sku,refresh){
   save.disabled=input.disabled=true;reload.hidden=true;
   try{
    const saved=await request(api,'POST',{expected:sku.packageWeightRevision??null,grams:text?Number(text):null});
+   if(!access.current())return;
    sku.packageWeightGrams=saved.grams;sku.packageWeightRevision=saved.revision;
    input.value=saved.grams==null?'':fa.format(saved.grams);updateLabel();
    status.textContent=saved.grams==null?'وزن به‌عنوان نامشخص ذخیره شد.':'وزن بسته‌بندی ذخیره شد.';
-  }catch(e){status.textContent=e.message;reload.hidden=e.status!==409;}
-  finally{save.disabled=input.disabled=false;}
+  }catch(e){
+   if(!access.current())return;
+   if(reportAccessLost(e))access.deny();
+   else{status.textContent=e.message;reload.hidden=e.status!==409;}
+  }finally{
+   if(access.current())save.disabled=input.disabled=false;
+  }
  });
 }
 function addStockControls(parent,api,sku,describe){

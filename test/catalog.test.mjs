@@ -451,6 +451,47 @@ test('catalog writes are tenant-scoped and public reader exposes only moderated 
  const added=await adds.find(x=>x.ok).json();
  assert.equal(added.active,false);assert.equal(added.cash_irr,'591');assert.equal(added.on_hand,0);
  assert.equal((await (await r(variants,'GET',staffCookie)).json()).length,2);
+ await t.test('a demoted catalog manager cannot change a draft barcode or package weight with a stale session',async()=>{
+  const actor=randomUUID(),membership=randomUUID();
+  await admin.query("INSERT INTO commerce.identities(id,email,password_hash) VALUES($1,'variant-manager@example.test',$2)",[actor,ph]);
+  await admin.query("INSERT INTO commerce.memberships(id,actor_id,tenant_id,store_id,role) VALUES($1,$2,$3,$4,'manager')",[membership,actor,a,store]);
+  const manager=await login('variant-manager@example.test');
+  const path=api.replace(/offers$/,'skus/')+added.id;
+  const read=async who=>{
+   const response=await r(variants,'GET',who);assert.equal(response.status,200);
+   const row=(await response.json()).find(x=>x.id===added.id);assert.ok(row);return row;
+  };
+  const allowed=await read(manager);
+  assert.equal(allowed.canEditBarcode,true);assert.equal(allowed.canSetPackageWeight,true);
+  const weight=await r(path+'/package-weight','POST',manager,{expected:null,grams:640});
+  assert.equal(weight.status,200);const {revision}=await weight.json();assert.ok(revision);
+  const barcode=await r(path+'/barcode','POST',manager,{expected:null,barcode:'۰۰۸۷۶۵'});
+  assert.equal(barcode.status,200);
+  const before=await read(cookie);
+  assert.equal(before.barcode,'008765');assert.equal(before.packageWeightRevision,revision);
+  const changes=async()=> (await admin.query('SELECT count(*) FROM commerce.audit_events WHERE store_id=$1 AND target_id=$2',[store,added.id])).rows[0].count;
+  const initial=await changes();
+  const writes=[['/barcode',{expected:before.barcode,barcode:'008766'}],
+   ['/package-weight',{expected:revision,grams:880}]];
+  for(const [suffix,body] of writes){
+   for(const who of [staffCookie,foreignCookie])assert.equal((await r(path+suffix,'POST',who,body)).status,404);
+   assert.equal((await r(path+suffix,'POST',null,body)).status,401);
+  }
+  assert.equal((await admin.query("UPDATE commerce.memberships SET role='sales' WHERE id=$1",[membership])).rowCount,1);
+  for(const [suffix,body] of writes){
+   const response=await r(path+suffix,'POST',manager,body);
+   assert.ok([401,404].includes(response.status),suffix+': '+response.status);
+   assert.equal(response.headers.get('cache-control'),'no-store');
+   const result=await response.json();
+   assert.equal(result.code,response.status===401?'required':'missing');
+   assert.equal(Object.hasOwn(result,'barcode'),false);assert.equal(Object.hasOwn(result,'revision'),false);
+  }
+  const after=await read(cookie);
+  assert.equal(after.barcode,before.barcode);assert.equal(after.packageWeightGrams,640);
+  assert.equal(after.packageWeightRevision,revision);assert.equal(await changes(),initial);
+  const limited=await read(staffCookie);
+  assert.equal(limited.canEditBarcode,false);assert.equal(limited.canSetPackageWeight,false);
+ });
  await mod.query("UPDATE commerce.offers SET state='published' WHERE id=$1",[target]);
  assert.equal((await r(variants,'POST',cookie,{...input,sku:'AFTER'})).status,409);
  await assert.rejects(transaction(pool,{actor:seller,tenant:a,store},c=>c.query(
