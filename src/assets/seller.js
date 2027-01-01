@@ -1111,7 +1111,7 @@ function renderOffers(items,prefix,choices,canManage){
   });
  }
 }
-function addSkuPriceHistory(parent,path,variant){
+function addSkuPriceHistory(parent,path,variant,onDenied){
  const details=document.createElement('details'),summary=document.createElement('summary');
  const rows=document.createElement('ul'),status=document.createElement('p');
  summary.textContent='سابقهٔ قیمت '+variant;status.setAttribute('role','status');
@@ -1119,23 +1119,30 @@ function addSkuPriceHistory(parent,path,variant){
  const amount=new Intl.NumberFormat('fa-IR');
  const when=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'medium',timeStyle:'short'});
  const toToman=net=>{const n=BigInt(net);return amount.format(n/10n)+(n%10n?'٫'+amount.format(n%10n):'')+' تومان';};
+ const view=viewCounter;
  let revision=0;
  const refresh=async()=>{
   const current=++revision;
-  if(!details.open)return;
-  rows.replaceChildren();status.textContent='در حال خواندن سابقهٔ قیمت…';
+  rows.replaceChildren();status.textContent='';
+  if(!details.open||!details.isConnected||view!==viewCounter)return;
+  status.textContent='در حال خواندن سابقهٔ قیمت…';
   try{
    const records=await request(path);
-   if(revision!==current||!details.open||!details.isConnected)return;
+   if(view!==viewCounter||revision!==current||!details.open||!details.isConnected)return;
    list(rows,records,x=>'از '+toToman(x.previousCashIrr)+' به '+toToman(x.cashIrr)+' • '+when.format(new Date(x.createdAt)));
    status.textContent=records.length?'تا ۲۰ تغییر اخیر همان گونه':'هنوز تغییری ثبت نشده است.';
-  }catch(error){if(revision===current&&details.open&&details.isConnected)status.textContent=error.message;}
+  }catch(error){
+   if(view!==viewCounter||revision!==current||!details.isConnected)return;
+   if(reportAccessLost(error))onDenied();
+   else if(details.open)status.textContent=error.message;
+  }
  };
  details.addEventListener('toggle',refresh);
  return refresh;
 }
 
-function addSkuPrice(parent,path,sku,describe,onChanged){
+function addSkuPrice(parent,path,sku,describe,onChanged,onDenied){
+ const view=viewCounter;
  const details=document.createElement('details'),summary=document.createElement('summary'),form=document.createElement('form');
  const label=document.createElement('label'),input=document.createElement('input'),save=document.createElement('button');
  const note=document.createElement('p'),feedback=document.createElement('p');
@@ -1149,18 +1156,23 @@ function addSkuPrice(parent,path,sku,describe,onChanged){
  form.append(label,input,save,feedback);details.append(summary,note,form);parent.append(details);
  form.addEventListener('submit',async event=>{
   event.preventDefault();
-  if(save.disabled)return;
+  if(save.disabled||view!==viewCounter||!details.isConnected)return;
   const amount=parseToman(input.value);
   if(amount===null){feedback.textContent='قیمت را به تومان و حداکثر با یک رقم اعشار وارد کنید.';return;}
   save.disabled=true;input.readOnly=true;
   try{
    const result=await request(path,'POST',{cashIrr:amount,expected:sku.priceRevision});
-   if(!details.isConnected)return;
+   if(view!==viewCounter||!details.isConnected)return;
    sku.cash_irr=result.cashIrr;sku.priceRevision=result.priceRevision;input.value=currentAmount();describe();
    feedback.textContent=result.changed?'قیمت جدید ذخیره شد.':'قیمت تغییری نکرد.';
    if(result.changed)onChanged();
-  }catch(error){if(details.isConnected)feedback.textContent=error.message;}
-  finally{save.disabled=false;input.readOnly=false;}
+  }catch(error){
+   if(view!==viewCounter||!details.isConnected)return;
+   if(reportAccessLost(error))onDenied();
+   else feedback.textContent=error.message;
+  }finally{
+   if(view===viewCounter&&details.isConnected){save.disabled=false;input.readOnly=false;}
+  }
  });
 }
 
@@ -1192,7 +1204,18 @@ function addVariantPanel(parent,api,offer,prefix){
  panel.append(heading,rows,status);parent.append(panel);
  const fa=new Intl.NumberFormat('fa-IR');
  const view=viewCounter;
- let variants=[],pending=false,loaded=false;
+ let variants=[],pending=false,loaded=false,generation=0;
+ const mounted=()=>view===viewCounter&&panel.isConnected;
+ // A denial invalidates the whole offer snapshot, including any outstanding reload.
+ const denyAccess=()=>{
+  if(!mounted())return;
+  generation++;variants=[];loaded=false;pending=false;save.disabled=true;
+  // Draft authoring also depends on the original offer permissions.
+  form.hidden=true;
+  if(rows.contains(document.activeElement))heading.focus();
+  rows.replaceChildren();
+  status.textContent='دسترسی یا وضعیت کالا تغییر کرده است. برای بررسی دوباره، «گونه‌ها و قیمت‌ها» را ببندید و باز کنید.';
+ };
  const render=()=>{
   rows.replaceChildren();
   for(const x of variants){
@@ -1214,8 +1237,8 @@ function addVariantPanel(parent,api,offer,prefix){
    let refreshPriceHistory;
    if(x.priceRevision)addSkuPrice(row,prefix+'/skus/'+x.id+'/price',x,describe,()=>{
     refreshInstallmentsAfterPrice(prefix,view,x.id);void refreshPriceHistory?.();
-   });
-   if(x.canViewPriceHistory)refreshPriceHistory=addSkuPriceHistory(row,prefix+'/skus/'+x.id+'/price',x.label);
+   },denyAccess);
+   if(x.canViewPriceHistory)refreshPriceHistory=addSkuPriceHistory(row,prefix+'/skus/'+x.id+'/price',x.label,denyAccess);
 
 
    if(offer.revision&&!x.active){
@@ -1224,9 +1247,10 @@ function addVariantPanel(parent,api,offer,prefix){
     activate.addEventListener('click',async()=>{
      activate.disabled=true;
      try{
-      await request(api+'/'+x.id,'PATCH',{active:true});x.active=true;render();
+      await request(api+'/'+x.id,'PATCH',{active:true});if(!mounted()||!activate.isConnected)return;
+      x.active=true;render();
       status.textContent='گونه فعال شد و فقط پس از انتشار کالا در ویترین نمایش داده می‌شود.';
-     }catch(e){status.textContent=e.message;activate.disabled=false;}
+     }catch(e){if(mounted()&&activate.isConnected){status.textContent=e.message;activate.disabled=false;}}
     });
    }
    rows.append(row);
@@ -1235,11 +1259,20 @@ function addVariantPanel(parent,api,offer,prefix){
  const form=document.createElement('form'),fields=[];
  const save=document.createElement('button');save.textContent='افزودن گونهٔ غیرفعال';
  const refresh=async()=>{
-  if(!panel.open||pending)return;
+  if(!panel.open||pending||!mounted())return;
+  const current=generation;
   pending=true;save.disabled=true;
-  try{variants=await request(api);render();loaded=true;status.textContent='';}
-  catch(e){loaded=false;status.textContent=e.message;}
-  finally{pending=false;save.disabled=!loaded||variants.length>=20;}
+  try{
+   const result=await request(api);
+   if(!mounted()||current!==generation)return;
+   variants=result;render();loaded=true;status.textContent='';
+  }catch(e){
+   if(!mounted()||current!==generation)return;
+   if(reportAccessLost(e))denyAccess();
+   else{loaded=false;status.textContent=e.message;}
+  }finally{
+   if(mounted()&&current===generation){pending=false;save.disabled=!loaded||variants.length>=20;}
+  }
  };
  panel.addEventListener('toggle',refresh);
  if(!offer.revision)return;
@@ -1255,17 +1288,24 @@ function addVariantPanel(parent,api,offer,prefix){
  }
  save.disabled=true;form.append(save);panel.append(form);
  form.addEventListener('submit',async e=>{
-  e.preventDefault();if(!loaded||pending||save.disabled)return;
+  e.preventDefault();if(!mounted()||form.hidden||!loaded||pending||save.disabled)return;
   const [sku,variant,amount,barcode]=fields.map(x=>x.value.trim());
   const normalized=amount.replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632))).replace(/[٬,]/g,'');
   const match=/^(\d{1,18})(?:[٫.](\d))?$/.exec(normalized);
   if(!match){status.textContent='قیمت را به تومان و با حداکثر یک رقم اعشار وارد کن.';return;}
+  const current=generation;
   pending=true;for(const x of [...fields,save])x.disabled=true;
   try{
    const saved=await request(api,'POST',{sku,variant,barcode,cashIrr:String(BigInt(match[1])*10n+BigInt(match[2]??'0'))});
+   if(!mounted()||current!==generation)return;
    variants.push(saved);render();form.reset();status.textContent='گونهٔ غیرفعال ذخیره شد.';
-  }catch(e){status.textContent=e.message;}
-  finally{pending=false;for(const x of fields)x.disabled=false;save.disabled=variants.length>=20;}
+  }catch(e){if(mounted()&&current===generation)status.textContent=e.message;}
+  finally{
+   if(mounted()){
+    for(const x of fields)x.disabled=false;
+    if(current===generation){pending=false;save.disabled=variants.length>=20;}
+   }
+  }
  });
 }
 function addPackageWeight(parent,api,sku,refresh){

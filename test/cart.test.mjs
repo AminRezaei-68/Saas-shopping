@@ -269,6 +269,30 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    const manager=await staff('manager');
    const managed=await http(manager,'payment-readiness');
    assert.equal(managed.status,200);assert.equal((await managed.json()).livePaymentsEnabled,false);
+   // Use a live revision from the published fixture: an invalid request isn't an access test.
+   const variants='offers/'+offerA+'/variants',price='skus/'+skuA+'/price';
+   const readSku=async cookie=>{
+    const response=await http(cookie,variants);
+    assert.equal(response.status,200);
+    return (await response.json()).find(row=>row.id===skuA);
+   };
+   const sku=await readSku(ownerCookie);
+   assert.equal(sku.canViewPriceHistory,true);assert.ok(sku.priceRevision);
+   assert.equal((await readSku(manager)).priceRevision,sku.priceRevision);
+   const history=async cookie=>{
+    const r=await http(cookie,price);assert.equal(r.status,200);return r.json();
+   };
+   const initial=await history(ownerCookie);
+   assert.deepEqual(await history(manager),initial);
+   const edit={expected:sku.priceRevision,cashIrr:String(BigInt(sku.cash_irr)+10n)};
+   for(const cookie of [finance,stockClerk,salesCookie,outsiderCookie]){
+    await hidden(await http(cookie,price));
+    await hidden(await http(cookie,price,edit));
+   }
+   const stockSku=await readSku(stockClerk);
+   assert.equal(stockSku.canViewPriceHistory,false);assert.equal(stockSku.priceRevision,null);
+   const foreign=root.replace(a,b).replace(store,other);
+   for(const data of [undefined,edit])await hidden(await http(manager,'skus/'+skuC+'/price',data,foreign));
    const changed=await admin.query("UPDATE commerce.memberships SET role='finance' WHERE actor_id=(SELECT id FROM commerce.identities WHERE email='order-manager@example.test') AND tenant_id=$1 AND store_id=$2",[a,store]);
    assert.equal(changed.rowCount,1);
    for(const route of getRoutes){
@@ -276,6 +300,15 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
     if(response.status===401)assert.equal((await response.json()).code,'required');
     else await hidden(response);
    }
+   for(const data of [undefined,edit]){
+    const response=await http(manager,price,data);
+    if(response.status===401)assert.equal((await response.json()).code,'required');
+    else await hidden(response);
+   }
+   const current=await readSku(ownerCookie);
+   assert.equal(current.cash_irr,sku.cash_irr);assert.equal(current.priceRevision,sku.priceRevision);
+   assert.deepEqual(await history(ownerCookie),initial);
+   assert.deepEqual(await snapshot(),before);
   });
   await orderTest.test('finance reads only its own summary; inventory reads balances without manager reports',async()=>{
    const read=(url,cookie)=>fetch(addr+url,{headers:{Cookie:cookie}});
