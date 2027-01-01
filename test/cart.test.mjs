@@ -315,10 +315,16 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    assert.equal((await change(foreignStock,stockClerk,1)).status,404);
    assert.deepEqual(await (await read(stockPath,stockClerk)).json(),current);
    const key=randomUUID();
-   const written=await change(stockPath,stockClerk,1,key);
-   assert.equal(written.status,201);
+   // Two deliveries of the same intent before the caller has received either result.
+   const replies=await Promise.all([change(stockPath,stockClerk,1,key),change(stockPath,stockClerk,1,key)]);
+   assert.deepEqual(replies.map(r=>r.status).sort(),[200,201]);
+   const written=replies.find(r=>r.status===201);
    const movement=await written.json();
    assert.equal(movement.available,current.availableStock+1);
+   const duplicate=await replies.find(r=>r.status===200).json();
+   assert.equal(duplicate.replayed,true);
+   assert.equal(duplicate.id,movement.id);
+   assert.equal((await change(stockPath,stockClerk,-1,key)).status,409);
    const repeat=await change(stockPath,stockClerk,1,key);
    assert.equal(repeat.status,200);
    assert.equal((await repeat.json()).id,movement.id);
@@ -327,6 +333,21 @@ test('atomic store-scoped cart reservations preserve stock, totals and retries',
    const after=await (await read(stockPath,stockClerk)).json();
    assert.equal(after.stock,current.stock);assert.equal(after.reservedStock,current.reservedStock);
    assert.equal(after.movements.filter(x=>x.id===movement.id).length,1);
+   // Replaying a key still requires the current store role, even on the original session.
+   const demoted=await admin.query(`UPDATE commerce.memberships SET role='finance'
+    WHERE tenant_id=$1 AND store_id=$2 AND role='inventory'
+      AND actor_id=(SELECT id FROM commerce.identities WHERE email='order-inventory@example.test')`,[a,store]);
+   assert.equal(demoted.rowCount,1);
+   const noStock=async response=>{
+    assert.ok([401,404].includes(response.status));
+    const body=await response.json();
+    for(const field of ['movements','id','onHand','available','reserved','stock','availableStock','reservedStock','replayed'])
+     assert.equal(Object.hasOwn(body,field),false,field);
+   };
+   await noStock(await read(stockPath,stockClerk));
+   await noStock(await change(stockPath,stockClerk,1,key));
+   await noStock(await change(stockPath,stockClerk,1));
+   assert.deepEqual(await (await read(stockPath,ownerCookie)).json(),after);
   });
   const report=await (await getReport('',ownerCookie)).json();
   const missingStore=reportPath.replace(store,randomUUID());

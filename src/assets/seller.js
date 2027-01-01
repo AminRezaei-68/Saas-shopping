@@ -1302,7 +1302,18 @@ function addStockControls(parent,api,sku,describe){
  const direction=document.createElement('select'),amount=document.createElement('input'),reason=document.createElement('input');
  const save=document.createElement('button'),history=document.createElement('ul'),status=document.createElement('p');
  const fa=new Intl.NumberFormat('fa-IR'),date=new Intl.DateTimeFormat('fa-IR',{calendar:'persian',timeZone:'Asia/Tehran',dateStyle:'medium',timeStyle:'short'});
- let busy=false;
+ const view=viewCounter;
+ let busy=false,blocked=false,revision=0;
+ const mounted=()=>view===viewCounter&&panel.isConnected&&!blocked;
+ function lostAccess(error,confirmed=false){
+  if(![401,403,404].includes(error.status))return false;
+  blocked=true;++revision;
+  stockIntents.delete(api);history.replaceChildren();title.hidden=true;
+  form.reset();amount.value='';reason.value='';
+  for(const control of [direction,amount,reason,save])control.disabled=true;
+  status.textContent=(confirmed?'تغییر ثبت شد. ':'')+'دسترسی به موجودی یا وضعیت کالا تغییر کرده است. صفحه را تازه کنید و پیش از ثبت مجدد، گردش موجودی را بررسی کنید.';
+  return true;
+ }
  summary.textContent='مدیریت موجودی '+sku.label;
  status.setAttribute('role','status');
  direction.append(new Option('افزایش','add'),new Option('کاهش','subtract'));
@@ -1328,14 +1339,21 @@ function addStockControls(parent,api,sku,describe){
   Object.assign(sku,{stock:next.stock,reservedStock:next.reservedStock,availableStock:next.availableStock});describe();
  }
  async function refresh(){
-  const next=await request(api);balance(next);
+  const sent=++revision;
+  let next;
+  try{next=await request(api);}
+  catch(err){if(mounted()&&sent===revision)throw err;return;}
+  if(!mounted()||sent!==revision)return;
+  balance(next);
   list(history,next.movements,x=>date.format(new Date(x.created_at))+' • '+(x.delta>0?'افزایش ':'کاهش ')+fa.format(Math.abs(x.delta))+' • '+x.reason+' • موجودی فیزیکی پس از تغییر: '+fa.format(x.resulting_on_hand));
   if(!next.movements.length){const empty=document.createElement('li');empty.textContent='هنوز تغییری ثبت نشده است.';history.append(empty);}
  }
- panel.addEventListener('toggle',()=>{if(panel.open&&!busy)void refresh().catch(e=>{status.textContent=e.message;});});
+ panel.addEventListener('toggle',()=>{if(panel.open&&!busy&&mounted())void refresh().catch(e=>{
+  if(mounted()&&!lostAccess(e))status.textContent=e.message;
+ });});
  sync();
  form.addEventListener('submit',async e=>{
-  e.preventDefault();if(busy)return;
+  e.preventDefault();if(busy||!mounted())return;
   let intent=stockIntents.get(api);
   if(!intent){
    const digits=amount.value.trim().replace(/[۰-۹٠-٩]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632)));
@@ -1344,17 +1362,22 @@ function addStockControls(parent,api,sku,describe){
    intent={id:crypto.randomUUID(),payload:{delta:direction.value==='subtract'?-quantity:quantity,reason:why}};
    stockIntents.set(api,intent);
   }
+  ++revision; // Do not let a read started before submission overwrite the receipt.
   busy=true;sync();
   try{
    const saved=await request(api,'POST',intent.payload,{'Idempotency-Key':intent.id});
+   if(!mounted()||stockIntents.get(api)!==intent)return;
    stockIntents.delete(api);form.reset();
-   status.textContent='تغییر موجودی ثبت شد.';
+   status.textContent=saved.replayed?'این تغییر قبلاً ثبت شده بود. موجودی دوباره تغییر نکرد.':'تغییر موجودی ثبت شد.';
    try{await refresh();}
-   catch{status.textContent='تغییر ثبت شد، اما فهرست تازه نرسید. برای دیدن موجودی و گردش، بخش را دوباره باز کن.';}
+   catch(err){
+    if(mounted()&&!lostAccess(err,true))status.textContent='تغییر ثبت شد، اما فهرست تازه نرسید. برای دیدن موجودی و گردش، بخش را دوباره باز کنید.';
+   }
   }catch(err){
-   if(err.status&&err.status<500){stockIntents.delete(api);status.textContent=err.message;}
+   if(!mounted()||stockIntents.get(api)!==intent||lostAccess(err))return;
+   if([409,422].includes(err.status)){stockIntents.delete(api);status.textContent=err.message;}
    else status.textContent='نتیجه نرسید. «بررسی دوبارهٔ همین تغییر» از ثبت دوباره جلوگیری می‌کند.';
-  }finally{busy=false;sync();}
+  }finally{busy=false;if(mounted())sync();}
  });
 }
 function addDraftEditor(details,api,row,choices,setSummary){

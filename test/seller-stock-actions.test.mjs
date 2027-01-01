@@ -142,6 +142,99 @@ test('sold out variants may come back; zero counts remain actionable and empty C
  assert.equal(get('stockAlertsRows').children.length,0);
 });
 
+// Isolate the shipped stock form; no network, account or persistent browser state.
+function stockForm(){
+ const calls=[],sku={id:'fixture',label:'نمونه'},updates=[];
+ const node=()=>({
+  children:[],events:{},querySelectorAll:()=>[],value:'',isConnected:true,open:true,
+  addEventListener(k,fn){this.events[k]=fn;},setAttribute(){},
+  append(...xs){this.children.push(...xs);},replaceChildren(){this.children=[];},reset(){}
+ });
+ const document={createElement:node,getElementById:()=>node()};
+ const fetch=(api,options)=>new Promise(resolve=>{
+  if(api.endsWith('/adjustments'))calls.push({options,reply:(status,data={})=>resolve({
+   ok:status>=200&&status<300,status,json:async()=>data
+  })});
+ });
+ const api=runInNewContext(source+`
+  ({mount(parent,sku,describe){addStockControls(parent,'/fixture/adjustments',sku,describe);},
+    changeStore(){++viewCounter;},logout(){++viewCounter;stockIntents.clear();}})`,
+ {document,fetch,URLSearchParams,MutationObserver:class{observe(){}},Option:class{},crypto:{randomUUID:()=>String(calls.length)}});
+ const mount=()=>{
+  const row=node();api.mount(row,sku,()=>updates.push(sku.stock));
+  const panel=row.children[0], [,form,status,,history]=panel.children;
+  const [,direction,,amount,,reason,save]=form.children;
+  const submit=()=>form.events.submit({preventDefault(){}});
+  const open=async()=>{panel.events.toggle();await new Promise(r=>setImmediate(r));};
+  return {panel,direction,amount,reason,save,status,history,submit,open};
+ };
+ return {api,calls,updates,mount};
+}
+const countFixture=n=>({stock:n,reservedStock:2,availableStock:n-2,movements:[
+ {created_at:'2026-12-01T00:00:00Z',delta:1,reason:'نمونهٔ قبلی',resulting_on_hand:n}
+]});
+
+test('stock role loss clears prior reasons and prevents resubmission of an uncertain adjustment',async()=>{
+ for(const code of [401,403,404]){
+  const {mount,calls}=stockForm(),box=mount();
+  await box.open();calls[0].reply(200,countFixture(6));await new Promise(r=>setImmediate(r));
+  assert.equal(box.history.children.length,1);
+  box.amount.value='۳';box.reason.value='اصلاح نمونه';
+  const sent=box.submit();calls[1].reply(503);await sent;
+  assert.match(box.save.textContent,/دوباره/);
+  const retry=box.submit();calls[2].reply(code);await retry;
+  assert.equal(calls[1].options.headers['Idempotency-Key'],calls[2].options.headers['Idempotency-Key']);
+  assert.equal(calls[1].options.body,calls[2].options.body);
+  assert.equal(box.history.children.length,0);
+  assert.equal(box.reason.value,'');
+  assert.ok(box.save.disabled&&box.reason.disabled);
+  assert.match(box.status.textContent,/دسترسی/);
+  await box.submit();await box.open();assert.equal(calls.length,3);
+ }
+});
+
+test('stock: rejected history after saving clears the form without reporting that the write failed',async()=>{
+ const {mount,calls}=stockForm(),box=mount();
+ await box.open();calls[0].reply(200,countFixture(7));await flush();
+ box.amount.value='۲';box.reason.value='کاهش نمونه';box.direction.value='subtract';
+ const pending=box.submit();
+ assert.equal(JSON.parse(calls[1].options.body).delta,-2);
+ calls[1].reply(201,{replayed:false});await flush();
+ calls[2].reply(404);await pending;
+ assert.match(box.status.textContent,/ثبت شد.*دسترسی/);
+ assert.equal(box.history.children.length,0);
+ assert.equal(box.reason.value,'');assert.equal(box.save.disabled,true);
+ await box.submit();assert.equal(calls.length,3);
+});
+
+test('inventory: a late read cannot replace a newer receipt and an obsolete form cannot clear a new intent',async()=>{
+ const {mount,api,calls,updates}=stockForm(),first=mount();
+ await first.open();
+ first.amount.value='٢';first.reason.value='ورود نمونه';
+ const saved=first.submit();
+ await first.submit();assert.equal(calls.length,2);
+ calls[1].reply(201,{replayed:false});await new Promise(r=>setImmediate(r));
+ calls[2].reply(200,countFixture(8));await saved;
+ calls[0].reply(200,countFixture(6));await new Promise(r=>setImmediate(r));
+ assert.deepEqual(updates,[8]);
+ first.amount.value='۱';first.reason.value='پیش از خروج';
+ const pending=first.submit();
+ api.logout();
+ const second=mount();second.amount.value='۲';second.reason.value='نمونهٔ دوم';
+ const next=second.submit();
+ calls[4].reply(503);await next;
+ calls[3].reply(201);await new Promise(r=>setImmediate(r));
+ assert.equal(calls.length,5);
+ await pending;
+ const repeat=second.submit();
+ assert.equal(calls[4].options.headers['Idempotency-Key'],calls[5].options.headers['Idempotency-Key']);
+ calls[5].reply(200,{replayed:true});await new Promise(r=>setImmediate(r));
+ calls[6].reply(200,countFixture(10));await repeat;
+ assert.match(second.status.textContent,/قبلاً/);
+ assert.deepEqual(updates,[8,10]);
+ api.changeStore();await second.submit();assert.equal(calls.length,7);
+});
+
 if(process.env.COMMERCE_BROWSER_TEST==='1')test('RTL stock actions: keyboard, mobile layout and export scope',async()=>{
  const {chromium}=await import('playwright-core');
  const browser=await chromium.launch();
